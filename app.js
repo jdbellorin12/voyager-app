@@ -615,17 +615,20 @@
   onSaved = () => { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 4000); };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   window.addEventListener('online', () => syncNow());
+  // Por defecto, el repo de datos va con el mismo usuario que publica la app (usuario.github.io)
+  const defaultRepo = () => location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/voyager-datos' : '';
   function renderSync() {
-    $('#syncRepo').value = syncCfg.repo || '';
+    $('#syncRepo').value = syncCfg.repo || defaultRepo();
     $('#syncToken').value = syncCfg.token ? '••••••••' : '';
     $('#syncOff').hidden = !syncOn();
     setSyncState(syncOn() ? (syncState || 'Activada') : 'Desactivada: los datos solo están en este aparato');
   }
   $('#syncForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const repo = $('#syncRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    const repo = ($('#syncRepo').value.trim() || defaultRepo()).replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
     const tok = $('#syncToken').value.trim();
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { setSyncState('Escribe el repositorio como usuario/nombre'); return; }
+    if (!tok && !syncCfg.token) { setSyncState('Falta pegar la clave de GitHub'); return; }
     syncCfg.repo = repo; if (tok && !tok.startsWith('••')) syncCfg.token = tok;
     try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch {}
     renderSync(); await syncNow('primera vez');
