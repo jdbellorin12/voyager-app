@@ -417,7 +417,7 @@
         <div class="card station"><div><b>${i === 0 ? '🏆 ' : ''}${esc(s.name)}</b><div class="hint">${esc(s.addr)}, ${esc(s.town)} · a ${s.d.toFixed(1).replace('.', ',')} km</div>
           <div class="hint">${esc(s.hours)}</div>
           <a href="https://maps.apple.com/?daddr=${s.lat},${s.lon}" target="_blank" rel="noopener">Cómo llegar</a></div>
-        <div class="price">${s.final.toFixed(3).replace('.', ',')} €<small>${s.why ? esc(s.why) + ' · antes ' + s.p.toFixed(3).replace('.', ',') : 'gasóleo A'}</small>
+        <div class="price">${s.final.toFixed(3).replace('.', ',')} €<small>${s.why ? esc(s.why) + (s.final !== s.p ? ' · antes ' + s.p.toFixed(3).replace('.', ',') : '') : 'gasóleo A'}</small>
           <small>Lleno (~${full} L): ${fmtEur(s.final * full)}</small></div></div>`).join('');
     } catch {
       out.innerHTML = `<div class="card"><p class="bad">No se pudieron descargar los precios.</p><p class="hint">Puede ser la cobertura. También puedes mirarlos en <a href="https://geoportalgasolineras.es" target="_blank" rel="noopener">geoportalgasolineras.es</a>.</p></div>`;
