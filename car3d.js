@@ -67,13 +67,72 @@ window.addEventListener('voyager-gps', e => {
   const g = e.detail; if (!g) return;
   lastPos = { lat: g.lat, lon: g.lon };
   target = g.speed != null ? g.speed : 0; lastGpsT = Date.now();
+  brakeFromGps(g);
   updateWeather(lastPos);
 });
+
+// ---------------------------------------------------------------- Luces de freno
+// La Voyager no da el pedal de freno por OBD, así que se adivina con tres pistas:
+//  1) GPS: la velocidad baja deprisa.
+//  2) Motor (OBD): con una marcha metida las rpm bajan al mismo ritmo que el coche frena.
+//  3) Movimiento del iPad/iPhone: aprende hacia dónde es "adelante" mientras el GPS ve
+//     acelerar o frenar, y luego nota los frenazos al instante.
+// Al pararse después de frenar se quedan encendidas, como al esperar en un semáforo.
+const Brake = { until: 0, hold: false, gpsAcc: 0, gpsAccT: 0, ms: 0, prev: null, rpm: null,
+  fwd: null, fwdN: 0, a: [0, 0, 0], motionAsked: false };
+const brakeHit = ms => { Brake.until = Math.max(Brake.until, Date.now() + ms); };
+export const brakeOn = () => Date.now() < Brake.until || Brake.hold;
+function brakeFromGps(g) {
+  const ms = g.ms != null ? g.ms : (g.speed != null ? g.speed / 3.6 : null), t = g.t || Date.now();
+  if (ms == null) return;
+  const p = Brake.prev; Brake.prev = { ms, t }; Brake.ms = ms;
+  if (p) {
+    const dt = (t - p.t) / 1000;
+    if (dt > 0.3 && dt < 4) {
+      const acc = (ms - p.ms) / dt; Brake.gpsAcc = acc; Brake.gpsAccT = Date.now();
+      if (acc < -1.2 && p.ms > 1.5) brakeHit(1500);
+    }
+  }
+  if (ms < 0.6 && Date.now() < Brake.until + 2500) Brake.hold = true;   // parado tras frenar
+  if (ms > 1.2) Brake.hold = false;                                    // arranca: se apagan
+}
+window.addEventListener('voyager-obd', e => {
+  const d = e.detail; if (!d || d.rpm == null) return;
+  const now = Date.now(), p = Brake.rpm; Brake.rpm = { rpm: d.rpm, t: now };
+  if (!p || p.rpm < 1000 || d.rpm < 900 || Brake.ms < 3) return;
+  const dt = (now - p.t) / 1000; if (dt < 0.15 || dt > 2) return;
+  // deceleración ≈ velocidad × (lo que caen las rpm por segundo / rpm)
+  const dec = Brake.ms * ((p.rpm - d.rpm) / dt) / p.rpm;
+  if (dec > 1.6) brakeHit(900);
+});
+function onMotion(e) {
+  const a = e.acceleration; if (!a || a.x == null) return;
+  const k = 0.25, v = Brake.a; v[0] += (a.x - v[0]) * k; v[1] += (a.y - v[1]) * k; v[2] += (a.z - v[2]) * k;
+  const mag = Math.hypot(v[0], v[1], v[2]);
+  // Aprender "adelante": cuando el GPS ve acelerar o frenar claramente
+  if (Date.now() - Brake.gpsAccT < 2500 && Math.abs(Brake.gpsAcc) > 0.8 && mag > 0.6) {
+    const s = Math.sign(Brake.gpsAcc) / mag, f = Brake.fwd || [0, 0, 0];
+    Brake.fwd = f.map((c, i) => c * 0.9 + v[i] * s * 0.1); Brake.fwdN++;
+    const n = Math.hypot(...Brake.fwd) || 1; Brake.fwd = Brake.fwd.map(c => c / n);
+  }
+  if (Brake.fwd && Brake.fwdN > 8 && Brake.ms > 2) {
+    const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
+    if (along < -1.8) brakeHit(700);
+  }
+}
+function startMotion() {
+  if (Brake.motionAsked || typeof DeviceMotionEvent === 'undefined') return; Brake.motionAsked = true;
+  const go = () => window.addEventListener('devicemotion', onMotion);
+  if (typeof DeviceMotionEvent.requestPermission === 'function')   // iOS: hay que pedirlo al tocar
+    DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') go(); }).catch(() => {});
+  else go();
+}
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen')) startMotion(); }, true);
 
 // ---------------------------------------------------------------- Escena
 const loader = new GLTFLoader();
 let carPromise = null;
-const loadCar = () => carPromise || (carPromise = loader.loadAsync('models/voyager.glb?v=2').then(g => { prepareCar(g.scene); return g; }));
+const loadCar = () => carPromise || (carPromise = loader.loadAsync('models/voyager.glb?v=5').then(g => { prepareCar(g.scene); return g; }));
 
 // Pasa el modelo a coordenadas reales y le calcula normales suaves (el escaneo tiene costuras de textura)
 function prepareCar(root) {
@@ -92,7 +151,7 @@ function prepareCar(root) {
     geo.setIndex(src.index);
     // Normales: se suman por celdas de 3 cm para que no se noten las costuras ni el ruido del escaneo
     const idx = src.index.array, acc = new Map(), fn = new Float32Array(n * 3);
-    const key = k => Math.round(pos[k * 3] / 0.06) + ',' + Math.round(pos[k * 3 + 1] / 0.06) + ',' + Math.round(pos[k * 3 + 2] / 0.06);
+    const key = k => Math.round(pos[k * 3] / 0.08) + ',' + Math.round(pos[k * 3 + 1] / 0.08) + ',' + Math.round(pos[k * 3 + 2] / 0.08);
     const keys = new Array(n); for (let k = 0; k < n; k++) keys[k] = key(k);
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     for (let t = 0; t < idx.length; t += 3) {
@@ -108,43 +167,10 @@ function prepareCar(root) {
   root.updateMatrixWorld(true);
 }
 
-// Parte de arriba: dónde van los pilares y los cristales, medidos en tus fotos de perfil (metros a lo largo del coche)
-const UP = { aBelt: -1.15, aRoof: -0.78, b: [-0.28, -0.19], c: [0.68, 0.75], d: 1.56, uSide: 0.133, uRoof: 0.36 };
-const zToY = (z, H) => (z + 2.6) / 4.9 * H;
-// Dos dibujos: el color y el "acabado" (verde = rugosidad, azul = metal), para que el cristal brille y la chapa no tanto
-function upperTextures() {
-  const W = 256, H = 1024;
-  const col = document.createElement('canvas'), fin = document.createElement('canvas');
-  col.width = fin.width = W; col.height = fin.height = H;
-  const c = col.getContext('2d'), f = fin.getContext('2d');
-  const GLASS = '#4a525c', PAINT = '#111316', gF = 'rgb(0,8,250)', pF = 'rgb(0,95,40)';
-  const fill = (x0, y0, x1, y1, color, fc) => { c.fillStyle = color; c.fillRect(x0, y0, x1 - x0, y1 - y0); f.fillStyle = fc; f.fillRect(x0, y0, x1 - x0, y1 - y0); };
-  // Todo chapa negra de base (techo y marcos)
-  fill(0, 0, W, H, PAINT, pF);
-  const yA = u => { const t = Math.min(u, UP.uRoof) / UP.uRoof; return zToY(UP.aBelt + (UP.aRoof - UP.aBelt) * t, H); };
-  for (let x = 0; x < W; x++) {
-    const u = Math.min(x / W, 1 - x / W);            // los dos lados son iguales
-    const ya = yA(u);
-    // Parabrisas: todo lo que queda por delante del pilar A
-    fill(x, 0, x + 1, ya - 6, GLASS, gF);
-    // Ventanillas laterales: entre la cintura y el marco de arriba
-    if (u < UP.uSide) {
-      fill(x, ya + 8, x + 1, zToY(UP.b[0], H), GLASS, gF);
-      fill(x, zToY(UP.b[1], H), x + 1, zToY(UP.c[0], H), GLASS, gF);
-      fill(x, zToY(UP.c[1], H), x + 1, zToY(UP.d, H), GLASS, gF);
-    }
-  }
-  // Estrías del techo (cuatro, como en las fotos)
-  for (const u of [0.43, 0.47, 0.53, 0.57]) { c.fillStyle = '#08090b'; c.fillRect(u * W - 1.5, zToY(-0.6, H), 3, zToY(1.75, H) - zToY(-0.6, H));
-    c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(u * W + 1.5, zToY(-0.6, H), 1, zToY(1.75, H) - zToY(-0.6, H)); }
-  const t1 = new THREE.CanvasTexture(col), t2 = new THREE.CanvasTexture(fin);
-  t1.colorSpace = THREE.SRGBColorSpace; t1.anisotropy = t2.anisotropy = 4;
-  return [t1, t2];
-}
-
 // Faros y pilotos medidos en el escaneo (metros; el morro mira hacia -Z)
 const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
-const TAIL = [[-0.8, 0.88, 1.98], [0.8, 0.88, 1.98]];
+const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
+const STOP3 = [0, 1.56, 1.72];   // tercera luz de freno, arriba en el portón
 
 function glowTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -181,81 +207,6 @@ const ROAD_LEN = 240, TILE = 12;   // metros
 
 const views = [];
 
-// Parte de arriba (cristales y techo): el escaneo la dejó rota, así que se rehace siguiendo la silueta real del coche
-function buildCap(car) {
-  const DZ = 0.05, Z0 = -2.6, NZ = 98, YB = 0.98;
-  const top = Array.from({ length: NZ }, () => []), belt = Array.from({ length: NZ }, () => []);
-  const v = new THREE.Vector3();
-  car.traverse(o => {
-    if (!o.isMesh) return;
-    const p = o.geometry.attributes.position;
-    for (let k = 0; k < p.count; k++) {
-      v.fromBufferAttribute(p, k);
-      const j = Math.floor((v.z - Z0) / DZ); if (j < 0 || j >= NZ) continue;
-      if (v.y > 1.05 && Math.abs(v.x) < 0.95) top[j].push(v.y);
-      if (v.y > 0.93 && v.y < 1.05) belt[j].push(Math.abs(v.x));
-    }
-  });
-  const pct = (a, q) => { if (a.length < 8) return null; a.sort((x, y) => x - y); return a[Math.floor((a.length - 1) * q)]; };
-  let H = top.map(a => pct(a, 0.97)), W = belt.map(a => pct(a, 0.9));
-  // Suavizado a lo largo del coche
-  const smooth = (arr, r) => arr.map((x, j) => { if (x == null) return null; let s = 0, n = 0;
-    for (let k = -r; k <= r; k++) { const y = arr[j + k]; if (y != null) { s += y; n++; } } return s / n; });
-  W = smooth(smooth(W, 4), 4);
-  // Techo recto como el de verdad (altura medida en el escaneo) y parabrisas inclinado como en las fotos
-  const mid = []; H.forEach((h, j) => { const z = Z0 + (j + 0.5) * DZ; if (h != null && z > 0 && z < 1.5) mid.push(h); });
-  const roofH = Math.min(1.68, pct(mid, 0.7) || 1.62), zBase = -1.5, zTop = UP.aRoof + 0.05;
-  H = H.map((h, j) => { if (h == null) return null; const z = Z0 + (j + 0.5) * DZ;
-    if (z >= zTop) return roofH - 0.012 - Math.max(0, (z - 1.45) / 0.37) ** 2 * 0.09;
-    if (z <= zBase) return null;
-    const t = (z - zBase) / (zTop - zBase); return YB + (roofH - YB) * Math.sin(t * Math.PI / 2) ** 0.8 - 0.012; });
-  const rows = [];
-  // Hasta donde empieza el portón: la luna trasera del escaneo está bien y se queda
-  for (let j = 0; j < NZ; j++) if (H[j] != null && W[j] != null && H[j] > YB + 0.12 && Z0 + (j + 0.5) * DZ < 1.82) rows.push(j);
-  // Perfil de cada sección: del borde del cristal (cintura) al techo, con las esquinas redondeadas
-  const prof = (w, h) => {
-    const wt = w * 0.86, r = 0.12, pts = [];
-    pts.push([-w, YB], [-(w * 0.93), YB + (h - YB) * 0.5], [-wt, h - r]);
-    for (let k = 1; k <= 3; k++) { const t = k / 4 * Math.PI / 2; pts.push([-wt + r - r * Math.cos(t), h - r + r * Math.sin(t)]); }
-    pts.push([-wt + r, h], [-wt * 0.35, h + 0.015], [wt * 0.35, h + 0.015], [wt - r, h]);
-    for (let k = 3; k >= 1; k--) { const t = k / 4 * Math.PI / 2; pts.push([wt - r + r * Math.cos(t), h - r + r * Math.sin(t)]); }
-    pts.push([wt, h - r], [w * 0.93, YB + (h - YB) * 0.5], [w, YB]);
-    return pts;
-  };
-  const P = prof(1, 2).length;
-  const glass = { pos: [], uv: [], idx: [] };
-  rows.forEach((j, r) => {
-    const z = Z0 + (j + 0.5) * DZ, w = W[j] + 0.012, h = H[j] + 0.012, pts = prof(w, h);
-    pts.forEach(([x, y], k) => {
-      glass.pos.push(x, y, z); glass.uv.push(k / (P - 1), 1 - (z + 2.6) / 4.9);
-    });
-    if (r === 0 || rows[r - 1] !== j - 1) return;
-    const a0 = (r - 1) * P, b0 = r * P;
-    for (let k = 0; k < P - 1; k++) {
-      const quad = [a0 + k, b0 + k, a0 + k + 1, a0 + k + 1, b0 + k, b0 + k + 1];
-      glass.idx.push(...quad);
-    }
-  });
-  const mk = (d, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3));
-    if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2)); g.setIndex(d.idx); g.computeVertexNormals(); return g; };
-  // Barras del techo
-  const rails = [[], []];
-  rows.forEach(j => { const z = Z0 + (j + 0.5) * DZ; if (z < -0.3 || z > 1.5) return;
-    const x = (W[j] + 0.012) * 0.86 - 0.07, y = H[j] + 0.03;
-    rails[0].push(new THREE.Vector3(-x, y, z)); rails[1].push(new THREE.Vector3(x, y, z)); });
-  // Gomas de la cintura (tapan la unión con la chapa)
-  const belts = [[], []];
-  rows.forEach(j => { const z = Z0 + (j + 0.5) * DZ, x = W[j] + 0.012;
-    belts[0].push(new THREE.Vector3(-x, YB + 0.005, z)); belts[1].push(new THREE.Vector3(x, YB + 0.005, z)); });
-  // Cierre trasero (luna de atrás), por detrás queda la luna real del escaneo
-  const last = rows.length - 1, base = last * P, cz = glass.pos.length / 3;
-  let cx = 0, cy = 0; for (let k = 0; k < P; k++) { cx += glass.pos[(base + k) * 3]; cy += glass.pos[(base + k) * 3 + 1]; }
-  glass.pos.push(cx / P, cy / P, glass.pos[base * 3 + 2]); glass.uv.push(0.5, 1 - (glass.pos[base * 3 + 2] + 2.6) / 4.9);
-  for (let k = 0; k < P - 1; k++) glass.idx.push(base + k, cz, base + k + 1);
-  const zFront = Z0 + (rows[0] + 0.5) * DZ, zBack = Z0 + (rows[last] + 0.5) * DZ;
-  return { upper: mk(glass, true), rails, belts, zFront, zBack, yb: YB };
-}
-
 class View {
   constructor(el, mode) {
     this.el = el; this.mode = mode; this.visible = false; this.speed = 0; this.lastUser = 0; this.flash = 0;
@@ -264,6 +215,7 @@ class View {
     el.appendChild(r.domElement);
     const s = this.scene = new THREE.Scene();
     this.pmrem = new THREE.PMREMGenerator(r);
+    this.sun = new THREE.DirectionalLight(0xffffff, 1.2); this.sun.position.set(-4, 8, -3); s.add(this.sun, new THREE.AmbientLight(0xffffff, 0.25));
     const cam = this.camera = new THREE.PerspectiveCamera(mode === 'drive' ? 50 : 35, 1, 0.1, 400);
     this.home = mode === 'drive' ? new THREE.Vector3(0, 2.7, 7.6) : new THREE.Vector3(4.0, 1.9, -4.6);
     this.look = mode === 'drive' ? new THREE.Vector3(0, 0.6, -3) : new THREE.Vector3(0, 0.75, 0);
@@ -307,6 +259,9 @@ class View {
       sp.position.set(...p); const k = mode === 'drive' ? 0.9 : 0.45; sp.scale.set(k, k, 1); s.add(sp); return sp; });
     this.tails = TAIL.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
       sp.position.set(...p); const k = mode === 'drive' ? 0.6 : 0.35; sp.scale.set(k, k, 1); s.add(sp); return sp; });
+    this.tailK = mode === 'drive' ? 0.6 : 0.35; this.brakeK = 0;
+    const st = this.stop3 = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    st.position.set(...STOP3); st.scale.set(this.tailK * 1.4, this.tailK * 0.45, 1); s.add(st);
     const beam = this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5, 14), new THREE.MeshBasicMaterial({
       map: glowTexture('rgba(255,245,210,0.55)', 'rgba(255,240,200,0.25)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.02, -8.5); s.add(beam);
@@ -334,42 +289,37 @@ class View {
     try {
       const g = await loadCar();
       const car = this.car = g.scene.clone(true);
-      if (!g.userData.cap) g.userData.cap = buildCap(car);
-      const cp = g.userData.cap;
-      this.cut = { value: new THREE.Vector4(cp.yb + 0.05, cp.zFront + 0.15, cp.zBack - 0.04, 0.97) };
+      // Zona de arriba del escaneo que no se dibuja (la sustituye la parte de arriba hecha con tus fotos)
+      this.cut = { value: new THREE.Vector4(1.03, -1.25, 1.78, 0.97) };
       this.carMats = [];
       car.traverse(o => {
         if (!o.isMesh) return;
-        // La textura del escaneo ya trae su luz: se usa casi tal cual y encima se añaden reflejos suaves del cielo
-        const m = new THREE.MeshStandardMaterial({ map: o.material.map, emissiveMap: o.material.map, emissive: 0xffffff, emissiveIntensity: 0.75,
-          color: 0x777777, side: THREE.DoubleSide, roughness: 0.38, metalness: 0, envMapIntensity: 0.8 });
-        // El escaneo tiene huecos en cristales y techo: lo que se ve por dentro, muy oscuro (como cristal tintado)
-        m.onBeforeCompile = sh => {
+        const body = !/upper/.test(o.name + (o.parent ? o.parent.name : '') + (o.material.name || ''));
+        // Las fotos y el escaneo ya traen su luz: se usan casi tal cual y encima van reflejos suaves del cielo
+        const m = new THREE.MeshStandardMaterial({ map: o.material.map, emissiveMap: o.material.map, emissive: 0xffffff, emissiveIntensity: 0.8,
+          color: 0x666666, side: THREE.DoubleSide, roughness: 0.3, metalness: 0, envMapIntensity: 0.7 });
+        if (body) m.onBeforeCompile = sh => {
           sh.uniforms.uCut = this.cut;
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
-          // Lo de arriba del escaneo (cristales y techo rotos) no se dibuja: lo sustituye la carrocería nueva
           sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;\nuniform vec4 uCut;')
             .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (vP.y > uCut.x && vP.z > uCut.y && vP.z < uCut.z && abs(vP.x) < uCut.w) discard;')
-            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (!gl_FrontFacing) gl_FragColor.rgb *= 0.12;');
+            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (!gl_FrontFacing) gl_FragColor.rgb *= 0.12;\n float rg = smoothstep(1.66, 1.74, vP.z) * smoothstep(1.06, 1.12, vP.y) * (1.0 - smoothstep(1.48, 1.54, vP.y)) * (1.0 - smoothstep(0.56, 0.64, abs(vP.x)));\n gl_FragColor.rgb *= 1.0 - 0.7 * rg;');
         };
         o.material = m; this.carMats.push(m);
       });
       this.scene.add(car);
-      // Techo y cristales que el escaneo no recogió: se rellenan con una tapa oscura que sigue la forma del coche
-      if (!g.userData.cap) g.userData.cap = buildCap(car);
-      const cap = g.userData.cap;
-      const [tc, tf] = this.upperTex || (this.upperTex = upperTextures());
-      const upMat = new THREE.MeshStandardMaterial({ map: tc, roughnessMap: tf, metalnessMap: tf, roughness: 1, metalness: 1, side: THREE.DoubleSide });
-      this.scene.add(new THREE.Mesh(cap.upper, upMat)); this.carMats.push(upMat);
+      // Barras del techo (como en tus fotos)
       const railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
-      cap.rails.forEach(pts => { if (pts.length > 3) this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.02, 8), railMat)); });
-      const rubber = new THREE.MeshStandardMaterial({ color: 0x08090a, roughness: 0.7 });
-      cap.belts.forEach(pts => { if (pts.length > 3) this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.016, 6), rubber)); });
+      for (const x of [-0.74, 0.74]) {
+        const pts = [[-0.25, 1.585], [0.2, 1.6], [1.0, 1.6], [1.5, 1.59]].map(([z, y]) => new THREE.Vector3(x, y, z));
+        this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.018, 8), railMat));
+      }
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ color: 0x08090b }));
       floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.45, 0.15); this.scene.add(floor);
       this.applyWeather(wxInfo());
       this.el.classList.add('loaded');
     } catch (e) {
+      console.log(e);
       this.el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>');
     }
   }
@@ -390,7 +340,7 @@ class View {
     this.ground.material.color.set(kind === 'nieve' ? (night ? '#3b4250' : SKY.nieve[2]) : grass);
     if (this.road) this.road.material.color.set(night ? 0x666a72 : kind === 'lluvia' || kind === 'tormenta' ? 0x9aa0a8 : 0xffffff);
     const tint = night ? 0.35 : kind === 'sol' ? 1.1 : kind === 'nubes' ? 1 : kind === 'niebla' ? 0.85 : 0.82;
-    (this.carMats || []).forEach(m => { m.envMapIntensity = 0.8 * tint; if (m.emissiveMap) m.emissiveIntensity = 0.75 * tint; });   // la luz del entorno cambia con el tiempo
+    (this.carMats || []).forEach(m => { m.envMapIntensity = 0.7 * tint; m.emissiveIntensity = 0.8 * tint; }); this.sun.intensity = night ? 0.15 : kind === 'sol' ? 2.2 : 1.1;   // la luz del entorno cambia con el tiempo
     // Faros y pilotos siempre encendidos; el haz en el suelo se nota más cuando hay poca luz
     const dim = night || kind === 'niebla' || kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta';
     this.beam.visible = this.mode === 'drive';
@@ -420,6 +370,12 @@ class View {
     const goal = Date.now() - lastGpsT < 6000 ? target : 0;
     this.speed += (goal - this.speed) * Math.min(1, dt * 1.5);
     const ms = this.mode === 'drive' ? this.speed / 3.6 : 0;
+    // Luces de freno: se encienden rápido y se apagan un poco más despacio
+    const bk = brakeOn() || window.__brakeTest ? 1 : 0;
+    this.brakeK += (bk - this.brakeK) * Math.min(1, dt * (bk ? 14 : 6));
+    const tk = this.tailK * (1 + 0.9 * this.brakeK);
+    this.tails.forEach(sp => { sp.scale.set(tk, tk, 1); sp.material.opacity = 0.75 + 0.25 * this.brakeK; });
+    this.stop3.material.opacity = this.brakeK;
     if (this.roadTex) {
       this.roadTex.offset.y = (this.roadTex.offset.y + ms * dt / TILE) % 1;
       this.posts.forEach(p => { p.position.z += ms * dt; if (p.position.z > 25) p.position.z -= 16 * 15; });
@@ -479,4 +435,4 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { views, weather: () => wxInfo() };
+window.Car3D = { views, weather: () => wxInfo(), brakeOn };

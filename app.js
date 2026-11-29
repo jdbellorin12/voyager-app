@@ -131,6 +131,7 @@
         else { misses[k] = 0; live[k] = v; }
       }
       if (slow) live.volt = await OBD.readVoltage();
+      if (live.rpm != null) window.dispatchEvent(new CustomEvent('voyager-obd', { detail: { rpm: live.rpm } }));
       tripTick();
       renderGauges();
       tick++;
