@@ -41,7 +41,9 @@
   if (!db) db = structuredClone(DEFAULTS);
   // Rellenar campos nuevos si la copia guardada es antigua
   for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} };
+  let onSaved = () => {};
+  const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
+  const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
     const withKm = db.log.filter(e => e.km).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.km - a.km);
@@ -278,7 +280,7 @@
   $('#destList').addEventListener('click', e => {
     const id = e.target.dataset.deldest; if (!id) return;
     if (!confirm('¿Quitar este destino?')) return;
-    db.destinations = db.destinations.filter(d => d.id !== id); save(); renderDest(); renderDash();
+    db.destinations = db.destinations.filter(d => d.id !== id); markDeleted(id); save(); renderDest(); renderDash();
   });
 
   // ---------- Modo salpicadero ----------
@@ -509,7 +511,7 @@
   $('#log').addEventListener('click', e => {
     const id = e.target.dataset.del; if (!id) return;
     if (!confirm('¿Borrar esta anotación?')) return;
-    db.log = db.log.filter(x => x.id !== id); save(); render();
+    db.log = db.log.filter(x => x.id !== id); markDeleted(id); save(); render();
   });
   function download(name, text, type) {
     const blob = new Blob([text], { type });
@@ -530,18 +532,22 @@
       (theirs || []).forEach(x => { if (!seen.has(x[key])) { out.push(x); seen.add(x[key]); } });
       return out;
     };
-    db.car = Object.assign({}, data.car, db.car);
-    for (const k of Object.keys(data.car)) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
-    db.log = byId(db.log, data.log);
+    const newer = (data.updated || 0) > (db.updated || 0);
+    db.car = newer ? Object.assign({}, db.car, data.car) : Object.assign({}, data.car, db.car);
+    for (const k of Object.keys(data.car || {})) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
+    db.deleted = [...new Set([...(db.deleted || []), ...(data.deleted || [])])].slice(-500);
+    const gone = new Set(db.deleted);
+    db.log = byId(db.log, data.log).filter(x => !gone.has(x.id));
     db.trips = byId(db.trips, data.trips).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
-    db.destinations = byId(db.destinations, data.destinations);
+    db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
-    db.itvChecks = Object.assign({}, data.itvChecks, db.itvChecks);
+    db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
     (data.maint || []).forEach(m => {
       const mine = db.maint.find(x => x.id === m.id);
       if (!mine) db.maint.push(m);
       else if (m.last && (!mine.last || m.last.date > mine.last.date)) mine.last = m.last;
     });
+    db.updated = Math.max(db.updated || 0, data.updated || 0);
   }
   $('#backupImport').addEventListener('change', async e => {
     const file = e.target.files[0]; if (!file) return;
@@ -557,6 +563,84 @@
       save(); render(); alert('Copia recuperada.');
     } catch { alert('Ese archivo no es una copia de esta app.'); }
     e.target.value = '';
+  });
+
+
+  // ---------- Sincronización automática (repositorio privado de GitHub) ----------
+  const SYNC_KEY = 'voyager.sync';
+  let syncCfg = {}; try { syncCfg = JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch {}
+  let syncTimer = null, syncing = false, syncState = '';
+  const b64enc = s => btoa(unescape(encodeURIComponent(s)));
+  const b64dec = s => decodeURIComponent(escape(atob(s.replace(/\s/g, ''))));
+  const syncOn = () => !!(syncCfg.repo && syncCfg.token);
+  const apiUrl = () => `https://api.github.com/repos/${syncCfg.repo}/contents/voyager.json`;
+  const ghHeaders = () => ({ Authorization: 'Bearer ' + syncCfg.token, Accept: 'application/vnd.github+json' });
+  function setSyncState(msg) { syncState = msg; const el = $('#syncState'); if (el) el.textContent = msg; }
+
+  async function pullRemote() {
+    const r = await fetch(apiUrl() + '?t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) return { data: null, sha: null };
+    if (r.status === 401 || r.status === 403) throw new Error('La clave no vale o no tiene permiso');
+    if (!r.ok) throw new Error('GitHub respondió ' + r.status);
+    const j = await r.json();
+    return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+  }
+  async function syncNow(reason) {
+    if (!syncOn() || syncing || !navigator.onLine) { if (syncOn() && !navigator.onLine) setSyncState('Sin conexión: se sincronizará luego'); return; }
+    syncing = true; setSyncState('Sincronizando…');
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data, sha } = await pullRemote();
+        const before = JSON.stringify(db);
+        if (data && data.car) { mergeData(data); }
+        const changedLocally = JSON.stringify(db) !== before;
+        if (changedLocally) { save({ keepTime: true }); render(); }
+        const body = JSON.stringify(db, null, 1);
+        if (data && JSON.stringify(data, null, 1) === body) break;  // ya iguales
+        const put = await fetch(apiUrl(), { method: 'PUT', headers: ghHeaders(), body: JSON.stringify({
+          message: 'Datos Voyager ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + (reason ? ' · ' + reason : ''),
+          content: b64enc(body), ...(sha ? { sha } : {}) }) });
+        if (put.status === 409 || put.status === 422) continue;     // otro aparato guardó a la vez: repetir
+        if (!put.ok) throw new Error('GitHub respondió ' + put.status);
+        break;
+      }
+      syncCfg.last = Date.now(); try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch {}
+      setSyncState('Sincronizado ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+    } catch (e) { setSyncState('Error al sincronizar: ' + (e.message || 'sin conexión')); }
+    syncing = false;
+  }
+  onSaved = () => { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 4000); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+  window.addEventListener('online', () => syncNow());
+  function renderSync() {
+    $('#syncRepo').value = syncCfg.repo || '';
+    $('#syncToken').value = syncCfg.token ? '••••••••' : '';
+    $('#syncOff').hidden = !syncOn();
+    setSyncState(syncOn() ? (syncState || 'Activada') : 'Desactivada: los datos solo están en este aparato');
+  }
+  $('#syncForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const repo = $('#syncRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    const tok = $('#syncToken').value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { setSyncState('Escribe el repositorio como usuario/nombre'); return; }
+    syncCfg.repo = repo; if (tok && !tok.startsWith('••')) syncCfg.token = tok;
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch {}
+    renderSync(); await syncNow('primera vez');
+  });
+  $('#syncOff').addEventListener('click', () => {
+    if (!confirm('¿Desactivar la sincronización en este aparato? Los datos se quedan aquí.')) return;
+    syncCfg = {}; try { localStorage.removeItem(SYNC_KEY); } catch {} syncState = ''; renderSync();
+  });
+
+  // Copia a iCloud con el menú de compartir (Guardar en Archivos)
+  $('#icloudSave').addEventListener('click', async () => {
+    const text = JSON.stringify(db, null, 2);
+    const name = 'voyager_datos.json';
+    try {
+      const file = new File([text], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Datos Voyager' }); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    download(name, text, 'application/json');
   });
 
   // ---------- Gasolineras ----------
@@ -665,5 +749,7 @@
     renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
   }
   render();
+  renderSync();
+  syncNow('al abrir');
   try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
 })();

@@ -119,6 +119,18 @@
       <button id="csvExport">Exportar CSV</button>
       <button id="backupExport">Copia de seguridad</button>
       <label class="button">Recuperar copia<input type="file" id="backupImport" accept=".json,application/json" hidden></label>
+      <button id="icloudSave">Guardar en iCloud</button>
+    </div>
+    <h2>Sincronización automática</h2>
+    <div class="card">
+      <p id="syncState" class="hint" style="margin:0 0 10px"></p>
+      <form id="syncForm" class="form">
+        <label>Repositorio privado <input id="syncRepo" placeholder="usuario/voyager-datos" autocapitalize="off" autocorrect="off"></label>
+        <label>Clave de GitHub <input id="syncToken" type="password" placeholder="github_pat_…" autocapitalize="off" autocorrect="off"></label>
+        <button class="primary wide" type="submit">Guardar y sincronizar</button>
+      </form>
+      <button id="syncOff" class="link" hidden>Desactivar en este aparato</button>
+      <p class="hint">iPhone e iPad se actualizan solos al abrir la app y al guardar algo. La clave se queda solo en este aparato.</p>
     </div>
   </section>
 
