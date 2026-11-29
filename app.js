@@ -192,7 +192,7 @@
       <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
         <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>
       <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
-        <div class="hint">vence ${fmtDate(c.insuranceDue)}</div></div>
+        <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>
       <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : ''}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Al día'}</div>
         <div class="hint">${db.maint.filter(m => !m.last).length} sin fecha conocida</div></div>`;
   }
