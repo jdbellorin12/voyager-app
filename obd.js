@@ -242,7 +242,7 @@ const OBD = (() => {
       const n = p.pid === '0C' || p.pid === '23' ? 2 : 1;
       if (b.length < n || b.slice(0, n).every(x => x === 0xff)) return null;
       let v = p.f(b);
-      if (key === 'rpm' && v > 0 && v < 400) v *= 4;
+      if (key === 'rpm') v *= 4;   // este coche manda las rpm reales sin el x4 del estándar
       return v;
     } catch { return null; }
   }

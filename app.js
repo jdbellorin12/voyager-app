@@ -549,7 +549,7 @@
     db.deleted = [...new Set([...(db.deleted || []), ...(data.deleted || [])])].slice(-500);
     const gone = new Set(db.deleted);
     db.log = byId(db.log, data.log).filter(x => !gone.has(x.id));
-    db.trips = byId(db.trips, data.trips).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
+    db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
