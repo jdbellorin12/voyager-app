@@ -159,7 +159,7 @@ const OBD = (() => {
     let r = '';
     try { r = await send('0100', p === '0' ? 20000 : 12000); } catch (e) { r = '(' + e.message + ')'; }
     const ok = answered(r);
-    log('Protocolo ' + label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 60)));
+    log('Protocolo ' + label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
     return ok;
   }
   async function init() {
@@ -169,10 +169,17 @@ const OBD = (() => {
     }
     // Buscar cómo habla el coche: automático y, si no, los típicos de los diésel de 2002
     ecuOk = false;
-    const tries = [['0', 'automático'], ['5', 'KWP rápido'], ['4', 'KWP lento'], ['3', 'ISO 9141'], ['6', 'CAN']];
+    const tries = [['0', 'automático'], ['2', 'J1850 VPW (Chrysler)'], ['5', 'KWP rápido'], ['4', 'KWP lento'], ['3', 'ISO 9141'], ['1', 'J1850 PWM'], ['6', 'CAN']];
     for (const [p, label] of tries) {
       emit('status', 'Buscando cómo habla el coche (' + label + ')…');
       if (await tryProto(p, label)) { ecuOk = true; break; }
+      if (p === '0') {
+        // Ver qué protocolo encontró y quién contesta (con cabeceras)
+        try { log('  encontrado: ' + (await send('ATDPN')).trim()); } catch {}
+        try { await send('ATH1'); log('  con cabeceras: ' + (await send('0100', 12000)).replace(/\s+/g, ' ').slice(0, 120)); } catch (e) { log('  con cabeceras: (' + e.message + ')'); }
+        try { await send('ATH0'); } catch {}
+        if (await tryProto('0', 'automático 2.º intento')) { ecuOk = true; break; }
+      }
     }
     let proto = '';
     try { proto = await send('ATDPN'); } catch {}
