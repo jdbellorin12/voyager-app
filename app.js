@@ -199,7 +199,7 @@
 
   // ---------- Pre-ITV ----------
   const ITV_ITEMS = [
-    ['brake', 'Testigo BRAKE apagado con el freno de mano quitado', 'En la foto del 21/11 estaba encendido. Si sigue, mirar el nivel del líquido de frenos.'],
+    ['brake', 'Testigo BRAKE apagado con el freno de mano quitado', 'Si se enciende, mirar el nivel del líquido de frenos.'],
     ['testigos', 'Ningún testigo encendido con el motor en marcha', 'Motor, ABS, airbag, aceite, batería.'],
     ['luces', 'Todas las luces funcionan', 'Cruce, largas, antiniebla, intermitentes, freno (las 3), marcha atrás, matrícula.'],
     ['neumaticos', 'Neumáticos con más de 1,6 mm y sin cortes', 'También el de repuesto. Misma medida en cada eje.'],
@@ -385,6 +385,7 @@
     const n = (name || '').toUpperCase();
     if (n.includes('CARREFOUR')) return { price: price * 0.92, why: 'Club Carrefour −8 %' };
     if (n.includes('ALCAMPO')) return { price: price - 0.01, why: 'Alcampo −1 cént.' };
+    if (n.includes('REPSOL')) return { price, why: 'Paga con Waylet: te devuelve saldo' };
     return { price, why: '' };
   }
   $('#gasFind').addEventListener('click', async () => {
@@ -456,7 +457,7 @@
     L.push('PREGUNTAS:');
     L.push('- ¿Cada cuánto toca la correa de distribución y cuándo se cambió?');
     L.push('- ¿Qué valor de opacidad trae la placa del fabricante?');
-    L.push('- Testigo BRAKE encendido en noviembre: ¿líquido de frenos?');
+    L.push('- ¿Cuándo se cambió el líquido de frenos y el anticongelante?');
     return L.join('\n');
   }
   $('#reportMake').addEventListener('click', () => { $('#reportText').textContent = makeReport(); });
