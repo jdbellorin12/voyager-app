@@ -31,6 +31,7 @@
     log: [
     ],
     dtcHistory: [],
+    dtcEvents: [],
     battery: [],
     trips: [],
     itvChecks: {},
@@ -87,6 +88,7 @@
     $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
     $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
     try { localStorage.setItem('voyager.tab', b.dataset.tab); } catch {}
+    if (b.dataset.tab === 'dtc') b.classList.remove('alert');
     window.scrollTo(0, 0);
     render();
   }));
@@ -137,7 +139,7 @@
     renderDash();
   }
   async function startLive() {
-    if (liveOn) return; liveOn = true; unsupported = new Set();
+    if (liveOn) return; liveOn = true; unsupported = new Set(); vigReset();
     const misses = {};
     let tick = 0;
     while (liveOn && OBD.isConnected()) {
@@ -156,13 +158,15 @@
       if (slow || !engineOn) { const vv = await OBD.readVoltage(); if (vv != null) live.volt = vv; batteryTrack(vv); }
       if (live.rpm != null) window.dispatchEvent(new CustomEvent('voyager-obd', { detail: { rpm: live.rpm } }));
       tripTick();
+      vigRing();
+      if (!slow) await vigTick();   // en las vueltas rápidas, para no alargar las lentas
       renderGauges();
       tick++;
       await new Promise(r => setTimeout(r, 300));
     }
     liveOn = false;
   }
-  function stopLive() { liveOn = false; renderGauges(); }
+  function stopLive() { liveOn = false; vig.on = false; renderGauges(); renderVig(); }
 
   // ---------- Recorridos (OBD + GPS) ----------
   const TRIP_KEY = 'voyager.trip';
@@ -576,7 +580,7 @@
     applyNight();
   }
   // ---------- Momentos para la dashcam (frenazos fuertes, baches y marcas a mano) ----------
-  const MARK = { frenazo: 'Frenazo fuerte', bache: 'Bache', manual: 'Marcado a mano' };
+  const MARK = { frenazo: 'Frenazo fuerte', bache: 'Bache', manual: 'Marcado a mano', averia: 'Avería o chivato' };
   const hhmmss = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   let markToast = null;
   // Bache gordo: golpe vertical fuerte con el coche en marcha (lo detecta extras.js; el aparato tiene que ir sujeto)
@@ -920,6 +924,190 @@
       : '<p class="hint">Todavía no se ha leído ninguna avería.</p>';
   }
 
+  // ---------- Vigilante de averías ----------
+  // Mientras el OBD está conectado mira cada poco si el coche apunta una avería nueva.
+  // En cuanto aparece, guarda la hora, el sitio, la "foto" del coche y el último minuto de datos, y avisa.
+  // Para no estorbar a los datos en directo hace como mucho una pregunta extra en cada vuelta.
+  const VIG = { MIL_EVERY: 10000, CODES_EVERY: 30000, DEEP_EVERY: 60000, RING_MS: 90000 };
+  const vig = { on: false, start: 0, lastMil: 0, lastCodes: 0, lastDeep: 0, checks: 0, mil: null, seen: new Set(), first: true, hurryUntil: 0, ring: [], lastErr: '', busy: false };
+  const DEEP_KEY = 'voyager.deepDtc';
+  const deepWanted = () => { try { return localStorage.getItem(DEEP_KEY) === '1'; } catch { return false; } };
+  function vigReset() { Object.assign(vig, { on: false, start: Date.now(), lastMil: 0, lastCodes: 0, lastDeep: 0, checks: 0, mil: null, first: true, hurryUntil: 0, ring: [], lastErr: '' }); vig.seen = new Set(); }
+  function vigRing() {
+    const now = Date.now();
+    vig.ring.push({ t: now, rpm: live.rpm ?? null, coolant: live.coolant ?? null, load: live.load ?? null, map: live.map ?? null, intake: live.intake ?? null, rail: live.rail ?? null, volt: live.volt ?? null, speed: gps && now - gps.t < 5000 ? gps.speed : null });
+    while (vig.ring.length && now - vig.ring[0].t > VIG.RING_MS) vig.ring.shift();
+  }
+  // Resumen del último minuto y medio: valor más bajo, más alto y el último de cada dato
+  function ringSummary() {
+    const keys = ['rpm', 'speed', 'coolant', 'load', 'map', 'intake', 'rail', 'volt'], out = {};
+    keys.forEach(k => {
+      const v = vig.ring.map(r => r[k]).filter(x => x != null);
+      if (v.length) out[k] = { min: Math.min(...v), max: Math.max(...v), last: v[v.length - 1] };
+    });
+    return out;
+  }
+  // Una sola pregunta al coche por vuelta del panel en directo
+  async function vigTick() {
+    if (!OBD.isConnected() || !OBD.ecuOk() || vig.busy) return;
+    const now = Date.now();
+    vig.on = true;
+    const hurry = now < vig.hurryUntil;
+    vig.busy = true;
+    try {
+      if (vig.first || now - vig.lastCodes >= (hurry ? VIG.MIL_EVERY : VIG.CODES_EVERY)) { vig.lastCodes = now; await vigCodes(); }
+      else if (now - vig.lastMil >= VIG.MIL_EVERY) {
+        vig.lastMil = now;
+        const m = await OBD.readMil();
+        if (m) {
+          const changed = vig.mil && (m.on !== vig.mil.on || m.count !== vig.mil.count);
+          vig.mil = m;
+          if (changed) vig.lastCodes = 0;   // ha cambiado algo: mirar los códigos ya en la siguiente vuelta
+        }
+      } else if (deepWanted() && now - vig.lastDeep >= VIG.DEEP_EVERY && now - vig.start > 20000) {
+        vig.lastDeep = now;
+        const d = await OBD.readDtcsDeep();
+        if (d.ok) found(d.codes.map(c => c.code), 'fondo', d.codes);
+      }
+    } finally { vig.busy = false; }
+    renderVig();
+  }
+  async function vigCodes() {
+    let codes;
+    try { codes = await OBD.readDtcs(); vig.checks++; vig.lastErr = ''; }
+    catch { vig.lastErr = 'El coche no contestó a la última comprobación.'; return; }
+    found([...codes.stored, ...codes.pending], 'normal', null, codes);
+  }
+  async function found(list, how, deepInfo, codes) {
+    const fresh = list.filter(c => !vig.seen.has(c));
+    const wasFirst = vig.first;
+    vig.first = false;
+    if (!fresh.length) return;
+    fresh.forEach(c => vig.seen.add(c));
+    if (codes) recordDtcs(codes); else recordDtcs({ stored: fresh, pending: [] });
+    const freeze = await OBD.readFreeze();
+    const ev = makeEvent(wasFirst && how === 'normal' ? 'conectar' : 'nueva', fresh, freeze);
+    if (codes) ev.pending = fresh.filter(c => codes.pending.includes(c));
+    if (deepInfo) ev.deep = deepInfo.filter(d => fresh.includes(d.code)).map(d => ({ code: d.code, st: d.status.toString(16).padStart(2, '0').toUpperCase() }));
+    saveEvent(ev);
+    // Lo que ya estaba guardado al conectar se apunta, pero solo se avisa en voz alta de lo nuevo
+    alertEvent(ev, ev.kind === 'nueva');
+  }
+  function makeEvent(kind, codes, freeze) {
+    const now = Date.now(), fresh = gps && now - gps.t < 15000;
+    return {
+      id: 'e' + now, t: now, kind, codes, mil: vig.mil ? { ...vig.mil } : null,
+      lat: fresh ? +gps.lat.toFixed(5) : null, lon: fresh ? +gps.lon.toFixed(5) : null,
+      now: { rpm: live.rpm ?? null, speed: fresh ? gps.speed : null, coolant: live.coolant ?? null, load: live.load ?? null, map: live.map ?? null, intake: live.intake ?? null, rail: live.rail ?? null, volt: live.volt ?? null },
+      before: ringSummary(), freeze: freeze || null, trip: trip ? trip.start : null,
+    };
+  }
+  function saveEvent(ev) {
+    db.dtcEvents = [ev, ...(db.dtcEvents || [])].slice(0, 200);
+    save();
+    // Sin GPS en marcha: pedir el sitio una vez para saber dónde pasó
+    if (ev.lat == null && navigator.geolocation) navigator.geolocation.getCurrentPosition(p => {
+      ev.lat = +p.coords.latitude.toFixed(5); ev.lon = +p.coords.longitude.toFixed(5); save(); renderVig();
+    }, () => {}, { enableHighAccuracy: true, maximumAge: 60000, timeout: 20000 });
+    if (trip) {   // también como momento para buscar en la dashcam
+      const m = trip.marks || (trip.marks = []);
+      m.push({ t: ev.t, k: 'averia', v: ev.now.speed, lat: ev.lat, lon: ev.lon });
+      persistTrip();
+    }
+    renderVig(); renderDtcHistory();
+  }
+  // Aviso: pitido, voz y cartel en el salpicadero
+  function alertEvent(ev, loud) {
+    const txt = ev.kind === 'chivato'
+      ? (ev.codes.length ? 'Apuntado. El coche tiene ' + ev.codes.join(', ') : 'Apuntado el momento. Sigo mirando un par de minutos')
+      : (ev.kind === 'conectar' ? 'Avería guardada de antes: ' : '¡Avería nueva pillada! ') + ev.codes.join(', ');
+    const el = $('#dAlert');
+    if (el) { el.textContent = '⚠ ' + txt + ' · ' + hhmmss(ev.t); el.hidden = false; clearTimeout(alertEvent.tm); alertEvent.tm = setTimeout(() => { el.hidden = true; }, 60000); }
+    const tab = $('.tabs button[data-tab="dtc"]'); if (tab) tab.classList.add('alert');
+    if (!loud) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext, ctx = alertEvent.ctx || (alertEvent.ctx = new AC());
+      [0, 0.25, 0.5].forEach(d => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; g.gain.value = 0.25; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + 0.15); });
+    } catch {}
+    try {
+      if (window.speechSynthesis) {
+        const say = ev.kind === 'chivato' ? txt : 'Avería nueva. Código ' + ev.codes.map(c => c.split('').join(' ')).join(', y ') + '. Queda guardada para Javi.';
+        const u = new SpeechSynthesisUtterance(say); u.lang = 'es-ES'; speechSynthesis.speak(u);
+      }
+    } catch {}
+  }
+  // Botón «Lo veo encendido»: apunta el momento aunque el coche no dé ningún código
+  async function sawLight() {
+    const ev = makeEvent('chivato', [], null);
+    if (OBD.isConnected() && OBD.ecuOk()) {
+      const wait = Date.now() + 8000;
+      while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
+      vig.busy = true;
+      try {
+        ev.mil = await OBD.readMil();
+        try { const c = await OBD.readDtcs(); ev.codes = [...c.stored, ...c.pending]; ev.pending = c.pending; recordDtcs(c); ev.codes.forEach(x => vig.seen.add(x)); } catch {}
+        if (ev.codes.length) ev.freeze = await OBD.readFreeze();
+      } finally { vig.busy = false; }
+      vig.hurryUntil = Date.now() + 120000;   // los dos minutos siguientes, mirar más a menudo
+    }
+    saveEvent(ev);
+    alertEvent(ev, true);
+  }
+  const VAL = { rpm: ['rpm', ''], speed: ['km/h', ''], coolant: ['°C motor', ''], load: ['% carga', ''], map: ['kPa turbo', ''], intake: ['°C aire', ''], rail: ['bar gasoil', ''], volt: ['V batería', ''] };
+  const vigFmt = (k, v) => k === 'volt' ? v.toFixed(1).replace('.', ',') : Math.round(v).toLocaleString('es-ES');
+  const valsText = o => Object.keys(VAL).filter(k => o && o[k] != null).map(k => vigFmt(k, o[k]) + ' ' + VAL[k][0]).join(' · ');
+  const rangeText = o => Object.keys(VAL).filter(k => o && o[k]).map(k => `${VAL[k][0]} ${vigFmt(k, o[k].min)}–${vigFmt(k, o[k].max)}`).join(' · ');
+  const KIND = { nueva: 'Avería nueva mientras conducías', conectar: 'Ya estaba guardada al conectar', chivato: 'Marcaste «lo veo encendido»' };
+  const fmtDT = t => new Date(t).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  function eventText(ev) {
+    const L = [`${fmtDT(ev.t)} · ${KIND[ev.kind] || ''}`];
+    L.push(ev.codes.length ? 'Códigos: ' + ev.codes.map(c => `${c}${(ev.pending || []).includes(c) ? ' (en observación)' : ''} (${DTC.describe(c).title})`).join(', ') : 'El coche no dio ningún código en ese momento.');
+    if (ev.mil) L.push(`Testigo de avería del motor según el coche: ${ev.mil.on ? 'encendido' : 'apagado'}${ev.mil.count ? ', ' + ev.mil.count + ' código(s)' : ''}`);
+    if (ev.deep && ev.deep.length) L.push('Lectura a fondo: ' + ev.deep.map(d => d.code + ' (estado ' + d.st + ')').join(', '));
+    if (ev.lat != null) L.push(`Sitio: https://maps.google.com/?q=${ev.lat},${ev.lon}`);
+    const nv = valsText(ev.now); if (nv) L.push('En ese momento: ' + nv);
+    const bv = rangeText(ev.before); if (bv) L.push('Minuto y medio antes (mín–máx): ' + bv);
+    if (ev.freeze) { const fv = valsText(ev.freeze.data); L.push(`Foto que guardó el coche (por ${ev.freeze.code})${fv ? ': ' + fv : ''}`); }
+    return L;
+  }
+  function renderVig() {
+    const box = $('#vigState'); if (!box) return;
+    const ok = OBD.isConnected() && OBD.ecuOk();
+    const ago = vig.lastCodes ? Math.round((Date.now() - vig.lastCodes) / 1000) : null;
+    box.innerHTML = ok
+      ? `<p class="ok"><b>Vigilando.</b> Miro el testigo cada 10 s y los códigos cada 30 s${deepWanted() ? ', y la lectura a fondo cada minuto' : ''}. ${vig.checks} comprobaciones${ago != null ? ', la última hace ' + ago + ' s' : ''}.${vig.mil ? ' Testigo del motor: ' + (vig.mil.on ? '<b class="bad">encendido</b>' : 'apagado') + '.' : ''}</p>${vig.lastErr ? `<p class="warn">${esc(vig.lastErr)}</p>` : ''}`
+      : '<p class="hint">Conecta el OBD y vigilo solo mientras conduces. Deja la app abierta (por ejemplo en el salpicadero): con la pantalla apagada o en otra app no puedo mirar.</p>';
+    const list = db.dtcEvents || [];
+    $('#vigEvents').innerHTML = list.length
+      ? list.slice(0, 30).map(ev => `<div class="dtc vigev"><b>${esc(fmtDT(ev.t))}</b> <span class="pill ${ev.kind === 'nueva' ? 'alta' : ev.kind === 'chivato' ? 'media' : 'baja'}">${esc(KIND[ev.kind] || '')}</span>
+          ${eventText(ev).slice(1).map(l => `<div class="hint">${l.startsWith('Sitio: ') ? `Sitio: <a href="${esc(l.slice(7))}" target="_blank" rel="noopener">ver en el mapa</a>` : esc(l)}</div>`).join('')}
+          <button class="link" data-del="${esc(ev.id)}">Quitar</button></div>`).join('')
+      : '<p class="hint">Todavía no se ha pillado nada.</p>';
+  }
+  $('#vigEvents').addEventListener('click', e => {
+    const id = e.target.dataset.del; if (!id || !confirm('¿Quitar este apunte?')) return;
+    db.dtcEvents = (db.dtcEvents || []).filter(x => x.id !== id); markDeleted(id); save(); renderVig();
+  });
+  $('#vigSaw').addEventListener('click', sawLight);
+  $('#dashSaw').addEventListener('click', sawLight);
+  $('#vigDeep').addEventListener('click', async () => {
+    if (!(await needObd())) return;
+    const out = $('#vigDeepResult'); out.innerHTML = '<p class="hint">Preguntando a la centralita… (hasta medio minuto)</p>';
+    const wait = Date.now() + 8000;
+    while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
+    vig.busy = true;
+    let d;
+    try { d = await OBD.readDtcsDeep(); } finally { vig.busy = false; }
+    if (!d.ok) { try { localStorage.removeItem(DEEP_KEY); } catch {} out.innerHTML = `<p class="warn">${esc(d.why)} No pasa nada: el vigilante sigue con la lectura normal.</p>`; renderVig(); return; }
+    try { localStorage.setItem(DEEP_KEY, '1'); } catch {}
+    out.innerHTML = `<p class="ok"><b>Funciona.</b> A partir de ahora el vigilante la usa también.</p>` + (d.codes.length
+      ? d.codes.map(c => dtcHtml(c.code, ` <span class="hint">estado ${c.status.toString(16).padStart(2, '0').toUpperCase()}</span>`)).join('')
+      : '<p class="ok">La centralita dice que no tiene averías guardadas.</p>');
+    if (d.codes.length) found(d.codes.map(c => c.code), 'fondo', d.codes);
+    renderVig();
+  });
+  setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
+
   // ---------- Libro ----------
   const TYPE_LABEL = { compra: 'Compra', repostaje: 'Repostaje', km: 'Km', mantenimiento: 'Mantenimiento', reparacion: 'Reparación', recorrido: 'Recorrido', otro: 'Otro' };
   const form = $('#entryForm');
@@ -1008,6 +1196,7 @@
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
+    db.dtcEvents = byId(db.dtcEvents, data.dtcEvents).filter(x => !gone.has(x.id)).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 200);
     db.battery = byId(db.battery, data.battery).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 120);
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
     (data.maint || []).forEach(m => {
@@ -1193,6 +1382,12 @@
       db.dtcHistory.slice(0, 10).forEach(h => L.push(`- ${h.code} (${fmtDate(h.last)}): ${DTC.describe(h.code).title}`));
       L.push('');
     }
+    const evs = (db.dtcEvents || []).slice(0, 8);
+    if (evs.length) {
+      L.push('AVERÍAS Y CHIVATO PILLADOS AL CONDUCIR:');
+      evs.forEach(ev => { const t = eventText(ev); L.push('- ' + t[0]); t.slice(1).forEach(x => L.push('    ' + x)); });
+      L.push('');
+    }
     const ex = window.VoyagerExtras ? window.VoyagerExtras.report() : [];
     if (ex.length) { L.push('LO QUE HA NOTADO LA APP:'); ex.forEach(x => L.push('- ' + x)); L.push(''); }
     L.push('MANTENIMIENTO:');
@@ -1235,7 +1430,7 @@
     el.innerHTML = L.map(x => `<div>${x}</div>`).join('');
   }
   function render() {
-    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
+    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderVig(); renderLibro();
   }
   render();
   renderSync();

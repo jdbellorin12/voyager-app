@@ -247,6 +247,89 @@ const OBD = (() => {
     } catch { return null; }
   }
 
+  // Convierte los bytes de un dato en su valor, con los mismos arreglos de este coche
+  function decodePid(key, b) {
+    const p = PIDS[key];
+    if (!b || !b.length) return null;
+    const n = p.pid === '0C' || p.pid === '23' ? 2 : 1;
+    if (b.length < n || b.slice(0, n).every(x => x === 0xff)) return null;
+    let v = p.f(b);
+    if (key === 'rpm') v *= 4;
+    return v;
+  }
+
+  // "Foto" que guarda el propio coche en el momento en que apunta una avería (modo 02).
+  // Primero pregunta qué avería la causó; si no hay foto, no pregunta nada más.
+  async function readFreeze() {
+    try {
+      const r = await send('020200', 5000);
+      const b = parseBytes(r, '420200');
+      if (!b || b.length < 2 || (b[0] === 0 && b[1] === 0)) return null;
+      const out = { code: decodeDtc(b[0], b[1]), data: {} };
+      for (const key of ['rpm', 'speed', 'coolant', 'load', 'map', 'intake', 'rail']) {
+        try {
+          const rr = await send('02' + PIDS[key].pid + '00', 4000);
+          const v = decodePid(key, parseBytes(rr, '42' + PIDS[key].pid + '00'));
+          if (v != null) out.data[key] = v;
+        } catch {}
+      }
+      return out;
+    } catch { return null; }
+  }
+
+  // Lectura a fondo: pregunta a la centralita del motor con su propio idioma (KWP2000),
+  // que a veces enseña averías que la lectura normal no ve. Solo con los protocolos KWP.
+  const ADDRS = ['10', '15', '11'];
+  function headerOf(forma) {
+    const t = TRIES.find(x => x.id === forma);
+    const h = t && t.cmds.find(c => c.startsWith('ATSH'));
+    return h ? h.slice(4) : 'C133F1';   // C1 33 F1 = cabecera normal del OBD en KWP
+  }
+  function parseKwpDtcs(text) {
+    const clean = text.replace(/\s/g, '').toUpperCase();
+    if (/NODATA|ERROR|UNABLE|STOPPED|\?/.test(clean)) return null;
+    const i = clean.indexOf('58');
+    if (i < 0) return null;
+    const n = parseInt(clean.substr(i + 2, 2), 16);
+    const hex = clean.slice(i + 4), out = [];
+    for (let j = 0; j + 5 < hex.length && out.length < (isNaN(n) ? 40 : n); j += 6) {
+      const a = parseInt(hex.substr(j, 2), 16), b = parseInt(hex.substr(j + 2, 2), 16), st = parseInt(hex.substr(j + 4, 2), 16);
+      if (isNaN(a) || isNaN(b) || (a === 0 && b === 0)) continue;
+      out.push({ code: decodeDtc(a, b), status: st });
+    }
+    return out;
+  }
+  async function readDtcsDeep() {
+    const forma = raw._forma || '';
+    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.' };
+    const base = headerOf(forma);
+    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
+    const addrs = mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS;
+    let result = null, used = null;
+    try {
+      for (const a of addrs) {
+        try { await send('ATSH81' + a + 'F1'); } catch { continue; }
+        let r = '';
+        try { r = await send('1802FF00', 5000); } catch { r = ''; }
+        let codes = parseKwpDtcs(r);
+        if (codes == null) { try { codes = parseKwpDtcs(await send('1800FF00', 5000)); } catch {} }
+        log('Lectura a fondo en ' + a + ': ' + (r.replace(/\s+/g, ' ').slice(0, 80) || 'sin respuesta'));
+        if (codes != null) { result = codes; used = a; break; }
+      }
+    } finally {
+      // Volver siempre a la cabecera de antes para no estropear los datos en directo
+      try { await send('ATSH' + base); } catch {}
+      let back = '';
+      try { back = await send('0100', 6000); } catch {}
+      if (!answered(back)) {
+        const t = TRIES.find(x => x.id === forma);
+        if (t) { log('Tras la lectura a fondo el coche no contestaba: reconectando'); await tryProto(t); }
+      }
+    }
+    if (result == null) return { ok: false, why: 'La centralita no contestó a la lectura a fondo.' };
+    return { ok: true, addr: used, codes: result };
+  }
+
   async function readVoltage() {
     try {
       const r = await send('ATRV');
@@ -328,5 +411,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
+  return { supported, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, clearDtcs, readReadiness, PIDS };
 })();
