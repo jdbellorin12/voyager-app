@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=25">
+<link rel="stylesheet" href="styles.css?v=26">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 24;
+window.APP_V = 26;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 24;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 24</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 25</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -99,6 +99,8 @@ window.APP_V = 24;
   </section>
 
   <!-- PRE-ITV -->
+  <section id="tab-tendencias" class="tab"><div id="trends"></div></section>
+
   <section id="tab-itv" class="tab">
     <div class="card" id="itvInfo"></div>
     <h2>Comprobación con el OBD</h2>
@@ -208,6 +210,7 @@ window.APP_V = 24;
 
 <nav class="tabs">
   <button data-tab="panel" class="active"><span>🚐</span>Panel</button>
+  <button data-tab="tendencias"><span>📈</span>Tendencias</button>
   <button data-tab="itv"><span>✅</span>Pre-ITV</button>
   <button data-tab="dtc"><span>⚠️</span>Averías</button>
   <button data-tab="libro"><span>📒</span>Libro</button>
@@ -265,14 +268,15 @@ window.APP_V = 24;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=25"></script>
-<script src="obd.js?v=25"></script>
-<script src="guia.js?v=25"></script>
-<script src="vlog.js?v=25"></script>
-<script src="app.js?v=25"></script>
-<script src="turn.js?v=25"></script>
-<script src="extras.js?v=25"></script>
+<script src="dtc.js?v=26"></script>
+<script src="obd.js?v=26"></script>
+<script src="guia.js?v=26"></script>
+<script src="vlog.js?v=26"></script>
+<script src="app.js?v=26"></script>
+<script src="turn.js?v=26"></script>
+<script src="extras.js?v=26"></script>
+<script src="trends.js?v=26"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=25"></script>
+<script type="module" src="car3d.js?v=26"></script>
 </body>
 </html>
