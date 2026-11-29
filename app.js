@@ -735,6 +735,9 @@
     L.push('- ¿Cada cuánto toca la correa de distribución y cuándo se cambió?');
     L.push('- ¿Qué valor de opacidad trae la placa del fabricante?');
     L.push('- ¿Cuándo se cambió el líquido de frenos y el anticongelante?');
+    L.push('- ¿Qué aceite y cuántos litros le pones? ¿Y qué presión de ruedas recomiendas?');
+    L.push('- ¿Cada cuánto cambiamos el filtro de gasoil y lo purgamos de agua?');
+    L.push('- ¿El cuadro tiene testigo de agua en el gasoil?');
     return L.join('\n');
   }
   $('#reportMake').addEventListener('click', () => { $('#reportText').textContent = makeReport(); });
