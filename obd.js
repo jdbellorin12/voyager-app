@@ -4,14 +4,19 @@ const OBD = (() => {
   // Servicios de los adaptadores ELM327 Bluetooth LE conocidos (clones, Vgate,
   // OBDLink, Veepeak, Konnwei, Allstric...). Hay que nombrarlos todos: si no,
   // el navegador no deja usarlos aunque el adaptador los tenga.
+  const full = n => '0000' + n.toString(16).padStart(4, '0') + '-0000-1000-8000-00805f9b34fb';
   const SERVICES = [
-    0xfff0, 0xffe0, 0xffe5, 0x18f0, 0xfee0, 0xfee7, 0xae00, 0xae30, 0xbee0, 0xfff1,
+    ...[0xfff0, 0xffe0, 0x18f0, 0xfee0, 0xffe5, 0xfee7, 0xae00, 0xae30, 0xbee0].map(full),
     'e7810a71-73ae-499d-8c15-faa9aef0c3f2',          // Vgate / iCar
     '49535343-fe7d-4ae5-8fa9-9fafd205e455',          // OBDLink / Microchip
     '6e400001-b5a3-f393-e0a9-e50e24dcca9e',          // Nordic UART
-    '0000fff0-0000-1000-8000-00805f9b34fb',
-    '0000ffe0-0000-1000-8000-00805f9b34fb',
-    '000018f0-0000-1000-8000-00805f9b34fb',
+  ];
+  // Si el navegador no acepta la lista larga, se prueba con otras más cortas
+  const SERVICE_LISTS = [
+    SERVICES,
+    [0xfff0, 0xffe0, 0x18f0, 0xfee0].map(full).concat('e7810a71-73ae-499d-8c15-faa9aef0c3f2'),
+    [0xfff0, 0xffe0, 0x18f0].map(full),
+    null,
   ];
 
   let device = null, writer = null, notifier = null;
@@ -43,12 +48,19 @@ const OBD = (() => {
     if (!supported()) throw new Error('NO_BT');
     trace.length = 0;
     writer = notifier = null;
-    try {
-      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
-    } catch (err) {
-      if (err && err.name === 'NotFoundError') throw err;   // cerró la lista sin elegir
-      throw fail('Elegir aparato', err);
+    device = null;
+    let lastReqErr = null;
+    for (let i = 0; i < SERVICE_LISTS.length && !device; i++) {
+      const list = SERVICE_LISTS[i];
+      const opts = list ? { acceptAllDevices: true, optionalServices: list } : { acceptAllDevices: true };
+      try { device = await navigator.bluetooth.requestDevice(opts); log('Lista abierta con la opción ' + (i + 1)); }
+      catch (err) {
+        if (err && err.name === 'NotFoundError') throw err;   // cerró la lista sin elegir
+        lastReqErr = err;
+        log('Opción ' + (i + 1) + ' para abrir la lista falló: ' + ((err && (err.name + ' ' + err.message)) || err));
+      }
     }
+    if (!device) throw fail('Elegir aparato', lastReqErr);
     log('Aparato elegido: ' + (device.name || '(sin nombre)'));
     device.addEventListener('gattserverdisconnected', () => { writer = notifier = null; emit('disconnected'); });
     emit('status', 'Conectando con ' + (device.name || 'el adaptador') + '…');
