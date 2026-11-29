@@ -1,11 +1,17 @@
 // Conexión con el adaptador ELM327 Bluetooth LE (Web Bluetooth).
 // En iPad solo funciona dentro del navegador Bluefy.
 const OBD = (() => {
-  // Servicios habituales de los ELM327 BLE (clones, Vgate, OBDLink, Veepeak...)
+  // Servicios de los adaptadores ELM327 Bluetooth LE conocidos (clones, Vgate,
+  // OBDLink, Veepeak, Konnwei, Allstric...). Hay que nombrarlos todos: si no,
+  // el navegador no deja usarlos aunque el adaptador los tenga.
   const SERVICES = [
-    0xfff0, 0xffe0, 0x18f0, 0xfee0,
-    'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    0xfff0, 0xffe0, 0xffe5, 0x18f0, 0xfee0, 0xfee7, 0xae00, 0xae30, 0xbee0, 0xfff1,
+    'e7810a71-73ae-499d-8c15-faa9aef0c3f2',          // Vgate / iCar
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455',          // OBDLink / Microchip
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e',          // Nordic UART
+    '0000fff0-0000-1000-8000-00805f9b34fb',
     '0000ffe0-0000-1000-8000-00805f9b34fb',
+    '000018f0-0000-1000-8000-00805f9b34fb',
   ];
 
   let device = null, writer = null, notifier = null;
@@ -13,33 +19,79 @@ const OBD = (() => {
   const queue = [];
   let busy = false;
   const listeners = new Set();
+  const trace = [];   // diagnóstico visible en pantalla
 
   function emit(ev, data) { listeners.forEach(fn => fn(ev, data)); }
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+  function log(msg) { trace.push(msg); emit('log', msg); }
+  function getLog() { return trace.slice(); }
+  const short = u => String(u).replace(/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i, '$1');
+  const props = p => ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(k => p[k]).join(',');
 
   function supported() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
 
+  function fail(stage, err) {
+    const e = new Error(stage);
+    e.stage = stage;
+    e.detail = err ? ((err.name || 'Error') + ': ' + (err.message || err)) : '';
+    if (e.detail) log('✗ ' + stage + ' → ' + e.detail);
+    else log('✗ ' + stage);
+    return e;
+  }
+
   async function connect() {
     if (!supported()) throw new Error('NO_BT');
-    device = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: SERVICES,
-    });
+    trace.length = 0;
+    writer = notifier = null;
+    try {
+      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+    } catch (err) {
+      if (err && err.name === 'NotFoundError') throw err;   // cerró la lista sin elegir
+      throw fail('Elegir aparato', err);
+    }
+    log('Aparato elegido: ' + (device.name || '(sin nombre)'));
     device.addEventListener('gattserverdisconnected', () => { writer = notifier = null; emit('disconnected'); });
     emit('status', 'Conectando con ' + (device.name || 'el adaptador') + '…');
-    const server = await device.gatt.connect();
-    const services = await server.getPrimaryServices();
+
+    let server = null, lastErr = null;
+    for (let i = 0; i < 3 && !server; i++) {
+      try { server = await device.gatt.connect(); }
+      catch (err) { lastErr = err; log('Intento ' + (i + 1) + ' de conexión falló: ' + (err.message || err)); await new Promise(r => setTimeout(r, 800)); }
+    }
+    if (!server) throw fail('Conectar por Bluetooth', lastErr);
+    log('Conectado por Bluetooth');
+
+    // Buscar servicios: primero todos de golpe, y si no, uno a uno
+    let services = [];
+    try { services = await server.getPrimaryServices(); }
+    catch (err) { log('Lista de servicios falló: ' + (err.message || err)); }
+    if (!services.length) {
+      for (const u of SERVICES) {
+        try { services.push(await server.getPrimaryService(u)); } catch {}
+      }
+    }
+    log('Servicios: ' + (services.map(s => short(s.uuid)).join(', ') || 'ninguno'));
+    if (!services.length) throw fail('NO_SERVICES');
+
+    // Elegir, si se puede, escritura y avisos dentro del mismo servicio
+    const found = [];
     for (const s of services) {
       let chars = [];
-      try { chars = await s.getCharacteristics(); } catch { continue; }
-      for (const c of chars) {
-        if (!notifier && (c.properties.notify || c.properties.indicate)) notifier = c;
-        if (!writer && (c.properties.write || c.properties.writeWithoutResponse)) writer = c;
-      }
-      if (writer && notifier) break;
+      try { chars = await s.getCharacteristics(); }
+      catch (err) { log('  ' + short(s.uuid) + ': no deja ver sus partes (' + (err.message || err) + ')'); continue; }
+      for (const c of chars) log('  ' + short(s.uuid) + ' › ' + short(c.uuid) + ' [' + props(c.properties) + ']');
+      const n = chars.find(c => c.properties.notify || c.properties.indicate);
+      const w = chars.find(c => c.properties.writeWithoutResponse || c.properties.write);
+      found.push({ s, n, w });
     }
-    if (!writer || !notifier) throw new Error('NO_CHAR');
-    await notifier.startNotifications();
+    const both = found.find(f => f.n && f.w);
+    notifier = both ? both.n : (found.find(f => f.n) || {}).n;
+    writer = both ? both.w : (found.find(f => f.w) || {}).w;
+    if (!writer || !notifier) throw fail('NO_CHAR');
+    log('Uso: escribir ' + short(writer.uuid) + ', leer ' + short(notifier.uuid));
+
+    try { await notifier.startNotifications(); }
+    catch (err) { throw fail('Activar avisos del adaptador', err); }
     notifier.addEventListener('characteristicvaluechanged', onData);
     emit('status', 'Preparando el adaptador…');
     await init();
@@ -89,7 +141,7 @@ const OBD = (() => {
   }
 
   async function init() {
-    try { await send('ATZ', 6000); } catch {}
+    try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0']) {
       try { await send(c); } catch {}
     }
@@ -97,6 +149,7 @@ const OBD = (() => {
     try { await send('0100', 15000); } catch {}
     let proto = '';
     try { proto = await send('ATDPN'); } catch {}
+    log('Protocolo: ' + (proto || '?'));
     emit('protocol', proto);
   }
 
@@ -216,5 +269,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
+  return { supported, getLog, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
 })();

@@ -65,7 +65,7 @@
   }));
 
   // ---------- Bluetooth ----------
-  const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.textContent = msg || ''; };
+  const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.style.whiteSpace = 'pre-line'; s.textContent = msg || ''; };
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
     if (ev === 'connected') { status(''); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
@@ -77,9 +77,11 @@
     try { await OBD.connect(); }
     catch (e) {
       if (e && e.name === 'NotFoundError') { status(''); return; } // canceló la ventana
-      status(e.message === 'NO_CHAR'
+      const head = e.message === 'NO_CHAR' || e.message === 'NO_SERVICES'
         ? 'Ese aparato no parece un adaptador OBD. Prueba a elegir otro de la lista.'
-        : 'No se pudo conectar. Comprueba que el adaptador tiene luz y el contacto está puesto.');
+        : 'No se pudo conectar (paso: ' + (e.stage || e.name || '?') + ').';
+      const detail = e.detail || (e.stage ? '' : ((e.name || '') + ': ' + (e.message || e)));
+      status(head + (detail ? '\n' + detail : '') + '\n\nDetalles para Claude:\n' + OBD.getLog().join('\n'));
     }
   });
   async function needObd() {
