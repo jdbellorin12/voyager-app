@@ -43,6 +43,8 @@
   for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
   let onSaved = () => {};
   const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
+  // Ajustes de la forma del coche en 3D (car3d.js); viajan con el resto de datos al sincronizar
+  window.VoyagerShape = { get: () => db.car.shape || null, set: v => { db.car.shape = v || null; save(); } };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -655,6 +657,7 @@
       else if (m.last && (!mine.last || m.last.date > mine.last.date)) mine.last = m.last;
     });
     db.updated = Math.max(db.updated || 0, data.updated || 0);
+    window.dispatchEvent(new Event('voyager-shape'));
   }
   $('#backupImport').addEventListener('change', async e => {
     const file = e.target.files[0]; if (!file) return;

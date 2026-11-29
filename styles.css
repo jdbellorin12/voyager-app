@@ -168,6 +168,13 @@ body.dash-on { overflow: hidden; }
 .p3d canvas, .d3d canvas { display: block; width: 100% !important; height: 100% !important; }
 .car3d-card .wx { padding: 10px 14px 0; }
 .car3d-card > .hint { padding: 0 14px 12px; margin: 4px 0 0; }
+.shape-edit { padding: 0 14px 14px; }
+.shape-edit summary { cursor: pointer; font-weight: 600; color: var(--accent, #1a73e8); padding: 4px 0; }
+.shape-row { display: block; margin: 10px 0 0; font-size: 14px; }
+.shape-row span { display: flex; justify-content: space-between; gap: 8px; }
+.shape-row b { font-weight: 600; white-space: nowrap; }
+.shape-row input { width: 100%; min-height: 0; padding: 0; margin: 4px 0 0; accent-color: var(--accent, #1a73e8); }
+#shapeReset { margin-top: 14px; }
 .p3d .wx-chip { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(10,14,20,.6); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 14px; }
 .dspeed { position: relative; align-self: stretch; border-radius: 16px; overflow: hidden; min-height: 38vh; }
 .d3d { position: absolute; inset: 0; touch-action: none; background: #11161e; }

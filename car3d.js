@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=17';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -307,14 +308,11 @@ class View {
             .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (!gl_FrontFacing) gl_FragColor.rgb *= 0.12;\n float rg = smoothstep(1.66, 1.74, vP.z) * smoothstep(1.06, 1.12, vP.y) * (1.0 - smoothstep(1.48, 1.54, vP.y)) * (1.0 - smoothstep(0.56, 0.64, abs(vP.x)));\n gl_FragColor.rgb *= 1.0 - 0.7 * rg;');
         };
         o.material = m; this.carMats.push(m);
+        if (!body) this.upper = o;
       });
       this.scene.add(car);
-      // Barras del techo (como en tus fotos)
-      const railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
-      for (const x of [-0.64, 0.64]) {
-        const pts = [[-0.25, 1.537], [0.2, 1.559], [1.0, 1.556], [1.5, 1.547]].map(([z, y]) => new THREE.Vector3(x, y, z));
-        this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.018, 8), railMat));
-      }
+      this.railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
+      this.applyShape(getShape());
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ color: 0x08090b }));
       floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.45, 0.15); this.scene.add(floor);
       this.applyWeather(wxInfo());
@@ -323,6 +321,18 @@ class View {
       console.log(e);
       this.el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>');
     }
+  }
+  // Techo, parabrisas, portón y barras, según tus ajustes
+  applyShape(shape) {
+    if (!this.upper) return;
+    const u = buildUpper(shape);
+    this.upper.geometry.dispose(); this.upper.geometry = u.geometry;
+    if (this.rails) this.rails.forEach(r => { this.scene.remove(r); r.geometry.dispose(); });
+    this.rails = u.rails.map(pts => {
+      const r = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), 30, 0.018, 8), this.railMat);
+      this.scene.add(r); return r;
+    });
+    if (this.stop3) this.stop3.position.set(...u.stop3);
   }
   applyWeather(w) {
     const kind = w ? w.kind : 'nubes', night = w ? w.night : false;
@@ -437,3 +447,31 @@ setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 window.Car3D = { views, weather: () => wxInfo(), brakeOn };
+
+// ---------------------------------------------------------------- Ajustar el coche (deslizadores)
+function getShape() {
+  let saved = null; try { saved = window.VoyagerShape && window.VoyagerShape.get(); } catch {}
+  return Object.assign({}, SHAPE_DEFAULT, saved || {});
+}
+function shapeForm() {
+  const box = document.getElementById('shapeForm'); if (!box) return;
+  const cur = getShape();
+  const fmt = (v, u, k) => (k === 'roof' && v > 0 ? '+' : '') + String(v).replace('.', ',') + (u ? ' ' + u : '');
+  box.innerHTML = SHAPE_SLIDERS.map(([k, name, min, max, step, u]) =>
+    `<label class="shape-row"><span>${name} <b data-v="${k}">${fmt(cur[k], u, k)}</b></span>`
+    + `<input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${cur[k]}"></label>`).join('');
+  let t = 0;
+  const read = () => { const s = {}; box.querySelectorAll('input[data-k]').forEach(i => { s[i.dataset.k] = +i.value; }); return s; };
+  box.oninput = e => {
+    const i = e.target; if (!i.dataset.k) return;
+    const sl = SHAPE_SLIDERS.find(x => x[0] === i.dataset.k);
+    box.querySelector(`[data-v="${i.dataset.k}"]`).textContent = fmt(+i.value, sl[5], sl[0]);
+    const s = read(); cancelAnimationFrame(t); t = requestAnimationFrame(() => views.forEach(v => v.applyShape(s)));
+  };
+  box.onchange = () => { try { window.VoyagerShape && window.VoyagerShape.set(read()); } catch {} };
+  const reset = document.getElementById('shapeReset');
+  if (reset) reset.onclick = () => { try { window.VoyagerShape && window.VoyagerShape.set(null); } catch {} shapeForm(); views.forEach(v => v.applyShape(getShape())); };
+}
+shapeForm();
+// Si llegan ajustes de otro aparato (sincronización), redibujar
+window.addEventListener('voyager-shape', () => { shapeForm(); views.forEach(v => v.applyShape(getShape())); });
