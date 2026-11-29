@@ -43,6 +43,8 @@
   for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
   let onSaved = () => {};
   const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
+  // Ajustes de la forma del coche en 3D (car3d.js); viajan con el resto de datos al sincronizar
+  window.VoyagerShape = { get: () => db.car.shape || null, set: v => { db.car.shape = v || null; save(); } };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -131,6 +133,7 @@
         else { misses[k] = 0; live[k] = v; }
       }
       if (slow) live.volt = await OBD.readVoltage();
+      if (live.rpm != null) window.dispatchEvent(new CustomEvent('voyager-obd', { detail: { rpm: live.rpm } }));
       tripTick();
       renderGauges();
       tick++;
@@ -155,6 +158,7 @@
       gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
         speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null };
       onGps();
+      window.dispatchEvent(new CustomEvent('voyager-gps', { detail: gps }));
     }, err => {
       gps = null;
       gpsError = err && err.code === 1 ? 'Sin permiso de ubicación' : 'Sin señal GPS';
@@ -653,6 +657,7 @@
       else if (m.last && (!mine.last || m.last.date > mine.last.date)) mine.last = m.last;
     });
     db.updated = Math.max(db.updated || 0, data.updated || 0);
+    window.dispatchEvent(new Event('voyager-shape'));
   }
   $('#backupImport').addEventListener('change', async e => {
     const file = e.target.files[0]; if (!file) return;

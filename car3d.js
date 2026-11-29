@@ -1,0 +1,477 @@
+// Voyager en 3D (escaneo propio), carretera que se mueve con la velocidad del GPS y tiempo de la zona.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=17';
+
+// ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
+const WX_KEY = 'voyager.wx';
+const WX_TEXT = c =>
+  c === 0 ? ['sol', 'Despejado'] : c <= 2 ? ['nubes', 'Poco nuboso'] : c === 3 ? ['nublado', 'Nublado'] :
+  c <= 48 ? ['niebla', 'Niebla'] : c <= 57 ? ['lluvia', 'Llovizna'] : c <= 67 ? ['lluvia', 'Lluvia'] :
+  c <= 77 ? ['nieve', 'Nieve'] : c <= 82 ? ['lluvia', 'Chubascos'] : c <= 86 ? ['nieve', 'Chubascos de nieve'] : ['tormenta', 'Tormenta'];
+const WX_ICON = { sol: ['☀️', '🌙'], nubes: ['⛅', '☁️'], nublado: ['☁️', '☁️'], niebla: ['🌫️', '🌫️'], lluvia: ['🌧️', '🌧️'], nieve: ['🌨️', '🌨️'], tormenta: ['⛈️', '⛈️'] };
+
+let wx = null, wxBusy = false, lastPos = null;
+try { wx = JSON.parse(localStorage.getItem(WX_KEY)) || null; } catch { wx = null; }
+
+function km(a, b) {
+  const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371;
+}
+async function updateWeather(pos) {
+  if (!pos || wxBusy) return;
+  const fresh = wx && Date.now() - wx.t < 15 * 60000 && km(wx, pos) < 4;
+  if (fresh) return;
+  wxBusy = true;
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(3)}&longitude=${pos.lon.toFixed(3)}`
+      + '&current=temperature_2m,weather_code,is_day,precipitation,wind_speed_10m,cloud_cover&timezone=auto';
+    const j = await (await fetch(u)).json();
+    const c = j.current;
+    wx = { t: Date.now(), lat: pos.lat, lon: pos.lon, code: c.weather_code, day: !!c.is_day, temp: c.temperature_2m,
+      rain: c.precipitation, wind: c.wind_speed_10m, clouds: c.cloud_cover };
+    try { localStorage.setItem(WX_KEY, JSON.stringify(wx)); } catch {}
+    showWeather();
+  } catch {} finally { wxBusy = false; }
+}
+function wxInfo() {
+  if (!wx) return null;
+  const [kind, text] = WX_TEXT(wx.code);
+  const night = !wx.day;
+  return { kind, night, text: night && kind === 'sol' ? 'Despejado' : (kind === 'sol' ? 'Soleado' : text),
+    icon: WX_ICON[kind][night ? 1 : 0], temp: Math.round(wx.temp), old: Date.now() - wx.t > 60 * 60000 };
+}
+function wxLabel() {
+  const w = wxInfo(); if (!w) return '';
+  return `${w.icon} ${w.text} · ${w.temp} °C`;
+}
+function showWeather() {
+  const w = wxInfo();
+  document.querySelectorAll('.wx-chip').forEach(el => { el.textContent = wxLabel(); el.hidden = !w; });
+  const p = document.getElementById('pWx');
+  if (p) p.innerHTML = w ? `<b>${w.icon} ${w.text}, ${w.temp} °C</b><br><span class="hint">Viento ${Math.round(wx.wind)} km/h · nubes ${wx.clouds} %`
+    + `${wx.rain ? ' · ' + String(wx.rain).replace('.', ',') + ' mm' : ''} · ${new Date(wx.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</span>`
+    : '<span class="hint">Buscando el tiempo de tu zona…</span>';
+  views.forEach(v => v.applyWeather(w));
+}
+function askPosition() {
+  if (lastPos || !navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(p => { lastPos = { lat: p.coords.latitude, lon: p.coords.longitude }; updateWeather(lastPos); },
+    () => { const p = document.getElementById('pWx'); if (p && !wx) p.innerHTML = '<span class="hint">Sin ubicación: no puedo saber el tiempo.</span>'; },
+    { enableHighAccuracy: false, timeout: 20000, maximumAge: 10 * 60000 });
+}
+
+// ---------------------------------------------------------------- Velocidad (viene del GPS de la app)
+let target = 0, lastGpsT = 0;
+window.addEventListener('voyager-gps', e => {
+  const g = e.detail; if (!g) return;
+  lastPos = { lat: g.lat, lon: g.lon };
+  target = g.speed != null ? g.speed : 0; lastGpsT = Date.now();
+  brakeFromGps(g);
+  updateWeather(lastPos);
+});
+
+// ---------------------------------------------------------------- Luces de freno
+// La Voyager no da el pedal de freno por OBD, así que se adivina con tres pistas:
+//  1) GPS: la velocidad baja deprisa.
+//  2) Motor (OBD): con una marcha metida las rpm bajan al mismo ritmo que el coche frena.
+//  3) Movimiento del iPad/iPhone: aprende hacia dónde es "adelante" mientras el GPS ve
+//     acelerar o frenar, y luego nota los frenazos al instante.
+// Al pararse después de frenar se quedan encendidas, como al esperar en un semáforo.
+const Brake = { until: 0, hold: false, gpsAcc: 0, gpsAccT: 0, ms: 0, prev: null, rpm: null,
+  fwd: null, fwdN: 0, a: [0, 0, 0], motionAsked: false };
+const brakeHit = ms => { Brake.until = Math.max(Brake.until, Date.now() + ms); };
+export const brakeOn = () => Date.now() < Brake.until || Brake.hold;
+function brakeFromGps(g) {
+  const ms = g.ms != null ? g.ms : (g.speed != null ? g.speed / 3.6 : null), t = g.t || Date.now();
+  if (ms == null) return;
+  const p = Brake.prev; Brake.prev = { ms, t }; Brake.ms = ms;
+  if (p) {
+    const dt = (t - p.t) / 1000;
+    if (dt > 0.3 && dt < 4) {
+      const acc = (ms - p.ms) / dt; Brake.gpsAcc = acc; Brake.gpsAccT = Date.now();
+      if (acc < -1.2 && p.ms > 1.5) brakeHit(1500);
+    }
+  }
+  if (ms < 0.6 && Date.now() < Brake.until + 2500) Brake.hold = true;   // parado tras frenar
+  if (ms > 1.2) Brake.hold = false;                                    // arranca: se apagan
+}
+window.addEventListener('voyager-obd', e => {
+  const d = e.detail; if (!d || d.rpm == null) return;
+  const now = Date.now(), p = Brake.rpm; Brake.rpm = { rpm: d.rpm, t: now };
+  if (!p || p.rpm < 1000 || d.rpm < 900 || Brake.ms < 3) return;
+  const dt = (now - p.t) / 1000; if (dt < 0.15 || dt > 2) return;
+  // deceleración ≈ velocidad × (lo que caen las rpm por segundo / rpm)
+  const dec = Brake.ms * ((p.rpm - d.rpm) / dt) / p.rpm;
+  if (dec > 1.6) brakeHit(900);
+});
+function onMotion(e) {
+  const a = e.acceleration; if (!a || a.x == null) return;
+  const k = 0.25, v = Brake.a; v[0] += (a.x - v[0]) * k; v[1] += (a.y - v[1]) * k; v[2] += (a.z - v[2]) * k;
+  const mag = Math.hypot(v[0], v[1], v[2]);
+  // Aprender "adelante": cuando el GPS ve acelerar o frenar claramente
+  if (Date.now() - Brake.gpsAccT < 2500 && Math.abs(Brake.gpsAcc) > 0.8 && mag > 0.6) {
+    const s = Math.sign(Brake.gpsAcc) / mag, f = Brake.fwd || [0, 0, 0];
+    Brake.fwd = f.map((c, i) => c * 0.9 + v[i] * s * 0.1); Brake.fwdN++;
+    const n = Math.hypot(...Brake.fwd) || 1; Brake.fwd = Brake.fwd.map(c => c / n);
+  }
+  if (Brake.fwd && Brake.fwdN > 8 && Brake.ms > 2) {
+    const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
+    if (along < -1.8) brakeHit(700);
+  }
+}
+function startMotion() {
+  if (Brake.motionAsked || typeof DeviceMotionEvent === 'undefined') return; Brake.motionAsked = true;
+  const go = () => window.addEventListener('devicemotion', onMotion);
+  if (typeof DeviceMotionEvent.requestPermission === 'function')   // iOS: hay que pedirlo al tocar
+    DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') go(); }).catch(() => {});
+  else go();
+}
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen')) startMotion(); }, true);
+
+// ---------------------------------------------------------------- Escena
+const loader = new GLTFLoader();
+let carPromise = null;
+const loadCar = () => carPromise || (carPromise = loader.loadAsync('models/voyager.glb?v=9').then(g => { prepareCar(g.scene); return g; }));
+
+// Pasa el modelo a coordenadas reales y le calcula normales suaves (el escaneo tiene costuras de textura)
+function prepareCar(root) {
+  root.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const src = o.geometry, p = src.attributes.position, n = p.count;
+    const pos = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) { v.fromBufferAttribute(p, k).applyMatrix4(o.matrixWorld); pos.set([v.x, v.y, v.z], k * 3); }
+    const uvA = src.attributes.uv, uv = new Float32Array(n * 2);
+    for (let k = 0; k < n; k++) { uv[k * 2] = uvA.getX(k); uv[k * 2 + 1] = uvA.getY(k); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(src.index);
+    // Normales: se suman por celdas de 3 cm para que no se noten las costuras ni el ruido del escaneo
+    const idx = src.index.array, acc = new Map(), fn = new Float32Array(n * 3);
+    const key = k => Math.round(pos[k * 3] / 0.08) + ',' + Math.round(pos[k * 3 + 1] / 0.08) + ',' + Math.round(pos[k * 3 + 2] / 0.08);
+    const keys = new Array(n); for (let k = 0; k < n; k++) keys[k] = key(k);
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let t = 0; t < idx.length; t += 3) {
+      a.fromArray(pos, idx[t] * 3); b.fromArray(pos, idx[t + 1] * 3); c.fromArray(pos, idx[t + 2] * 3);
+      b.sub(a); c.sub(a); b.cross(c);
+      for (let q = 0; q < 3; q++) { const kk = keys[idx[t + q]]; let s = acc.get(kk); if (!s) acc.set(kk, s = [0, 0, 0]); s[0] += b.x; s[1] += b.y; s[2] += b.z; }
+    }
+    for (let k = 0; k < n; k++) { const s = acc.get(keys[k]); v.set(s[0], s[1], s[2]).normalize(); fn.set([v.x, v.y, v.z], k * 3); }
+    geo.setAttribute('normal', new THREE.BufferAttribute(fn, 3));
+    o.geometry = geo; o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1);
+    let p2 = o.parent; while (p2 && p2 !== root) { p2.position.set(0, 0, 0); p2.quaternion.identity(); p2.scale.set(1, 1, 1); p2 = p2.parent; }
+  });
+  root.updateMatrixWorld(true);
+}
+
+// Faros y pilotos medidos en el escaneo (metros; el morro mira hacia -Z)
+const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
+const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
+const STOP3 = [0, 1.47, 1.77];   // tercera luz de freno, arriba en el portón
+
+function glowTexture(inner, outer) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, inner); r.addColorStop(0.25, outer); r.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+function roadTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2b2f36'; g.fillRect(0, 0, 256, 512);
+  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.05})`; g.fillRect(Math.random() * 256, Math.random() * 512, 2, 2); }
+  g.fillStyle = '#e8ebef';
+  g.fillRect(6, 0, 5, 512); g.fillRect(245, 0, 5, 512);        // líneas de los bordes
+  g.fillRect(126, 0, 4, 220);                                   // línea discontinua del centro
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function skyTexture(top, bottom) {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d'), l = g.createLinearGradient(0, 0, 0, 256);
+  l.addColorStop(0, top); l.addColorStop(1, bottom); g.fillStyle = l; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const SKY = {
+  sol: ['#4a90d9', '#bcd8f0', '#6d8a5a'], nubes: ['#6f93b8', '#c9d5df', '#66795a'], nublado: ['#7d8590', '#b9bec4', '#5d6658'],
+  niebla: ['#a9aeb3', '#c8cbce', '#7d827d'], lluvia: ['#555d66', '#8d949b', '#4c5650'], nieve: ['#9aa3ad', '#dfe3e7', '#e9edf0'],
+  tormenta: ['#3a3f47', '#6c727a', '#41483f'], noche: ['#05070c', '#1a2230', '#0d1210'],
+};
+const ROAD_LEN = 240, TILE = 12;   // metros
+
+const views = [];
+
+class View {
+  constructor(el, mode) {
+    this.el = el; this.mode = mode; this.visible = false; this.speed = 0; this.lastUser = 0; this.flash = 0;
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+    r.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); r.outputColorSpace = THREE.SRGBColorSpace;
+    el.appendChild(r.domElement);
+    const s = this.scene = new THREE.Scene();
+    this.pmrem = new THREE.PMREMGenerator(r);
+    this.sun = new THREE.DirectionalLight(0xffffff, 1.2); this.sun.position.set(-4, 8, -3); s.add(this.sun, new THREE.AmbientLight(0xffffff, 0.25));
+    const cam = this.camera = new THREE.PerspectiveCamera(mode === 'drive' ? 50 : 35, 1, 0.1, 400);
+    this.home = mode === 'drive' ? new THREE.Vector3(0, 2.7, 7.6) : new THREE.Vector3(4.0, 1.9, -4.6);
+    this.look = mode === 'drive' ? new THREE.Vector3(0, 0.6, -3) : new THREE.Vector3(0, 0.75, 0);
+    cam.position.copy(this.home);
+    const c = this.controls = new OrbitControls(cam, r.domElement);
+    c.target.copy(this.look); c.enableDamping = true; c.enablePan = false;
+    c.minDistance = 4; c.maxDistance = mode === 'drive' ? 14 : 11; c.maxPolarAngle = Math.PI * 0.49;
+    c.autoRotate = mode === 'show'; c.autoRotateSpeed = 0.6;
+    c.addEventListener('start', () => { this.lastUser = Date.now(); c.autoRotate = false; });
+    c.addEventListener('end', () => { this.lastUser = Date.now(); });
+    r.domElement.addEventListener('dblclick', () => { this.lastUser = 0; });
+    s.fog = new THREE.Fog(0xbcd8f0, 30, mode === 'drive' ? 160 : 60);
+
+    // Suelo / carretera
+    const ground = this.ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshBasicMaterial({ color: 0x6d8a5a }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; s.add(ground);
+    if (mode === 'drive') {
+      this.roadTex = roadTexture(); this.roadTex.repeat.set(1, ROAD_LEN / TILE);
+      const road = this.road = new THREE.Mesh(new THREE.PlaneGeometry(7.4, ROAD_LEN), new THREE.MeshBasicMaterial({ map: this.roadTex }));
+      road.rotation.x = -Math.PI / 2; road.position.set(-1.75, 0, -ROAD_LEN / 2 + 20); s.add(road);
+      // Balizas a los lados para notar la velocidad
+      this.posts = [];
+      const pg = new THREE.BoxGeometry(0.12, 1, 0.12), pm = new THREE.MeshBasicMaterial({ color: 0xe9ecef });
+      const rg = new THREE.BoxGeometry(0.13, 0.12, 0.13), rm = new THREE.MeshBasicMaterial({ color: 0xff7a1a });
+      for (let i = 0; i < 16; i++) for (const x of [-6, 2.5]) {
+        const p = new THREE.Group(); const a = new THREE.Mesh(pg, pm); a.position.y = 0.5; p.add(a);
+        const b = new THREE.Mesh(rg, rm); b.position.y = 0.85; p.add(b);
+        p.position.set(x, 0, 20 - i * 15); s.add(p); this.posts.push(p);
+      }
+    } else {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(4.2, 64), new THREE.MeshBasicMaterial({ color: 0x23272e }));
+      disc.rotation.x = -Math.PI / 2; disc.position.y = -0.01; s.add(disc); this.disc = disc;
+    }
+    // Sombra suave bajo el coche
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.4), new THREE.MeshBasicMaterial({ map: glowTexture('rgba(0,0,0,0.75)', 'rgba(0,0,0,0.6)'), transparent: true, depthWrite: false }));
+    sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.005, -0.15); s.add(sh);
+
+    // Luces: faros, pilotos y haz de luz en el suelo
+    const hTex = glowTexture('rgba(255,255,245,1)', 'rgba(255,240,200,0.5)'), tTex = glowTexture('rgba(255,60,50,1)', 'rgba(255,0,0,0.45)');
+    this.heads = HEAD.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: hTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      sp.position.set(...p); const k = mode === 'drive' ? 0.9 : 0.45; sp.scale.set(k, k, 1); s.add(sp); return sp; });
+    this.tails = TAIL.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      sp.position.set(...p); const k = mode === 'drive' ? 0.6 : 0.35; sp.scale.set(k, k, 1); s.add(sp); return sp; });
+    this.tailK = mode === 'drive' ? 0.6 : 0.35; this.brakeK = 0;
+    const st = this.stop3 = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    st.position.set(...STOP3); st.scale.set(this.tailK * 1.4, this.tailK * 0.45, 1); s.add(st);
+    const beam = this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5, 14), new THREE.MeshBasicMaterial({
+      map: glowTexture('rgba(255,245,210,0.55)', 'rgba(255,240,200,0.25)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.02, -8.5); s.add(beam);
+
+    // Lluvia y nieve
+    const N = 1400, pos = new Float32Array(N * 6);
+    for (let i = 0; i < N; i++) { const x = (Math.random() - 0.5) * 30, y = Math.random() * 14, z = (Math.random() - 0.5) * 40 - 6;
+      pos.set([x, y, z, x, y - 0.35, z + 0.05], i * 6); }
+    const rg2 = new THREE.BufferGeometry(); rg2.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.rain = new THREE.LineSegments(rg2, new THREE.LineBasicMaterial({ color: 0xc8d4e0, transparent: true, opacity: 0.45 }));
+    this.rain.frustumCulled = false; s.add(this.rain);
+    const sp = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) sp.set([(Math.random() - 0.5) * 30, Math.random() * 14, (Math.random() - 0.5) * 40 - 6], i * 3);
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+    this.snow.frustumCulled = false; s.add(this.snow);
+
+    this.addCar();
+    this.applyWeather(wxInfo());
+    new ResizeObserver(() => this.resize()).observe(el);
+    new IntersectionObserver(es => { this.visible = es[0].isIntersecting; if (this.visible) { this.resize(); this.start(); } }).observe(el);
+    this.resize();
+  }
+  async addCar() {
+    try {
+      const g = await loadCar();
+      const car = this.car = g.scene.clone(true);
+      // Zona de arriba del escaneo que no se dibuja (la sustituye la parte de arriba hecha con tus fotos)
+      this.cut = { value: new THREE.Vector4(1.07, -1.62, 1.97, 0.97) };
+      this.carMats = [];
+      car.traverse(o => {
+        if (!o.isMesh) return;
+        const body = !/upper/.test(o.name + (o.parent ? o.parent.name : '') + (o.material.name || ''));
+        // Las fotos y el escaneo ya traen su luz: se usan casi tal cual y encima van reflejos suaves del cielo
+        const m = new THREE.MeshStandardMaterial({ map: o.material.map, emissiveMap: o.material.map, emissive: 0xffffff, emissiveIntensity: 0.8,
+          color: 0x666666, side: THREE.DoubleSide, roughness: body ? 0.3 : 0.16, metalness: 0, envMapIntensity: 0.7 });
+        m.userData.upper = !body;   // arriba: menos luz propia y más reflejo, para que se note la curva
+        if (body) m.onBeforeCompile = sh => {
+          sh.uniforms.uCut = this.cut;
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;\nuniform vec4 uCut;')
+            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (vP.y > uCut.x && vP.z > uCut.y && vP.z < uCut.z && abs(vP.x) < uCut.w) discard;')
+            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (!gl_FrontFacing) gl_FragColor.rgb *= 0.12;\n float rg = smoothstep(1.66, 1.74, vP.z) * smoothstep(1.06, 1.12, vP.y) * (1.0 - smoothstep(1.48, 1.54, vP.y)) * (1.0 - smoothstep(0.56, 0.64, abs(vP.x)));\n gl_FragColor.rgb *= 1.0 - 0.7 * rg;');
+        };
+        o.material = m; this.carMats.push(m);
+        if (!body) this.upper = o;
+      });
+      this.scene.add(car);
+      this.railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
+      this.applyShape(getShape());
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ color: 0x08090b }));
+      floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.45, 0.15); this.scene.add(floor);
+      this.applyWeather(wxInfo());
+      this.el.classList.add('loaded');
+    } catch (e) {
+      console.log(e);
+      this.el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>');
+    }
+  }
+  // Techo, parabrisas, portón y barras, según tus ajustes
+  applyShape(shape) {
+    if (!this.upper) return;
+    const u = buildUpper(shape);
+    this.upper.geometry.dispose(); this.upper.geometry = u.geometry;
+    if (this.rails) this.rails.forEach(r => { this.scene.remove(r); r.geometry.dispose(); });
+    this.rails = u.rails.map(pts => {
+      const r = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), 30, 0.018, 8), this.railMat);
+      this.scene.add(r); return r;
+    });
+    if (this.stop3) this.stop3.position.set(...u.stop3);
+  }
+  applyWeather(w) {
+    const kind = w ? w.kind : 'nubes', night = w ? w.night : false;
+    this.kind = kind; this.night = night;
+    const [top, bottom, grass] = night ? SKY.noche : SKY[kind];
+    this.scene.background = skyTexture(top, bottom);
+    // Reflejos: el cielo y el suelo de ese momento (en la pintura y los cristales)
+    const env = new THREE.Scene();
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ side: THREE.BackSide, map: skyTexture(top, bottom) }));
+    const gnd = new THREE.Mesh(new THREE.CircleGeometry(49, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(grass).multiplyScalar(0.5) }));
+    gnd.rotation.x = -Math.PI / 2; gnd.position.y = -1; env.add(sky, gnd);
+    const old = this.scene.environment; this.scene.environment = this.pmrem.fromScene(env, 0.02).texture; if (old) old.dispose();
+    this.scene.fog.color.set(bottom);
+    this.scene.fog.near = kind === 'niebla' ? 4 : kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta' ? 18 : 30;
+    this.scene.fog.far = kind === 'niebla' ? 35 : this.mode === 'drive' ? (kind === 'lluvia' || kind === 'tormenta' ? 90 : 160) : 60;
+    this.ground.material.color.set(kind === 'nieve' ? (night ? '#3b4250' : SKY.nieve[2]) : grass);
+    if (this.road) this.road.material.color.set(night ? 0x666a72 : kind === 'lluvia' || kind === 'tormenta' ? 0x9aa0a8 : 0xffffff);
+    const tint = night ? 0.35 : kind === 'sol' ? 1.1 : kind === 'nubes' ? 1 : kind === 'niebla' ? 0.85 : 0.82;
+    (this.carMats || []).forEach(m => { const up = m.userData.upper; m.envMapIntensity = (up ? 1.3 : 0.7) * tint; m.emissiveIntensity = (up ? 0.5 : 0.8) * tint; }); this.sun.intensity = night ? 0.15 : kind === 'sol' ? 2.2 : 1.1;   // la luz del entorno cambia con el tiempo
+    // Faros y pilotos siempre encendidos; el haz en el suelo se nota más cuando hay poca luz
+    const dim = night || kind === 'niebla' || kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta';
+    this.beam.visible = this.mode === 'drive';
+    this.beam.material.opacity = dim ? 1 : 0.35;
+    this.rain.visible = kind === 'lluvia' || kind === 'tormenta';
+    this.snow.visible = kind === 'nieve';
+  }
+  resize() {
+    const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return;
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / h;
+    // En pantallas estrechas, la cámara un poco más lejos para que quepa el coche
+    this.camera.fov = (this.mode === 'drive' ? 50 : 35) * Math.min(1.6, Math.max(1, Math.sqrt(1.3 / this.camera.aspect)));
+    this.camera.updateProjectionMatrix();
+  }
+  start() {
+    if (this.running) return; this.running = true; this.t0 = performance.now();
+    const loop = now => {
+      if (!this.visible || document.hidden || (this.mode === 'show' && document.body.classList.contains('dash-on'))) { this.running = false; return; }
+      const dt = Math.min(0.1, (now - this.t0) / 1000); this.t0 = now;
+      this.tick(dt, now / 1000); this.renderer.render(this.scene, this.camera);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+  tick(dt, t) {
+    // Velocidad suave; si el GPS se calla más de 6 s, se va parando
+    const goal = Date.now() - lastGpsT < 6000 ? target : 0;
+    this.speed += (goal - this.speed) * Math.min(1, dt * 1.5);
+    const ms = this.mode === 'drive' ? this.speed / 3.6 : 0;
+    // Luces de freno: se encienden rápido y se apagan un poco más despacio
+    const bk = brakeOn() || window.__brakeTest ? 1 : 0;
+    this.brakeK += (bk - this.brakeK) * Math.min(1, dt * (bk ? 14 : 6));
+    const tk = this.tailK * (1 + 0.9 * this.brakeK);
+    this.tails.forEach(sp => { sp.scale.set(tk, tk, 1); sp.material.opacity = 0.75 + 0.25 * this.brakeK; });
+    this.stop3.material.opacity = this.brakeK;
+    if (this.roadTex) {
+      this.roadTex.offset.y = (this.roadTex.offset.y + ms * dt / TILE) % 1;
+      this.posts.forEach(p => { p.position.z += ms * dt; if (p.position.z > 25) p.position.z -= 16 * 15; });
+    }
+    // Lluvia y nieve
+    if (this.rain.visible) {
+      const a = this.rain.geometry.attributes.position, v = a.array;
+      for (let i = 0; i < v.length; i += 6) {
+        v[i + 1] -= 14 * dt; v[i + 4] -= 14 * dt; v[i + 2] += ms * dt; v[i + 5] += ms * dt;
+        if (v[i + 1] < 0 || v[i + 2] > 14) { const y = 12 + Math.random() * 2, z = v[i + 2] > 14 ? v[i + 2] - 40 : v[i + 2];
+          v[i + 1] = y; v[i + 4] = y - 0.35 - ms * 0.02; v[i + 2] = z; v[i + 5] = z + 0.05 + ms * 0.025; }
+      }
+      a.needsUpdate = true;
+    }
+    if (this.snow.visible) {
+      const a = this.snow.geometry.attributes.position, v = a.array;
+      for (let i = 0; i < v.length; i += 3) {
+        v[i + 1] -= 1.1 * dt; v[i] += Math.sin(t + i) * 0.3 * dt; v[i + 2] += ms * dt;
+        if (v[i + 1] < 0) v[i + 1] = 13 + Math.random();
+        if (v[i + 2] > 14) v[i + 2] -= 40;
+      }
+      a.needsUpdate = true;
+    }
+    // Relámpagos
+    if (this.kind === 'tormenta') {
+      if (this.flash <= 0 && Math.random() < dt / 7) this.flash = 0.35;
+      if (this.flash > 0) this.flash -= dt;
+      const on = this.flash > 0.2 || (this.flash > 0.04 && this.flash < 0.12);
+      if (on !== this.flashOn) { this.flashOn = on; this.renderer.domElement.style.filter = on ? 'brightness(2.2)' : ''; }
+    }
+    // Vuelve sola a la vista de siempre si no la tocas en un rato
+    if (Date.now() - this.lastUser > 7000) {
+      if (this.mode === 'drive') { this.camera.position.lerp(this.home, Math.min(1, dt * 1.2)); this.controls.target.lerp(this.look, Math.min(1, dt * 1.2)); }
+      else this.controls.autoRotate = true;
+    }
+    this.controls.update();
+  }
+}
+
+function mount(id, mode) {
+  const el = document.getElementById(id);
+  if (!el || el.dataset.ready) return;
+  el.dataset.ready = '1';
+  // Crea la escena solo cuando se ve por primera vez (ahorra batería y datos)
+  const io = new IntersectionObserver(es => {
+    if (!es[0].isIntersecting) return;
+    io.disconnect();
+    try { views.push(new View(el, mode)); } catch (e) { el.innerHTML = '<p class="hint">Este aparato no puede mostrar 3D.</p>'; }
+    askPosition();
+  });
+  io.observe(el);
+}
+mount('p3d', 'show');
+mount('d3d', 'drive');
+showWeather();
+askPosition();
+setInterval(() => updateWeather(lastPos), 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
+new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+window.Car3D = { views, weather: () => wxInfo(), brakeOn };
+
+// ---------------------------------------------------------------- Ajustar el coche (deslizadores)
+function getShape() {
+  let saved = null; try { saved = window.VoyagerShape && window.VoyagerShape.get(); } catch {}
+  return Object.assign({}, SHAPE_DEFAULT, saved || {});
+}
+function shapeForm() {
+  const box = document.getElementById('shapeForm'); if (!box) return;
+  const cur = getShape();
+  const fmt = (v, u, k) => (k === 'roof' && v > 0 ? '+' : '') + String(v).replace('.', ',') + (u ? ' ' + u : '');
+  box.innerHTML = SHAPE_SLIDERS.map(([k, name, min, max, step, u]) =>
+    `<label class="shape-row"><span>${name} <b data-v="${k}">${fmt(cur[k], u, k)}</b></span>`
+    + `<input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${cur[k]}"></label>`).join('');
+  let t = 0;
+  const read = () => { const s = {}; box.querySelectorAll('input[data-k]').forEach(i => { s[i.dataset.k] = +i.value; }); return s; };
+  box.oninput = e => {
+    const i = e.target; if (!i.dataset.k) return;
+    const sl = SHAPE_SLIDERS.find(x => x[0] === i.dataset.k);
+    box.querySelector(`[data-v="${i.dataset.k}"]`).textContent = fmt(+i.value, sl[5], sl[0]);
+    const s = read(); cancelAnimationFrame(t); t = requestAnimationFrame(() => views.forEach(v => v.applyShape(s)));
+  };
+  box.onchange = () => { try { window.VoyagerShape && window.VoyagerShape.set(read()); } catch {} };
+  const reset = document.getElementById('shapeReset');
+  if (reset) reset.onclick = () => { try { window.VoyagerShape && window.VoyagerShape.set(null); } catch {} shapeForm(); views.forEach(v => v.applyShape(getShape())); };
+}
+shapeForm();
+// Si llegan ajustes de otro aparato (sincronización), redibujar
+window.addEventListener('voyager-shape', () => { shapeForm(); views.forEach(v => v.applyShape(getShape())); });

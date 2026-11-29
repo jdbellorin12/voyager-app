@@ -162,6 +162,29 @@ body.dash-on { overflow: hidden; }
 .tabs button { min-width: 0; }
 @media (max-width: 400px) { .tabs button { font-size: 11px; } .tabs button span { font-size: 20px; } }
 
+/* ---------- Voyager en 3D y tiempo ---------- */
+.car3d-card { padding: 0; overflow: hidden; }
+.p3d { position: relative; height: min(52vw, 340px); min-height: 220px; background: #1a2230; touch-action: none; }
+.p3d canvas, .d3d canvas { display: block; width: 100% !important; height: 100% !important; }
+.car3d-card .wx { padding: 10px 14px 0; }
+.car3d-card > .hint { padding: 0 14px 12px; margin: 4px 0 0; }
+.shape-edit { padding: 0 14px 14px; }
+.shape-edit summary { cursor: pointer; font-weight: 600; color: var(--accent, #1a73e8); padding: 4px 0; }
+.shape-row { display: block; margin: 10px 0 0; font-size: 14px; }
+.shape-row span { display: flex; justify-content: space-between; gap: 8px; }
+.shape-row b { font-weight: 600; white-space: nowrap; }
+.shape-row input { width: 100%; min-height: 0; padding: 0; margin: 4px 0 0; accent-color: var(--accent, #1a73e8); }
+#shapeReset { margin-top: 14px; }
+.p3d .wx-chip { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(10,14,20,.6); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 14px; }
+.dspeed { position: relative; align-self: stretch; border-radius: 16px; overflow: hidden; min-height: 38vh; }
+.d3d { position: absolute; inset: 0; touch-action: none; background: #11161e; }
+.dspeed > span, .dspeed > small { position: relative; z-index: 1; pointer-events: none; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
+.dspeed > span { font-size: min(16vw, 18vh) !important; margin-top: 2vh; }
+.dspeed > small { color: #e6ebf1 !important; }
+.dtop .wx-chip { white-space: nowrap; }
+.dmain { grid-template-rows: minmax(0, 1fr); }
+.dspeed { height: 100%; }
+@media (min-aspect-ratio: 1/1) { .dgrid { grid-template-columns: repeat(3, 1fr); } }
 /* iPhone: salpicadero ligero (sin L/100 ahora, km ni minutos) para dejar sitio al modelo 3D */
 @media (max-width: 600px) {
   #dash .ipad-only { display: none; }
