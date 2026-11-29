@@ -15,7 +15,7 @@
   const DEFAULTS = {
     car: {
       model: 'Chrysler Grand Voyager 2.5 CRD LX', plate: '', fuel: 'Diésel turbo',
-      year: 2002, firstReg: '2005-07-10', tank: 75, kmPerMonth: 1580,
+      year: 2002, firstReg: '2005-07-10', tank: 65, kmPerMonth: 1580,
       itvDue: '2027-01-07', insurer: '', insuranceDue: '2027-02-28',
       opacityLimit: 3.0,
     },
@@ -164,10 +164,26 @@
   const FUEL = { mass: 2215, crr: 0.011, cda: 1.0, rho: 1.2, eff: 0.30, jPerL: 36e6, idleLh: 0.9, idleRpm: 860 };
   const fuel = { lastT: null, lastV: null, lh: 0, push: null, lastPush: null };
   function fuelPrice() {
+    if (db.car.fuelPrice) return { p: db.car.fuelPrice, src: 'tu precio' };
     const r = db.log.filter(l => l.type === 'repostaje' && l.liters > 0 && l.cost > 0).sort((a, b) => (b.date > a.date ? 1 : -1))[0];
     if (r) return { p: r.cost / r.liters, src: 'tu último repostaje' };
-    if (db.car.fuelPrice) return { p: db.car.fuelPrice, src: 'gasolinera más barata cerca' + (db.car.fuelPriceDate ? ' (' + db.car.fuelPriceDate.slice(0, 10) + ')' : '') };
+    if (db.car.fuelPriceNear) return { p: db.car.fuelPriceNear, src: 'gasolinera más barata cerca' };
     return { p: 1.45, src: 'precio medio aproximado' };
+  }
+  // Lo que cuesta el coche por km además del gasoil: taller, piezas, ITV... desde que es tuyo, más el seguro
+  function otherPerKm() {
+    const buy = db.log.find(l => l.type === 'compra');
+    const since = buy ? buy.date : null;
+    const kms = db.log.map(l => l.km).filter(k => k > 0);
+    const kmNow = Math.max(estimatedKm() || 0, ...kms);
+    const km0 = buy && buy.km ? buy.km : Math.min(...kms);
+    const driven = kmNow - km0;
+    const spent = db.log.filter(l => l.cost > 0 && l.type !== 'repostaje' && l.type !== 'compra' && (!since || l.date >= since))
+      .reduce((s, l) => s + l.cost, 0);
+    const kmYear = (db.car.kmPerMonth || 1500) * 12;
+    const yearly = (db.car.insuranceCost || 0) / kmYear;
+    const shop = driven > 500 ? spent / driven : 0;
+    return { perKm: shop + yearly, shop, yearly, driven, spent };
   }
   function fuelStep() {
     if (!gps || gps.ms == null) return;
@@ -248,6 +264,7 @@
       maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null,
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
+      totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
     });
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();
@@ -386,13 +403,14 @@
     const moving = speed != null && speed > 5;
     if (moving) { set('#dFuelNow', fmt1(fuel.lh / speed * 100), fuel.lh / speed * 100 > 15 ? 'warn' : ''); $('#dFuelNowU').textContent = 'L/100 ahora'; }
     else { set('#dFuelNow', speed != null ? fmt1(fuel.lh) : null); $('#dFuelNowU').textContent = 'L/hora parado'; }
-    set('#dEurNow', moving ? Math.round(fuel.lh / speed * price * 100) : null);
+    const other = otherPerKm().perKm;
+    set('#dEurNow', moving ? Math.round(fuel.lh / speed * price * 100 + other * 100) : null);
     const km = trip ? tripKm(trip) : 0;
     set('#dFuelAvg', trip && km > 0.3 && trip.fuelL ? fmt1(trip.fuelL / km * 100) : null);
     const lp = fuel.push ? { eur: fuel.push.L * price, live: true } : fuel.lastPush;
     set('#dPush', lp ? lp.eur.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null, fuel.push ? 'warn' : '');
     $('#dPushU').textContent = fuel.push ? '€ este acelerón…' : lp && lp.from != null ? `€ acelerón ${lp.from}→${lp.to} km/h` : '€ último acelerón';
-    set('#dTripEur', trip && trip.fuelL ? (trip.fuelL * price).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null);
+    set('#dTripEur', trip && (trip.fuelL || km > 0.05) ? ((trip.fuelL || 0) * price + km * other).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null);
     $('#dTripKm').textContent = trip ? fmt1(tripKm(trip)) : '—';
     $('#dTripMin').textContent = trip ? Math.round((Date.now() - trip.start) / 60000) : '—';
     $('#dTrip').textContent = trip ? '■ Terminar recorrido' : '● Empezar recorrido';
@@ -400,7 +418,7 @@
     $('#dashObd').textContent = ok ? 'OBD ✓' : 'OBD';
     $('#dashObd').classList.toggle('on', ok);
     $('#dGps').textContent = (gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…')) + (ok && live.volt != null ? ' · ' + live.volt.toFixed(1).replace('.', ',') + ' V' : '');
-    $('#dTripEurU').textContent = '€ recorrido · ' + price.toFixed(2).replace('.', ',') + ' €/L';
+    $('#dTripEurU').textContent = trip && trip.fuelL ? `€ recorrido (gasoil ${((trip.fuelL || 0) * price).toFixed(2).replace('.', ',')})` : '€ recorrido (todo)';
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
   }
@@ -765,7 +783,7 @@
         return { name: s['Rótulo'], addr: s['Dirección'], town: s['Municipio'], hours: s['Horario'], p, d, final: disc.price, why: disc.why, lat: num(s['Latitud']), lon: num(s['Longitud (WGS84)']) };
       }).filter(s => !isNaN(s.p) && s.d <= radius).sort((a, b) => a.final - b.final).slice(0, 15);
       if (!list.length) { out.innerHTML = `<div class="card"><p>No hay gasolineras con gasoil a menos de ${radius} km. Prueba con más distancia.</p></div>`; return; }
-      db.car.fuelPrice = Math.round(list[0].final * 1000) / 1000; db.car.fuelPriceDate = String(gasCache.fecha || today()); save();
+      db.car.fuelPriceNear = Math.round(list[0].final * 1000) / 1000; save();
       const full = db.car.tank;
       out.innerHTML = `<p class="hint">Precios del ${esc(gasCache.fecha || '')}. Ordenadas por precio final (con tus descuentos).</p>` + list.map((s, i) => `
         <div class="card station"><div><b>${i === 0 ? '🏆 ' : ''}${esc(s.name)}</b><div class="hint">${esc(s.addr)}, ${esc(s.town)} · a ${s.d.toFixed(1).replace('.', ',')} km</div>
