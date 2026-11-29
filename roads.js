@@ -418,7 +418,7 @@ export function buildBiome(kind, roadLen, env = {}) {
     for (let k = 0; k < 4; k++) { const a0 = k * Math.PI / 2 + 0.4; const arm = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 40), rm); arm.rotation.set(-Math.PI / 2, 0, -a0);
       arm.position.set(Math.cos(a0) * (R + 22), 0.008, -Math.sin(a0) * (R + 22)); piv.add(arm); }
     for (let k = 0; k < 8; k++) { const a0 = k / 8 * Math.PI * 2 + Math.PI / 4 + 0.4, rr = R + 24 + rnd(k) * 8;   // entre las salidas
-      const o = setting === 'campo' ? tree('round', 0) : houseAt(0, k + 300, 0); o.position.set(Math.cos(a0) * rr, 0, -Math.sin(a0) * rr); o.rotation.y = a0; piv.add(o); }
+      const o = tree(k % 2 ? 'round' : 'pine', 0); o.position.set(Math.cos(a0) * rr, 0, -Math.sin(a0) * rr); o.rotation.y = a0; piv.add(o); }
     spin = { obj: piv, r: R };
   }
   const ground = OPEN[kind] ? (setting === 'ciudad' ? '#8a8e86' : setting === 'pueblo' ? '#8e9466' : LAND[land] || null) : b.ground;

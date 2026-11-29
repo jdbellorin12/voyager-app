@@ -548,7 +548,7 @@ class View {
       const b = this.biome;
       b.tex.offset.y = ((b.tex.offset.y + ms * dt / b.tile) % 1 + 1) % 1;
       b.movers.forEach(p => { p.position.z += ms * dt; const per = p.userData.period;
-        const lim = p.userData.near ? 3 : 12; if (p.position.z > lim) p.position.z -= per; else if (p.position.z < lim - per) p.position.z += per; });
+        const lim = p.userData.near ? -3 : 12; if (p.position.z > lim) p.position.z -= per; else if (p.position.z < lim - per) p.position.z += per; });
     }
     if (this.biome && this.biome.spin) this.biome.spin.obj.rotation.y -= ms * dt / this.biome.spin.r;   // rotonda
     if (this.shots && this.shots.length) this.shots = this.shots.filter(o => { o.position.z += ms * dt;
