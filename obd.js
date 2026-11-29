@@ -154,31 +154,43 @@ const OBD = (() => {
 
   let ecuOk = false;
   const answered = r => /41\s*00/i.test(r.replace(/\s/g, ' ')) || /4100/i.test(r.replace(/\s/g, ''));
-  async function tryProto(p, label) {
-    try { await send('ATSP' + p); } catch {}
+  const BASE = ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1'];
+  // Formas de hablar a probar. La primera que conteste se recuerda para la próxima vez.
+  const TRIES = [
+    { id: 'kwp5', label: 'KWP rápido', cmds: ['ATSP5', 'ATKW0'] },
+    { id: 'kwp5-10', label: 'KWP rápido (motor 10)', cmds: ['ATSP5', 'ATKW0', 'ATSH8110F1'] },
+    { id: 'kwp5-15', label: 'KWP rápido (motor 15)', cmds: ['ATSP5', 'ATKW0', 'ATSH8115F1'] },
+    { id: 'kwp4', label: 'KWP lento', cmds: ['ATSP4', 'ATKW0'] },
+    { id: 'kwp4-st', label: 'KWP lento con espera larga', cmds: ['ATSP4', 'ATKW0', 'ATAT0', 'ATSTFF'] },
+    { id: 'auto', label: 'automático', cmds: ['ATSP0'] },
+    { id: 'vpw', label: 'J1850 VPW (Chrysler)', cmds: ['ATSP2'] },
+    { id: 'iso', label: 'ISO 9141', cmds: ['ATSP3', 'ATKW0'] },
+  ];
+  const SAVED = 'voyager.obdProto';
+  async function tryProto(t) {
+    try { await send('ATPC'); } catch {}
+    try { await send('ATD'); } catch {}
+    for (const c of BASE.concat(t.cmds)) { try { await send(c); } catch {} }
     let r = '';
-    try { r = await send('0100', p === '0' ? 20000 : 12000); } catch (e) { r = '(' + e.message + ')'; }
+    for (let i = 0; i < 2; i++) {   // la primera vez a veces solo despierta al coche
+      try { r = await send('0100', 15000); } catch (e) { r = '(' + e.message + ')'; }
+      if (answered(r)) break;
+    }
     const ok = answered(r);
-    log('Protocolo ' + label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
+    log('Protocolo ' + t.label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
     return ok;
   }
   async function init() {
     try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
-    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1']) {
-      try { await send(c); } catch {}
-    }
-    // Buscar cómo habla el coche: automático y, si no, los típicos de los diésel de 2002
     ecuOk = false;
-    const tries = [['0', 'automático'], ['2', 'J1850 VPW (Chrysler)'], ['5', 'KWP rápido'], ['4', 'KWP lento'], ['3', 'ISO 9141'], ['1', 'J1850 PWM'], ['6', 'CAN']];
-    for (const [p, label] of tries) {
-      emit('status', 'Buscando cómo habla el coche (' + label + ')…');
-      if (await tryProto(p, label)) { ecuOk = true; break; }
-      if (p === '0') {
-        // Ver qué protocolo encontró y quién contesta (con cabeceras)
-        try { log('  encontrado: ' + (await send('ATDPN')).trim()); } catch {}
-        try { await send('ATH1'); log('  con cabeceras: ' + (await send('0100', 12000)).replace(/\s+/g, ' ').slice(0, 120)); } catch (e) { log('  con cabeceras: (' + e.message + ')'); }
-        try { await send('ATH0'); } catch {}
-        if (await tryProto('0', 'automático 2.º intento')) { ecuOk = true; break; }
+    let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
+    const order = TRIES.slice().sort((x, y) => (y.id === saved) - (x.id === saved));
+    for (const t of order) {
+      emit('status', 'Buscando cómo habla el coche (' + t.label + ')…');
+      if (await tryProto(t)) {
+        ecuOk = true;
+        try { localStorage.setItem(SAVED, t.id); } catch {}
+        break;
       }
     }
     let proto = '';
