@@ -132,7 +132,7 @@ document.addEventListener('click', e => { if (e.target.closest && e.target.close
 // ---------------------------------------------------------------- Escena
 const loader = new GLTFLoader();
 let carPromise = null;
-const loadCar = () => carPromise || (carPromise = loader.loadAsync('models/voyager.glb?v=5').then(g => { prepareCar(g.scene); return g; }));
+const loadCar = () => carPromise || (carPromise = loader.loadAsync('models/voyager.glb?v=9').then(g => { prepareCar(g.scene); return g; }));
 
 // Pasa el modelo a coordenadas reales y le calcula normales suaves (el escaneo tiene costuras de textura)
 function prepareCar(root) {
@@ -170,7 +170,7 @@ function prepareCar(root) {
 // Faros y pilotos medidos en el escaneo (metros; el morro mira hacia -Z)
 const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
 const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
-const STOP3 = [0, 1.56, 1.72];   // tercera luz de freno, arriba en el portón
+const STOP3 = [0, 1.47, 1.77];   // tercera luz de freno, arriba en el portón
 
 function glowTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -290,14 +290,15 @@ class View {
       const g = await loadCar();
       const car = this.car = g.scene.clone(true);
       // Zona de arriba del escaneo que no se dibuja (la sustituye la parte de arriba hecha con tus fotos)
-      this.cut = { value: new THREE.Vector4(1.03, -1.25, 1.78, 0.97) };
+      this.cut = { value: new THREE.Vector4(1.07, -1.62, 1.97, 0.97) };
       this.carMats = [];
       car.traverse(o => {
         if (!o.isMesh) return;
         const body = !/upper/.test(o.name + (o.parent ? o.parent.name : '') + (o.material.name || ''));
         // Las fotos y el escaneo ya traen su luz: se usan casi tal cual y encima van reflejos suaves del cielo
         const m = new THREE.MeshStandardMaterial({ map: o.material.map, emissiveMap: o.material.map, emissive: 0xffffff, emissiveIntensity: 0.8,
-          color: 0x666666, side: THREE.DoubleSide, roughness: 0.3, metalness: 0, envMapIntensity: 0.7 });
+          color: 0x666666, side: THREE.DoubleSide, roughness: body ? 0.3 : 0.16, metalness: 0, envMapIntensity: 0.7 });
+        m.userData.upper = !body;   // arriba: menos luz propia y más reflejo, para que se note la curva
         if (body) m.onBeforeCompile = sh => {
           sh.uniforms.uCut = this.cut;
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
@@ -310,8 +311,8 @@ class View {
       this.scene.add(car);
       // Barras del techo (como en tus fotos)
       const railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
-      for (const x of [-0.74, 0.74]) {
-        const pts = [[-0.25, 1.585], [0.2, 1.6], [1.0, 1.6], [1.5, 1.59]].map(([z, y]) => new THREE.Vector3(x, y, z));
+      for (const x of [-0.64, 0.64]) {
+        const pts = [[-0.25, 1.537], [0.2, 1.559], [1.0, 1.556], [1.5, 1.547]].map(([z, y]) => new THREE.Vector3(x, y, z));
         this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.018, 8), railMat));
       }
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ color: 0x08090b }));
@@ -340,7 +341,7 @@ class View {
     this.ground.material.color.set(kind === 'nieve' ? (night ? '#3b4250' : SKY.nieve[2]) : grass);
     if (this.road) this.road.material.color.set(night ? 0x666a72 : kind === 'lluvia' || kind === 'tormenta' ? 0x9aa0a8 : 0xffffff);
     const tint = night ? 0.35 : kind === 'sol' ? 1.1 : kind === 'nubes' ? 1 : kind === 'niebla' ? 0.85 : 0.82;
-    (this.carMats || []).forEach(m => { m.envMapIntensity = 0.7 * tint; m.emissiveIntensity = 0.8 * tint; }); this.sun.intensity = night ? 0.15 : kind === 'sol' ? 2.2 : 1.1;   // la luz del entorno cambia con el tiempo
+    (this.carMats || []).forEach(m => { const up = m.userData.upper; m.envMapIntensity = (up ? 1.3 : 0.7) * tint; m.emissiveIntensity = (up ? 0.5 : 0.8) * tint; }); this.sun.intensity = night ? 0.15 : kind === 'sol' ? 2.2 : 1.1;   // la luz del entorno cambia con el tiempo
     // Faros y pilotos siempre encendidos; el haz en el suelo se nota más cuando hay poca luz
     const dim = night || kind === 'niebla' || kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta';
     this.beam.visible = this.mode === 'drive';
