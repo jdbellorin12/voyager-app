@@ -543,11 +543,14 @@
   function openDash() {
     $('#dash').hidden = false; document.body.classList.add('dash-on');
     keepAwake(); startGps(); renderDash();
+    // el micrófono para el intermitente se enciende solo (este toque sirve de permiso al navegador)
+    const T = window.VoyagerTurn; if (T && T.earWanted()) T.earStart().then(renderDash);
   }
   function closeDash() {
     $('#dash').hidden = true; document.body.classList.remove('dash-on');
     try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
     if (!trip) stopGps();
+    if (window.VoyagerTurn) window.VoyagerTurn.earStop();
   }
   $('#dashOpen').addEventListener('click', openDash);
   $('#dashClose').addEventListener('click', closeDash);
@@ -555,8 +558,8 @@
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   $('#dashMic').addEventListener('click', async () => {
     const T = window.VoyagerTurn; if (!T) return;
-    if (T.ear().on) T.earStop();
-    else if (!await T.earStart()) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando la ruta de Waze o tu costumbre dicen que viene un giro.');
+    if (T.ear().on) T.earStop(true);
+    else if (!await T.earStart(true)) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando la ruta de Waze o tu costumbre dicen que viene un giro.');
     renderDash();
   });
   setInterval(() => { if (!$('#dash').hidden && window.VoyagerTurn) { const l = window.VoyagerTurn.label(), el = $('#dTurn'); if (el.textContent !== l) { el.textContent = l; el.hidden = !l; } } }, 500);
