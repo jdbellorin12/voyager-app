@@ -149,6 +149,7 @@
       gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
         speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null };
       onGps();
+      window.dispatchEvent(new CustomEvent('voyager-gps', { detail: gps }));
     }, err => {
       gps = null;
       gpsError = err && err.code === 1 ? 'Sin permiso de ubicación' : 'Sin señal GPS';
