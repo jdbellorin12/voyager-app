@@ -87,7 +87,7 @@ const BIOMES = {
   autovia: { width: 11, cx: -2.2, tex: () => asphalt([[0.1, 5, 'solid'], [0.5, 5, 'dash'], [0.84, 5, 'solid']]), props: ['guard', 'posts', 'farRoad'] },
   avenida: { width: 14.4, cx: -5.4, ground: '#9a9ca0', tex: () => asphalt([[0.02, 4, 'solid'], [0.27, 4, 'dash'], [0.5, 10, 'solid'], [0.73, 4, 'dash'], [0.98, 4, 'solid']]),
     props: ['sidewalks', 'trees', 'lamps', 'buildings'] },
-  calle: { width: 6.4, cx: -1.4, ground: '#9a9ca0', tex: () => asphalt([[0.5, 4, 'dash']], '#30343a'), props: ['sidewalks', 'parked', 'lamps', 'buildings'] },
+  calle: { width: 7.6, cx: -0.7, ground: '#9a9ca0', tex: () => asphalt([[0.38, 4, 'dash'], [0.8, 3, 'solid']], '#30343a'), props: ['sidewalks', 'parked', 'lamps', 'buildings'] },
   tierra: { width: 4.2, cx: 0, ground: '#6f8550', tex: dirt, props: ['bushes', 'fence'] },
   parking: { width: 26, cx: 0, ground: '#9a9ca0', tex: parkingTex, tile: 12, props: ['bays', 'lamps'] },
   tunel: { width: 8, cx: -1.75, ground: '#2a2c30', tex: () => asphalt([[0.04, 5, 'solid'], [0.5, 4, 'solid'], [0.96, 5, 'solid']], '#26292e'), props: ['tunnel'], dark: true },
@@ -153,8 +153,8 @@ export function buildBiome(kind, roadLen) {
     if (p === 'parked') {   // coches aparcados en la acera de la derecha
       const cols = [0x7a8794, 0x9b2d2d, 0xd8dadd, 0x2d3a55, 0x3c3f44];
       repeat(10, 7, i => { const g = new THREE.Group(); if (i % 3 === 2) return g;
-        const c = track(box(1.75, 0.75, 4.1, cols[i % cols.length])); c.position.set(right - 1.0, 0.55, 0);
-        const cab = track(box(1.55, 0.6, 2.2, 0x1e2329)); cab.position.set(right - 1.0, 1.2, 0.2); g.add(c, cab); return g; });
+        const c = track(box(1.75, 0.75, 4.1, cols[i % cols.length])); c.position.set(right - 1.05, 0.55, 0);
+        const cab = track(box(1.55, 0.6, 2.2, 0x1e2329)); cab.position.set(right - 1.05, 1.2, 0.2); g.add(c, cab); return g; });
     }
     if (p === 'bushes') {
       const lm = new THREE.MeshBasicMaterial({ color: 0x4d6b35 }), tm = new THREE.MeshBasicMaterial({ color: 0x5a4632 }); mats.push(lm, tm);

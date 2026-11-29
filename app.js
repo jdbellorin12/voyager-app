@@ -130,7 +130,7 @@
       for (const k of keys) {
         if (unsupported.has(k)) continue;
         const v = await OBD.readPid(k);
-        if (v == null) { misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3) unsupported.add(k); }
+        if (v == null) { if (k === 'rpm') live.rpm = null; misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3 && k !== 'rpm') unsupported.add(k); }   // las rpm siempre: sin ellas no se sabe si el motor arranca
         else { misses[k] = 0; live[k] = v; }
       }
       // Batería: con el motor parado se lee en cada vuelta para pillar la bajada al arrancar
@@ -158,8 +158,9 @@
     geoWatch = navigator.geolocation.watchPosition(p => {
       const c = p.coords;
       gpsError = '';
-      gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, heading: c.heading != null && c.heading >= 0 ? c.heading : null, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
-        speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null };
+      gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
+        speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null,
+        heading: c.heading != null && !isNaN(c.heading) ? c.heading : null, alt: c.altitude != null ? c.altitude : null, altAcc: c.altitudeAccuracy };
       onGps();
       window.dispatchEvent(new CustomEvent('voyager-gps', { detail: gps }));
     }, err => {
@@ -209,6 +210,8 @@
     if (!(dt > 0.3 && dt < 10) || vPrev == null) return;
     const a = Math.max(-3, Math.min(3, (v - vPrev) / dt));
     const vm = (v + vPrev) / 2;
+    fuel.acc = (fuel.acc || 0) * 0.5 + a * 0.5; fuel.accT = t;
+    driveEvents(a, dt);
     const rpm = OBD.isConnected() && live.rpm ? live.rpm : (vm > 0.5 ? 1600 : FUEL.idleRpm);
     const force = FUEL.mass * a + FUEL.mass * 9.81 * FUEL.crr + 0.5 * FUEL.rho * FUEL.cda * vm * vm;
     const watts = Math.max(0, force * vm);
@@ -235,13 +238,29 @@
       const d = last ? distKm(last[0], last[1], gps.lat, gps.lon) : 0;
       if (!last || d >= 0.025 || gps.t - last[2] >= 15000) {
         if (last && d < 3) trip.gpsDist += d;          // descarta saltos raros
-        trip.pts.push([+gps.lat.toFixed(5), +gps.lon.toFixed(5), gps.t, gps.speed, live.speed ?? null, live.rpm ?? null, live.volt ?? null]);
+        trip.pts.push([+gps.lat.toFixed(5), +gps.lon.toFixed(5), gps.t, gps.speed, live.speed ?? null, live.rpm ?? null, live.volt ?? null, gps.alt != null ? Math.round(gps.alt) : null]);
         persistTrip();
       }
     }
     renderTrip(); renderDash();
   }
 
+  function tripAnHtml(an) {
+    if (!an) return '';
+    const L = [];
+    if (an.idleMin >= 0.5) L.push(`Parado con el motor en marcha ${fmt1(an.idleMin)} min (${an.idleEur.toFixed(2).replace('.', ',')} €)`
+      + (an.idleRpm ? ` · ralentí ${an.idleRpm} rpm ${an.idleSd != null && an.idleSd > 40 ? '<b>que baila</b>' : 'estable'}` : ''));
+    const e = an.ev || {};
+    const evs = [e.brake ? `${e.brake} frenazo${e.brake > 1 ? 's' : ''}` : '', e.accel ? `${e.accel} acelerón${e.accel > 1 ? 'es' : ''}` : '', e.corner ? `${e.corner} curva${e.corner > 1 ? 's' : ''} fuerte${e.corner > 1 ? 's' : ''}` : ''].filter(Boolean);
+    L.push(evs.length ? evs.join(' · ') : 'Conducción suave');
+    if (an.climb || an.descent) L.push(`Subidas ${an.climb} m · bajadas ${an.descent} m`);
+    if (an.upMin >= 0.5) L.push(`${fmt1(an.upMin)} min con la marcha corta (subir antes ahorra)`);
+    if (an.lugMin >= 0.5) L.push(`${fmt1(an.lugMin)} min con la marcha larga y el motor muy bajo`);
+    const slip = clutchSlip(an);
+    if (slip) L.push(`<b>Ojo:</b> en ${slip}.ª, al acelerar, el motor sube más de lo que avanza el coche. Si se repite, puede ser el embrague.`);
+    if (an.vib != null) L.push(`Vibración parado: ${String(an.vib).replace('.', ',')}`);
+    return L.map(x => `<div class="hint">${x}</div>`).join('');
+  }
   const fmtV = v => v.toFixed(1).replace('.', ',') + ' V';
   // ---------- Batería ----------
   // Reposo (motor parado), bajada al arrancar y carga en marcha. Una entrada por arranque en db.battery.
@@ -285,10 +304,108 @@
   }
   function batteryClose() { batterySave(true); bat.run = null; }
 
+  // ---------- Marcha, ralentí, embrague y conducción ----------
+  // Velocidad "de ahora": el GPS llega con algo de retraso, así que se adelanta con la aceleración
+  function speedNow() {
+    if (!gps || gps.speed == null) return null;
+    const dt = Math.max(0, Math.min(2, (Date.now() - gps.t) / 1000));
+    return Math.max(0, gps.speed + (fuel.acc || 0) * 3.6 * dt);
+  }
+  // La marcha no cambia por una sola lectura, y si un momento no cuadra (embrague pisado) se mantiene 2,5 s
+  const gearSt = { g: null, cand: null, candN: 0, lastT: 0 };
+  function updateGear() {
+    const g = gearOf(speedNow(), OBD.isConnected() ? live.rpm : null), now = Date.now();
+    if (g) {
+      if (g === gearSt.g) { gearSt.lastT = now; gearSt.candN = 0; }
+      else {
+        if (g === gearSt.cand) gearSt.candN++; else { gearSt.cand = g; gearSt.candN = 1; }
+        if (gearSt.candN >= 2 || gearSt.g == null) { gearSt.g = g; gearSt.lastT = now; gearSt.candN = 0; }
+      }
+    } else if (now - gearSt.lastT > 2500) gearSt.g = null;
+    return gearSt.g;
+  }
+  const newStats = () => ({ idleS: 0, idle: { n: 0, sum: 0, sq: 0, min: null, max: null }, gearS: {}, upS: 0, lugS: 0,
+    gr: {}, ev: { brake: 0, accel: 0, corner: 0 }, climb: 0, descent: 0, altRef: null, vib: { n: 0, sq: 0 }, evT: {} });
+  function statTick(dt) {
+    if (!trip) return;
+    const st = trip.st || (trip.st = newStats());
+    const rpm = live.rpm, v = speedNow();
+    if (rpm == null || rpm < 500 || v == null) return;
+    if (v < 2 && rpm < 1100) {                       // parado con el motor en marcha
+      st.idleS += dt; const i = st.idle;
+      i.n++; i.sum += rpm; i.sq += rpm * rpm; i.min = i.min == null ? rpm : Math.min(i.min, rpm); i.max = i.max == null ? rpm : Math.max(i.max, rpm);
+      return;
+    }
+    const g = gearSt.g; if (!g) return;
+    st.gearS[g] = (st.gearS[g] || 0) + dt;
+    if (shiftHint(g, rpm, v) === 'up') st.upS += dt;
+    if (shiftHint(g, rpm, v) === 'down') st.lugS += dt;
+    // Embrague: km/h por cada 1.000 rpm al ir constante y al acelerar. Si al acelerar sale menos, patina.
+    const k = v / (rpm / 1000), acc = fuel.acc || 0, gr = st.gr[g] || (st.gr[g] = { c: [0, 0], a: [0, 0] });
+    if (Math.abs(acc) < 0.15 && rpm > 1300) { gr.c[0] += k; gr.c[1]++; }
+    else if (acc > 0.5 && rpm > 1700) { gr.a[0] += k; gr.a[1]++; }
+  }
+  function shiftHint(g, rpm, v) {
+    if (!g || rpm == null) return null;
+    if (g < 5 && rpm > 2300 && rpm * GEARS[g - 1] / GEARS[g] >= 1300) return 'up';
+    if (g > 1 && rpm < 1150 && v > 15) return 'down';
+    return null;
+  }
+  // Frenazos, acelerones y curvas fuertes (con el GPS) y subida acumulada
+  function driveEvents(a, dt) {
+    if (!trip || !gps) return;
+    const st = trip.st || (trip.st = newStats()), now = Date.now();
+    const hit = (k, cond) => { if (cond && now - (st.evT[k] || 0) > 5000) { st.ev[k]++; st.evT[k] = now; } };
+    hit('brake', a < -3.0); hit('accel', a > 2.0);
+    if (gps.heading != null && fuel.lastHead != null && gps.ms > 8) {
+      let dh = gps.heading - fuel.lastHead; dh = ((dh + 540) % 360) - 180;
+      hit('corner', Math.abs(gps.ms * dh * Math.PI / 180 / dt) > 4.5);
+    }
+    fuel.lastHead = gps.heading;
+    if (gps.alt != null && (gps.altAcc == null || gps.altAcc < 15)) {
+      if (st.altRef == null) st.altRef = gps.alt;
+      else if (gps.alt - st.altRef > 4) { st.climb += gps.alt - st.altRef; st.altRef = gps.alt; }
+      else if (st.altRef - gps.alt > 4) { st.descent += st.altRef - gps.alt; st.altRef = gps.alt; }
+    }
+  }
+  // Vibración con el coche parado y el motor en marcha (sensores del iPhone/iPad, si van sujetos)
+  window.addEventListener('devicemotion', e => {
+    const a = e.acceleration; if (!trip || !a || a.x == null) return;
+    if (!(live.rpm > 500) || !gps || gps.speed == null || gps.speed > 1) return;
+    const st = trip.st || (trip.st = newStats());
+    st.vib.n++; st.vib.sq += a.x * a.x + a.y * a.y + a.z * a.z;
+  });
+  function tripAnalysis(st) {
+    if (!st) return null;
+    const i = st.idle, r1 = x => Math.round(x * 10) / 10;
+    const idleAvg = i.n ? i.sum / i.n : null;
+    const gr = {};
+    for (const [g, x] of Object.entries(st.gr)) gr[g] = { cruise: x.c[1] >= 5 ? r1(x.c[0] / x.c[1]) : null, accel: x.a[1] >= 5 ? r1(x.a[0] / x.a[1]) : null, nc: x.c[1], na: x.a[1] };
+    const gearMin = {}; for (const [g, sec] of Object.entries(st.gearS)) gearMin[g] = r1(sec / 60);
+    return {
+      idleMin: r1(st.idleS / 60), idleEur: Math.round(FUEL.idleLh * st.idleS / 3600 * fuelPrice().p * 100) / 100,
+      idleRpm: idleAvg != null ? Math.round(idleAvg) : null,
+      idleSd: i.n > 3 ? Math.round(Math.sqrt(Math.max(0, i.sq / i.n - idleAvg * idleAvg))) : null, idleMinRpm: i.min, idleMaxRpm: i.max,
+      gearMin, upMin: r1(st.upS / 60), lugMin: r1(st.lugS / 60), gearRatio: gr,
+      ev: st.ev, climb: Math.round(st.climb), descent: Math.round(st.descent),
+      vib: st.vib.n > 50 ? Math.round(Math.sqrt(st.vib.sq / st.vib.n) * 100) / 100 : null,
+    };
+  }
+  // Embrague: en alguna marcha, al acelerar el coche avanza menos de lo que debería por las vueltas
+  function clutchSlip(an) {
+    if (!an || !an.gearRatio) return null;
+    for (const [g, x] of Object.entries(an.gearRatio))
+      if (x.cruise && x.accel && x.na >= 15 && x.accel < x.cruise * 0.94) return g;
+    return null;
+  }
+
   // Lo llama el bucle del OBD en cada vuelta
   function tripTick() {
+    const nowT = Date.now(), dtT = trip && trip.lastT ? Math.min(3, (nowT - trip.lastT) / 1000) : 0;
+    updateGear();
     if (!trip) return;
-    const now = Date.now(), v = live.speed;
+    statTick(dtT);
+    const now = nowT, v = live.speed;
     if (v != null && trip.lastT && now - trip.lastT < 10000) trip.obdDist += v * (now - trip.lastT) / 3600000;
     trip.lastT = now;
     if (v != null) trip.maxSpeed = Math.max(trip.maxSpeed, v);
@@ -307,7 +424,7 @@
   }
 
   function startTrip() {
-    trip = { start: Date.now(), lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false };
+    trip = { start: Date.now(), lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false, st: newStats() };
     persistTrip(); startGps(); renderTrip(); renderDash();
   }
   function stopTrip() {
@@ -321,7 +438,7 @@
       id: 't' + trip.start, date: today(), start: trip.start, mins,
       km: Math.round(tripKm(trip) * 10) / 10, obdKm: Math.round(trip.obdDist * 10) / 10, gpsKm: Math.round(trip.gpsDist * 10) / 10,
       maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
-      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null,
+      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
     });
@@ -382,6 +499,7 @@
     const cmp = speedCompare(t.pts);
     $('#tripMapInfo').innerHTML = `<b>${fmtDate(t.date)}</b> · ${fmt1(t.km)} km en ${t.mins} min · máx. ${t.maxSpeed || '—'} km/h`
       + (t.maxRpm ? ` · hasta ${t.maxRpm} rpm` : '') + (t.maxTemp != null ? ` · motor hasta ${t.maxTemp} °C` : '')
+      + tripAnHtml(t.an)
       + (t.bat ? `<div class="hint">Batería: ${[t.bat.rest != null ? `parado ${fmtV(t.bat.rest)}` : '', t.bat.crank != null ? `al arrancar ${fmtV(t.bat.crank)}` : '', t.bat.run != null ? `en marcha ${fmtV(t.bat.run)}` : ''].filter(Boolean).join(' · ')}</div>` : '')
       + (t.obdKm && t.gpsKm ? `<div class="hint">Distancia según el coche ${fmt1(t.obdKm)} km · según el GPS ${fmt1(t.gpsKm)} km</div>` : '')
       + (cmp != null ? `<div class="hint">El coche marca un ${Math.abs(cmp).toLocaleString('es-ES')} % ${cmp >= 0 ? 'más' : 'menos'} de velocidad que el GPS.</div>` : '');
@@ -434,6 +552,7 @@
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   // km/h por cada 1.000 rpm en cada marcha (2.ª y 3.ª medidas con GPS el 29/11/2026; el resto calculadas)
   const GEARS = [9.3, 16.2, 24.2, 34.8, 44];
+  window.VoyagerGear = { gearOf: (s, r) => gearOf(s, r), current: () => gearSt.g };
   function gearOf(speed, rpm) {
     if (speed == null || rpm == null || speed < 5 || rpm < 600) return null;
     const k = speed / (rpm / 1000);
@@ -452,10 +571,11 @@
     const rpm = ok ? live.rpm : null;
     set('#dRpm', rpm != null ? rpm.toLocaleString('es-ES') : null, rpm > 3500 ? 'bad' : rpm > 2500 ? 'warn' : '');
     // Marcha estimada con revoluciones y velocidad GPS (relaciones medidas en esta Voyager)
-    const g = gearOf(speed, rpm);
+    const g = ok ? gearSt.g : null, sh = shiftHint(g, rpm, speedNow() || 0);
     let hint = 'marcha';
-    if (g && g < 5 && rpm > 2400) hint = '↑ sube marcha';
-    else if (g && g > 1 && rpm < 1200 && speed > 15) hint = '↓ baja marcha';
+    if (sh === 'up') hint = '↑ sube marcha';
+    else if (sh === 'down') hint = '↓ baja marcha';
+    else if (ok && rpm > 500 && speed != null && speed < 2 && trip && trip.st && trip.st.idleS > 60) hint = `parado ${Math.round(trip.st.idleS / 60)} min`;
     set('#dGear', g ? g + 'ª' : null, hint !== 'marcha' ? 'warn' : '');
     $('#dGearHint').textContent = hint;
     // Consumo y dinero
@@ -477,7 +597,8 @@
     $('#dTrip').classList.toggle('danger', !!trip);
     $('#dashObd').textContent = ok ? 'OBD ✓' : 'OBD';
     $('#dashObd').classList.toggle('on', ok);
-    $('#dGps').textContent = (gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…')) + (ok && live.volt != null ? ' · ' + live.volt.toFixed(1).replace('.', ',') + ' V' : '');
+    $('#dGps').textContent = (gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…')) + (ok && live.volt != null ? ' · ' + live.volt.toFixed(1).replace('.', ',') + ' V' : '')
+      + (db.maint.some(m => maintStatus(m).cls === 'bad') ? ' · ⚠ toca: ' + db.maint.filter(m => maintStatus(m).cls === 'bad').map(m => m.name.split(' ')[0].toLowerCase()).join(', ') : '');
     $('#dTripEurU').textContent = trip && trip.fuelL ? `€ recorrido (gasoil ${((trip.fuelL || 0) * price).toFixed(2).replace('.', ',')})` : '€ recorrido (todo)';
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
