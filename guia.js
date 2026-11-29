@@ -7,6 +7,7 @@ window.GUIA = {
     hy: { name: 'Haynes, plan de mantenimiento 2.5 CRD (ENJ)', url: 'https://uk.haynes.com/de/pages/maintenance-plans-car-chrysler-voyager-2000-2008' },
     javi: { name: 'Facturas de Javi (Akina Motor)' },
     gen: { name: 'Conocimiento general de diésel de esa época (orientativo)' },
+    ns: { name: 'Manual de taller Voyager NS/GS (generación anterior, 1996-2000), sección de mantenimiento', url: 'https://es.slideshare.net/slideshow/manual-de-taller-chrysler-voyagerprpdf/258189108' },
   },
   datos: [
     ['Motor', 'VM Motori 2.5 CRD, código ENJ, 143 CV a 4.000 rpm y 320 Nm a 2.000 rpm', 'ad'],
@@ -35,10 +36,15 @@ window.GUIA = {
     ['Humo blanco que no se va y huele dulce', 'Puede estar quemando anticongelante. Mira el nivel del agua y no fuerces el motor: a Javi cuanto antes.', 'gen'],
     ['Después de autopista', 'Deja el motor al ralentí 30 segundos antes de apagar, para que el turbo se enfríe.', 'gen'],
   ],
+  rutina: [
+    ['Cada vez que repostes', 'Nivel de aceite (con el coche en llano y el motor parado unos minutos) y líquido del limpiaparabrisas'],
+    ['Una vez al mes', 'Presión de las ruedas, nivel del refrigerante, nivel del líquido de frenos, nivel de la dirección asistida, batería y que funcionen todas las luces'],
+    ['En cada cambio de aceite', 'Escape, latiguillos de freno, fuelles de las transmisiones, suspensión delantera, manguitos del agua y cruzar las ruedas'],
+  ],
   mantenimiento: [
     ['Aceite y filtro', 'Cada 10.000 km o una vez al año', 'javi'],
     ['Filtro de aire', 'Cada 20.000 km o 2 años; antes si hay mucho polvo', 'hy'],
-    ['Filtro de gasoil', 'Cada 20.000 km o 2 años, y purgarlo de agua en cada cambio de aceite', 'gen'],
+    ['Filtro de gasoil', 'Lleva separador de agua. Cambiarlo cada 20.000-40.000 km o una vez al año si haces pocos km, y antes si notas que le falta gasoil (tirones, pierde fuerza)', 'ns', 'confirmar'],
     ['Líquido de frenos', 'Cada 2 años', 'hy'],
     ['Anticongelante', 'Revisar nivel y protección cada cambio de aceite; cambiar cada 4-5 años', 'hy'],
     ['Correa de distribución', 'Haynes la incluye en el plan de cambios. Si no hay factura de cuándo se cambió, lo prudente es cambiarla (con la bomba de agua). Intervalo exacto: confirmar con Javi', 'hy', 'confirmar'],
@@ -60,6 +66,8 @@ window.GUIA = {
       <p class="hint">Rojo: para en cuanto sea seguro. Ámbar: revisar pronto.</p></div>
     <h2>Si pasa esto…</h2>
     <div class="card">${G.siPasa.map(([k, v]) => `<details class="gitem"><summary>${esc(k)}</summary><p>${esc(v)}</p></details>`).join('')}</div>
+    <h2>Revisiones que puedes hacer tú</h2>
+    <div class="card"><table>${G.rutina.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table><p class="hint">Según el plan de mantenimiento del manual de taller de la Voyager anterior; vale igual para la tuya.</p></div>
     <h2>Mantenimiento recomendado</h2>
     <div class="card"><table>${G.mantenimiento.map(([k, v, s, c]) => `<tr><th>${esc(k)}</th><td>${esc(v)}${c ? ' <span class="pill media">confirmar</span>' : ''}<br>${src(s)}</td></tr>`).join('')}</table></div>
     <h2>Fuentes</h2>
