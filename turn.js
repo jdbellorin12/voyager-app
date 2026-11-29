@@ -61,7 +61,10 @@
       if (s) { const c = s.car(); if (!c.blinkPeriod) Ear.newPeriod = m; else Ear.newPeriod = c.blinkPeriod * 0.9 + m * 0.1; }
     }
   }
-  async function earStart() {
+  // Se enciende solo al abrir el salpicadero, salvo que lo hayas apagado tú con 🎧
+  const earWanted = () => lsGet('voyager.ear', 1) !== 0;
+  async function earStart(byUser) {
+    if (byUser) lsSet('voyager.ear', 1);
     if (Ear.on) return true;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('nomic');
@@ -90,17 +93,27 @@
       src.connect(hp); hp.connect(hp2); hp2.connect(proc);
       const mute = ctx.createGain(); mute.gain.value = 0; proc.connect(mute); mute.connect(ctx.destination);
       Ear.proc = proc; Ear.on = true; Ear.err = '';
-      lsSet('voyager.ear', 1);
       return true;
     } catch (e) {
       Ear.err = e && e.name === 'NotAllowedError' ? 'Sin permiso para el micrófono' : 'Este navegador no deja usar el micrófono';
       Ear.on = false; return false;
     }
   }
-  function earStop() {
+  function earStop(byUser) {
+    if (byUser) lsSet('voyager.ear', 0);
     try { Ear.stream && Ear.stream.getTracks().forEach(t => t.stop()); Ear.ctx && Ear.ctx.close(); } catch {}
-    Ear.on = false; Ear.stream = Ear.ctx = null; lsSet('voyager.ear', null);
+    Ear.on = false; Ear.stream = Ear.ctx = null;
   }
+  // Al volver de Waze, iOS suele dejar el micrófono en pausa: se reanuda al volver o al primer toque
+  async function earRevive() {
+    if (!Ear.on) return;
+    const dead = !Ear.stream || Ear.stream.getAudioTracks().every(t => t.readyState === 'ended');
+    if (dead) { earStop(); await earStart(); return; }
+    try { if (Ear.ctx && Ear.ctx.state !== 'running') await Ear.ctx.resume(); } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) earRevive(); });
+  document.addEventListener('touchend', earRevive, { passive: true });
+  document.addEventListener('click', earRevive);
   const earBlinking = () => Ear.on && Ear.clock != null && Ear.clock < Ear.rhythmUntil;
 
   // ============================================================ Giroscopio: hacia dónde gira el coche
@@ -352,15 +365,15 @@
   const Blink = { on: false, t0: 0, side: null, src: '', why: '', yaw0: 0, head0: null, pred: false, ro: null };
   const blinking = () => Blink.on;
   function blinkStart(src) {
-    Blink.on = true; Blink.t0 = NOW(); Blink.src = src; Blink.side = null; Blink.why = '';
+    Blink.on = true; Blink.t0 = NOW(); Blink.src = src; Blink.side = null; Blink.why = ''; Blink.hazard = false;
     Blink.yaw0 = Gyro.yaw; Blink.head0 = G.last && G.last.heading;
     Blink.atLat = G.last && G.last.lat; Blink.atLon = G.last && G.last.lon;
     Blink.ro = RO.in ? { phase: RO.turned } : null;
   }
   function blinkEnd() {
     if (!Blink.on) return;
-    G.recentBlink = { t0: Blink.t0, t1: NOW(), side: Blink.side, src: Blink.src, ro: Blink.ro };
-    Blink.on = false; Blink.side = null;
+    G.recentBlink = { t0: Blink.t0, t1: NOW(), side: Blink.side, src: Blink.src, ro: Blink.ro, hazard: Blink.hazard };
+    Blink.on = false; Blink.side = null; Blink.hazard = false;
   }
 
   // Rotondas: dentro, el coche siempre gira a la izquierda, así que el giro NO dice el lado.
@@ -381,7 +394,7 @@
       if (!onRo && NOW() - RO.t0 > 3000) {
         // salida por lo que ha girado en total: +90° (derecha) = 1.ª, 0° = 2.ª, -90° = 3.ª, -180° = 4.ª
         const exit = Math.max(1, Math.min(6, Math.round(1 + (90 - RO.turned) / 90)));
-        const rb = G.recentBlink && NOW() - G.recentBlink.t1 < 8000 && G.recentBlink.src === 'sonido';
+        const rb = G.recentBlink && NOW() - G.recentBlink.t1 < 8000 && G.recentBlink.src === 'sonido' && !G.recentBlink.hazard;
         const heard = Ear.on;
         learn({ lat: RO.lat, lon: RO.lon, hin: RO.head0, side: exit === 1 ? 'right' : 'left', ro: true, exit, heard,
           roL: heard && RO.sig.L, roRight: heard && (RO.sig.R || (rb && G.recentBlink.side === 'right')), signaled: heard && (RO.sig.L || RO.sig.R || !!rb), lead: 0 });
@@ -407,7 +420,7 @@
         const mid = G.hist.reduce((best, q) => Math.abs(Math.abs(angDiff(q.h, old.h)) - Math.abs(ch) / 2) < Math.abs(Math.abs(angDiff(best.h, old.h)) - Math.abs(ch) / 2) ? q : best, old);
         const rb = Blink.on ? { t0: Blink.t0 } : (G.recentBlink && g.t - G.recentBlink.t1 < 12000 ? G.recentBlink : null);
         const heard = Ear.on;     // solo se sabe si lo puso cuando el micrófono escucha
-        const sig = !!(rb && rb.src === 'sonido');
+        const sig = !!(rb && rb.src === 'sonido' && !rb.hazard);
         learn({ lat: mid.lat, lon: mid.lon, hin: old.h, side, heard: heard || sig, signaled: sig, lead: sig ? Math.max(0, (mid.t - rb.t0) / 1000) : 0 });
         // calibrar el giroscopio con este giro claro
         const dy = (Gyro.calYaw || 0) - old.cy;
@@ -421,7 +434,7 @@
   // ============================================================ Decidir el lado
   let lastGps = null, info = { next: null, ahead: null, habit: null };
   function decideSide() {
-    if (!Blink.on || Blink.side) return;
+    if (!Blink.on || Blink.side || Blink.hazard) return;
     const g = lastGps, el = (NOW() - Blink.t0) / 1000;
     const s = info.next, rs = routeSide(s), h = info.habit, ah = info.ahead;
     if (RO.in) {
@@ -504,23 +517,40 @@
       const s = store(); if (s && Ear.newPeriod) { s.car().blinkPeriod = Math.round(Ear.newPeriod * 1000) / 1000; Ear.newPeriod = null; s.save(); }
     }
     if (Blink.on && Blink.src === 'sonido' && Blink.pred) Blink.pred = false;
+    hazardCheck();
     decideSide();
   }, 100);
+  // Cuatro intermitentes: suena el tic-tac con el coche parado un rato y donde no hay un giro que esperar
+  // (ni cruce ni rotonda delante, ni giro de la ruta, ni un sitio donde sueles girar).
+  function hazardCheck() {
+    const g = lastGps;
+    if (g && g.speed != null && g.speed < 3) { if (!G.stopT) G.stopT = NOW(); } else if (g && g.speed != null) G.stopT = 0;
+    if (!Blink.on || Blink.hazard || Blink.src !== 'sonido' || !G.stopT) return;
+    const still = (NOW() - G.stopT) / 1000, ringing = (NOW() - Blink.t0) / 1000;
+    if (still < 8 || ringing < 8) return;
+    const ah = info.ahead, nx = info.next;
+    const turnHere = RO.in || (ah && ah.dist != null && ah.dist < 40 && (ah.left || ah.right || ah.ro)) || (nx && nx.type !== 'arrive' && nx.dist < 50) || (info.habit && info.habit.dist <= 30);
+    // en un cruce esperando para girar es normal estar parado con el intermitente; si lleva más de 1 minuto, también son los cuatro
+    if (!turnHere || (ringing > 60 && still > 60)) { Blink.hazard = true; Blink.side = null; Blink.why = 'emergencia'; }
+  }
 
   // Lo que pinta el coche 3D: 0..1 en cada lado, al ritmo de tu intermitente
   function lamps() {
     if (window.__turnTest) { const on = (NOW() % 700) < 380 ? 1 : 0; return { left: window.__turnTest !== 'right' ? on : 0, right: window.__turnTest !== 'left' ? on : 0 }; }
-    if (!Blink.on) return { left: 0, right: 0 };
+    if (!Blink.on || (!Blink.side && !Blink.hazard)) return { left: 0, right: 0 };   // con dudas, no se enciende nada
     const P = (Ear.period || (store() && store().car().blinkPeriod) || 0.7) * 1000;
     const ph = Blink.src === 'sonido' ? (NOW() - Ear.beatT) % P : (NOW() - Blink.t0) % P;
     const on = ph < P * 0.52 ? 1 : 0;
-    return { left: Blink.side !== 'right' ? on : 0, right: Blink.side !== 'left' ? on : 0 };
+    if (Blink.hazard) return { left: on, right: on };
+    return { left: Blink.side === 'left' ? on : 0, right: Blink.side === 'right' ? on : 0 };
   }
   // Texto corto para el salpicadero
   const WHY = { giro: 'por el giro', ruta: 'por la ruta', mapa: 'por el mapa', costumbre: 'por costumbre', rotonda: 'rotonda' };
   function label() {
     const parts = [];
-    if (Blink.on) parts.push((Blink.side === 'left' ? '⬅ ' : Blink.side === 'right' ? '➡ ' : '⬅➡ ') + (Blink.side ? WHY[Blink.why] || '' : '¿lado?'));
+    if (Blink.on && Blink.hazard) parts.push('⚠ cuatro intermitentes');
+    else if (Blink.on && Blink.side) parts.push((Blink.side === 'left' ? '⬅ ' : '➡ ') + (WHY[Blink.why] || ''));
+    else if (Blink.on) parts.push('🎧 intermitente: ¿lado?');
     if (info.next) parts.push(routeLabel(info.next));
     else if (RO.in) parts.push('⟲ rotonda');
     return parts.join(' · ');
@@ -532,10 +562,9 @@
   }
 
   window.VoyagerTurn = {
-    lamps, label, stats, earStart, earStop, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
+    lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
-    _t: { rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },
+    _t: { Ear, onsetAt, rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },
   };
   // Si lo tenías encendido, se vuelve a pedir al tocar la pantalla (el navegador exige un toque)
-  if (lsGet('voyager.ear', null)) document.addEventListener('click', function once() { document.removeEventListener('click', once); if (!document.getElementById('dash').hidden) earStart(); });
 })();
