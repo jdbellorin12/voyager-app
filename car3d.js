@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=17';
+import { buildBiome, detectRoad, ROAD_NAMES } from './roads.js?v=17';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -69,6 +70,8 @@ window.addEventListener('voyager-gps', e => {
   lastPos = { lat: g.lat, lon: g.lon };
   target = g.speed != null ? g.speed : 0; lastGpsT = Date.now();
   brakeFromGps(g);
+  revFromGps(g);
+  roadFromGps(g);
   updateWeather(lastPos);
 });
 
@@ -108,10 +111,11 @@ window.addEventListener('voyager-obd', e => {
 });
 function onMotion(e) {
   const a = e.acceleration; if (!a || a.x == null) return;
-  const k = 0.25, v = Brake.a; v[0] += (a.x - v[0]) * k; v[1] += (a.y - v[1]) * k; v[2] += (a.z - v[2]) * k;
+  const ts = e.timeStamp || performance.now(), dtm = Brake.mT ? Math.min(0.5, Math.max(0.001, (ts - Brake.mT) / 1000)) : 0.016; Brake.mT = ts;
+  const k = 1 - Math.exp(-dtm / 0.06), v = Brake.a; v[0] += (a.x - v[0]) * k; v[1] += (a.y - v[1]) * k; v[2] += (a.z - v[2]) * k;   // suavizado (~0,06 s)
   const mag = Math.hypot(v[0], v[1], v[2]);
   // Aprender "adelante": cuando el GPS ve acelerar o frenar claramente
-  if (Date.now() - Brake.gpsAccT < 2500 && Math.abs(Brake.gpsAcc) > 0.8 && mag > 0.6) {
+  if (Date.now() - Brake.gpsAccT < 2500 && Math.abs(Brake.gpsAcc) > 0.8 && mag > 0.6 && Brake.ms > 3 && !Rev.on) {
     const s = Math.sign(Brake.gpsAcc) / mag, f = Brake.fwd || [0, 0, 0];
     Brake.fwd = f.map((c, i) => c * 0.9 + v[i] * s * 0.1); Brake.fwdN++;
     const n = Math.hypot(...Brake.fwd) || 1; Brake.fwd = Brake.fwd.map(c => c / n);
@@ -120,15 +124,115 @@ function onMotion(e) {
     const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
     if (along < -1.8) brakeHit(700);
   }
+  revFromMotion(v, e.timeStamp);
+}
+
+// ---------------------------------------------------------------- Marcha atrás
+// Tampoco hay señal por OBD. Se deduce al maniobrar casi parado:
+//  1) Movimiento del iPad/iPhone: ya sabe dónde es "adelante" (lo aprende al conducir). Al arrancar desde
+//     parado mira hacia dónde empuja el coche el primer segundo: si es hacia atrás, marcha atrás.
+//  2) Brújula + GPS: compara hacia dónde mira el coche (brújula) con hacia dónde se mueve (GPS).
+//     Si van en sentidos contrarios, vas marcha atrás.
+// Se apaga al ir hacia delante, al pasar de 12 km/h o tras 20 s parado.
+const Rev = { on: false, decided: true, v: 0, lastT: 0, stopT: 0, compass: null, offset: null, offN: 0, votes: 0 };
+export const reverseOn = () => Rev.on;
+const setRev = (on, why) => { if (Rev.on !== on) { Rev.on = on; Rev.why = why; } };
+function revFromMotion(v, ts) {
+  const dt = Rev.lastT ? Math.min(0.1, (ts - Rev.lastT) / 1000) : 0; Rev.lastT = ts;
+  if (!Brake.fwd || Brake.fwdN < 8 || Brake.ms > 2.5) return;
+  const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
+  // Quieto más de 1,2 s: listo para ver hacia dónde sale
+  if (Rev.stopT && Date.now() - Rev.stopT > 1200 && Math.abs(along) < 0.15) { if (!Rev.quietT) Rev.quietT = ts; if (ts - Rev.quietT > 400) { Rev.decided = false; Rev.v = 0; } }
+  else Rev.quietT = 0;
+  if (Rev.decided) return;
+  if (Math.abs(along) < 0.08 && Math.abs(Rev.v) < 0.02) return;      // ruido estando quieto
+  Rev.v = Rev.v * 0.985 + along * dt;                               // velocidad estimada hacia delante
+  if (Rev.v < -0.12) { setRev(true, 'motion'); Rev.decided = true; }
+  else if (Rev.v > 0.12) { setRev(false, 'motion'); Rev.decided = true; }
+}
+const angDiff = (a, b) => { let d = ((a - b) % 360 + 540) % 360 - 180; return d; };
+function revFromGps(g) {
+  const ms = Brake.ms, now = Date.now();
+  if (ms < 0.4) {                     // parado: preparar la próxima salida
+    if (!Rev.stopT) Rev.stopT = now;
+    if (now - Rev.stopT > 1200) { Rev.decided = false; Rev.v = 0; }
+    if (now - Rev.stopT > 20000) setRev(false, 'parado');
+  } else Rev.stopT = 0;
+  if (ms > 12 / 3.6) { setRev(false, 'rápido'); Rev.decided = true; }
+  // Brújula: aprender la diferencia entre la brújula y el rumbo del GPS yendo hacia delante (> 20 km/h)
+  if (Rev.compass == null || g.heading == null) return;
+  const d = angDiff(g.heading, Rev.compass);
+  if (ms > 20 / 3.6) { Rev.offset = Rev.offset == null ? d : Rev.offset + angDiff(d, Rev.offset) * 0.1; Rev.offN++; return; }
+  if (Rev.offN < 5 || ms < 1.5 / 3.6) return;
+  const rel = Math.abs(angDiff(d, Rev.offset));
+  Rev.votes = rel > 135 ? Math.min(3, Math.max(Rev.votes, 0) + 1) : rel < 45 ? Math.max(-3, Math.min(Rev.votes, 0) - 1) : Rev.votes;
+  if (Rev.votes >= 2) setRev(true, 'brújula'); else if (Rev.votes <= -2) setRev(false, 'brújula');
+}
+function onOrientation(e) {
+  const h = e.webkitCompassHeading != null ? e.webkitCompassHeading : (e.absolute && e.alpha != null ? 360 - e.alpha : null);
+  if (h != null) Rev.compass = h;
 }
 function startMotion() {
   if (Brake.motionAsked || typeof DeviceMotionEvent === 'undefined') return; Brake.motionAsked = true;
   const go = () => window.addEventListener('devicemotion', onMotion);
+  const goO = () => { window.addEventListener('deviceorientation', onOrientation); window.addEventListener('deviceorientationabsolute', onOrientation); };
   if (typeof DeviceMotionEvent.requestPermission === 'function')   // iOS: hay que pedirlo al tocar
     DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') go(); }).catch(() => {});
   else go();
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+    DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') goO(); }).catch(() => {});
+  else goO();
 }
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen')) startMotion(); }, true);
+
+// ---------------------------------------------------------------- Tipo de vía (OpenStreetMap)
+// Pregunta como mucho cada 15 s y solo si te has movido más de 80 m. Cambia de escenario cuando
+// dos respuestas seguidas coinciden (así un cruce no lo hace saltar).
+const Road = { kind: 'carretera', name: '', lastQ: 0, lastPos: null, pending: null, busy: false };
+function distM(a, b) { const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) * k / 2), y = (b.lat - a.lat) * k; return Math.hypot(x, y) * 6371000; }
+function setRoad(kind, name) {
+  if (!kind || !ROAD_NAMES[kind]) return;
+  const changed = kind !== Road.kind; Road.kind = kind; Road.name = name || '';
+  if (changed) views.forEach(v => v.setBiome && v.setBiome(kind));
+  document.querySelectorAll('.road-chip').forEach(el => { el.textContent = ROAD_NAMES[kind] + (Road.name ? ' · ' + Road.name : ''); el.hidden = false; });
+}
+async function roadFromGps(g) {
+  const now = Date.now(), here = { lat: g.lat, lon: g.lon };
+  if (Road.busy || now - Road.lastQ < 15000 || (Road.lastPos && distM(Road.lastPos, here) < 80 && Road.pending == null)) return;
+  if (g.acc != null && g.acc > 60) return;
+  Road.busy = true; Road.lastQ = now; Road.lastPos = here;
+  try {
+    const r = await detectRoad(g.lat, g.lon);
+    let kind = r.kind || (Brake.ms > 26 ? 'autovia' : null);
+    if (kind && (kind === Road.pending || Road.pending === undefined)) setRoad(kind, r.name);
+    else if (kind === Road.kind) Road.name = r.name;
+    Road.pending = kind === Road.kind ? null : kind;
+    if (Road.pending) Road.lastQ = now - 9000;     // confirmar pronto
+  } catch (e) {
+    if (Brake.ms > 26) setRoad('autovia', '');      // sin conexión: a más de 95 km/h, autovía
+  } finally { Road.busy = false; }
+}
+Road.pending = undefined;   // la primera respuesta se aplica directamente
+
+// Túnel sin cobertura: si el GPS se calla yendo a más de 20 km/h, se supone túnel y se sigue a la misma
+// velocidad (si hay OBD, ajustada con las rpm: misma marcha, misma proporción). Al volver el GPS, se pregunta otra vez.
+function tunnelSpeed() {
+  const r0 = Road.lost && Road.lost.rpm, r = Brake.rpm && Date.now() - Brake.rpm.t < 3000 ? Brake.rpm.rpm : null;
+  const k = r0 && r ? Math.max(0.4, Math.min(1.6, r / r0)) : 1;
+  return Road.lost.speed * k;
+}
+setInterval(() => {
+  const silent = Date.now() - lastGpsT;
+  if (lastGpsT && !Road.lost && silent > 8000 && silent < 180000 && target > 20) {
+    Road.lost = { speed: target, rpm: Brake.rpm && Brake.rpm.rpm, before: Road.kind };
+    if (Road.kind !== 'tunel') setRoad('tunel', '');
+  }
+  if (Road.lost && silent > 180000) Road.lost = null;
+}, 1000);
+window.addEventListener('voyager-gps', () => {
+  if (!Road.lost) return;
+  Road.lost = null; Road.lastQ = 0; Road.lastPos = null; Road.pending = undefined;   // salir del túnel: preguntar ya
+});
 
 // ---------------------------------------------------------------- Escena
 const loader = new GLTFLoader();
@@ -172,6 +276,7 @@ function prepareCar(root) {
 const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
 const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
 const STOP3 = [0, 1.47, 1.77];   // tercera luz de freno, arriba en el portón
+const REV = [[-0.6, 0.76, 2.0], [0.6, 0.76, 2.0]];   // luces de marcha atrás (en los pilotos, por dentro)
 
 function glowTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -234,18 +339,7 @@ class View {
     const ground = this.ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshBasicMaterial({ color: 0x6d8a5a }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; s.add(ground);
     if (mode === 'drive') {
-      this.roadTex = roadTexture(); this.roadTex.repeat.set(1, ROAD_LEN / TILE);
-      const road = this.road = new THREE.Mesh(new THREE.PlaneGeometry(7.4, ROAD_LEN), new THREE.MeshBasicMaterial({ map: this.roadTex }));
-      road.rotation.x = -Math.PI / 2; road.position.set(-1.75, 0, -ROAD_LEN / 2 + 20); s.add(road);
-      // Balizas a los lados para notar la velocidad
-      this.posts = [];
-      const pg = new THREE.BoxGeometry(0.12, 1, 0.12), pm = new THREE.MeshBasicMaterial({ color: 0xe9ecef });
-      const rg = new THREE.BoxGeometry(0.13, 0.12, 0.13), rm = new THREE.MeshBasicMaterial({ color: 0xff7a1a });
-      for (let i = 0; i < 16; i++) for (const x of [-6, 2.5]) {
-        const p = new THREE.Group(); const a = new THREE.Mesh(pg, pm); a.position.y = 0.5; p.add(a);
-        const b = new THREE.Mesh(rg, rm); b.position.y = 0.85; p.add(b);
-        p.position.set(x, 0, 20 - i * 15); s.add(p); this.posts.push(p);
-      }
+      this.setBiome(Road.kind);
     } else {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(4.2, 64), new THREE.MeshBasicMaterial({ color: 0x23272e }));
       disc.rotation.x = -Math.PI / 2; disc.position.y = -0.01; s.add(disc); this.disc = disc;
@@ -263,6 +357,9 @@ class View {
     this.tailK = mode === 'drive' ? 0.6 : 0.35; this.brakeK = 0;
     const st = this.stop3 = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
     st.position.set(...STOP3); st.scale.set(this.tailK * 1.4, this.tailK * 0.45, 1); s.add(st);
+    const wTex = glowTexture('rgba(255,255,255,1)', 'rgba(230,240,255,0.5)'); this.revK = 0;
+    this.revs = REV.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: wTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+      sp.position.set(...p); const k = this.tailK * 1.2; sp.scale.set(k, k, 1); s.add(sp); return sp; });
     const beam = this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5, 14), new THREE.MeshBasicMaterial({
       map: glowTexture('rgba(255,245,210,0.55)', 'rgba(255,240,200,0.25)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.02, -8.5); s.add(beam);
@@ -322,6 +419,14 @@ class View {
       this.el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>');
     }
   }
+  // Escenario según el tipo de vía
+  setBiome(kind) {
+    if (this.mode !== 'drive') return;
+    if (this.biome) { this.scene.remove(this.biome.group); this.biome.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.biome.mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); }
+    this.biome = buildBiome(kind, ROAD_LEN); this.biomeKind = kind;
+    this.scene.add(this.biome.group); this.ground.position.y = this.biome.groundY;
+    if (this.kind) this.applyWeather(wxInfo());
+  }
   // Techo, parabrisas, portón y barras, según tus ajustes
   applyShape(shape) {
     if (!this.upper) return;
@@ -348,16 +453,22 @@ class View {
     this.scene.fog.color.set(bottom);
     this.scene.fog.near = kind === 'niebla' ? 4 : kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta' ? 18 : 30;
     this.scene.fog.far = kind === 'niebla' ? 35 : this.mode === 'drive' ? (kind === 'lluvia' || kind === 'tormenta' ? 90 : 160) : 60;
-    this.ground.material.color.set(kind === 'nieve' ? (night ? '#3b4250' : SKY.nieve[2]) : grass);
-    if (this.road) this.road.material.color.set(night ? 0x666a72 : kind === 'lluvia' || kind === 'tormenta' ? 0x9aa0a8 : 0xffffff);
+    const urbanGround = this.biome && this.biome.ground;
+    this.ground.material.color.set(kind === 'nieve' ? (night ? '#3b4250' : SKY.nieve[2]) : urbanGround ? new THREE.Color(urbanGround).multiplyScalar(night ? 0.35 : 1) : grass);
+    if (this.biome) {   // de noche y con lluvia todo se ve más apagado; las farolas siguen encendidas
+      const k = night ? 0.4 : kind === 'lluvia' || kind === 'tormenta' ? 0.75 : kind === 'niebla' ? 0.9 : 1;
+      this.biome.mats.forEach(m => { if (m.userData.base) m.color.copy(m.userData.base).multiplyScalar(m.userData.lamp ? 1 : k); });
+    }
     const tint = night ? 0.35 : kind === 'sol' ? 1.1 : kind === 'nubes' ? 1 : kind === 'niebla' ? 0.85 : 0.82;
     (this.carMats || []).forEach(m => { const up = m.userData.upper; m.envMapIntensity = (up ? 1.3 : 0.7) * tint; m.emissiveIntensity = (up ? 0.5 : 0.8) * tint; }); this.sun.intensity = night ? 0.15 : kind === 'sol' ? 2.2 : 1.1;   // la luz del entorno cambia con el tiempo
     // Faros y pilotos siempre encendidos; el haz en el suelo se nota más cuando hay poca luz
     const dim = night || kind === 'niebla' || kind === 'lluvia' || kind === 'nieve' || kind === 'tormenta';
     this.beam.visible = this.mode === 'drive';
     this.beam.material.opacity = dim ? 1 : 0.35;
-    this.rain.visible = kind === 'lluvia' || kind === 'tormenta';
-    this.snow.visible = kind === 'nieve';
+    const inside = this.biome && this.biome.dark;   // en un túnel no llueve ni se ve el cielo
+    this.rain.visible = !inside && (kind === 'lluvia' || kind === 'tormenta');
+    this.snow.visible = !inside && kind === 'nieve';
+    if (inside) { this.scene.fog.color.set(0x2a2622); this.scene.fog.near = 10; this.scene.fog.far = 120; }
   }
   resize() {
     const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return;
@@ -378,19 +489,26 @@ class View {
   }
   tick(dt, t) {
     // Velocidad suave; si el GPS se calla más de 6 s, se va parando
-    const goal = Date.now() - lastGpsT < 6000 ? target : 0;
+    const silent = Date.now() - lastGpsT;
+    const goal = silent < 6000 ? target : Road.lost && silent < 180000 ? tunnelSpeed() : 0;   // en túnel: sigue a la última velocidad
     this.speed += (goal - this.speed) * Math.min(1, dt * 1.5);
-    const ms = this.mode === 'drive' ? this.speed / 3.6 : 0;
+    const ms = this.mode === 'drive' ? this.speed / 3.6 * (reverseOn() || window.__revTest ? -1 : 1) : 0;
     // Luces de freno: se encienden rápido y se apagan un poco más despacio
     const bk = brakeOn() || window.__brakeTest ? 1 : 0;
     this.brakeK += (bk - this.brakeK) * Math.min(1, dt * (bk ? 14 : 6));
     const tk = this.tailK * (1 + 0.9 * this.brakeK);
     this.tails.forEach(sp => { sp.scale.set(tk, tk, 1); sp.material.opacity = 0.75 + 0.25 * this.brakeK; });
     this.stop3.material.opacity = this.brakeK;
-    if (this.roadTex) {
-      this.roadTex.offset.y = (this.roadTex.offset.y + ms * dt / TILE) % 1;
-      this.posts.forEach(p => { p.position.z += ms * dt; if (p.position.z > 25) p.position.z -= 16 * 15; });
+    if (this.biome) {
+      const b = this.biome;
+      b.tex.offset.y = ((b.tex.offset.y + ms * dt / b.tile) % 1 + 1) % 1;
+      b.movers.forEach(p => { p.position.z += ms * dt; const per = p.userData.period;
+        if (p.position.z > 12) p.position.z -= per; else if (p.position.z < 12 - per) p.position.z += per; });
     }
+    // Luces de marcha atrás
+    const rk = reverseOn() || window.__revTest ? 1 : 0;
+    this.revK += (rk - this.revK) * Math.min(1, dt * 10);
+    this.revs.forEach(sp => { sp.material.opacity = this.revK; });
     // Lluvia y nieve
     if (this.rain.visible) {
       const a = this.rain.geometry.attributes.position, v = a.array;
@@ -412,7 +530,7 @@ class View {
     }
     // Relámpagos
     if (this.kind === 'tormenta') {
-      if (this.flash <= 0 && Math.random() < dt / 7) this.flash = 0.35;
+      if (this.flash <= 0 && Math.random() < dt / 7 && !(this.biome && this.biome.dark)) this.flash = 0.35;
       if (this.flash > 0) this.flash -= dt;
       const on = this.flash > 0.2 || (this.flash > 0.04 && this.flash < 0.12);
       if (on !== this.flashOn) { this.flashOn = on; this.renderer.domElement.style.filter = on ? 'brightness(2.2)' : ''; }
@@ -446,7 +564,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { views, weather: () => wxInfo(), brakeOn };
+window.Car3D = { views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {

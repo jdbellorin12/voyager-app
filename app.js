@@ -158,7 +158,7 @@
     geoWatch = navigator.geolocation.watchPosition(p => {
       const c = p.coords;
       gpsError = '';
-      gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
+      gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, heading: c.heading != null && c.heading >= 0 ? c.heading : null, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
         speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null };
       onGps();
       window.dispatchEvent(new CustomEvent('voyager-gps', { detail: gps }));

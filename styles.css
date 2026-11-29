@@ -182,6 +182,7 @@ body.dash-on { overflow: hidden; }
 .dspeed > span { font-size: min(16vw, 18vh) !important; margin-top: 2vh; }
 .dspeed > small { color: #e6ebf1 !important; }
 .dtop .wx-chip { white-space: nowrap; }
+.dtop .road-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
 .dmain { grid-template-rows: minmax(0, 1fr); }
 .dspeed { height: 100%; }
 @media (min-aspect-ratio: 1/1) { .dgrid { grid-template-columns: repeat(3, 1fr); } }
