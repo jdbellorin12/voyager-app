@@ -9,6 +9,7 @@
 <title>Voyager</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -28,6 +29,16 @@
     <h2>En directo</h2>
     <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
     <div class="gauges" id="gauges"></div>
+    <button id="dashOpen" class="primary wide-btn">🚐 Modo salpicadero</button>
+    <h2>Destinos (Waze)</h2>
+    <div class="card">
+      <div id="destList"></div>
+      <form id="destForm" class="row" style="margin-top:12px">
+        <input id="destName" placeholder="Nombre (Casa, Ensayo…)" style="flex:1 1 140px">
+        <input id="destQuery" placeholder="Dirección" style="flex:2 1 220px">
+        <button type="submit">Añadir</button>
+      </form>
+    </div>
     <h2>Recorrido</h2>
     <div class="card">
       <div id="tripInfo" class="trip">Sin recorrido en marcha.</div>
@@ -35,7 +46,13 @@
         <button id="tripStart" class="primary">Empezar recorrido</button>
         <button id="tripStop" hidden>Terminar</button>
       </div>
-      <p class="hint">La distancia se calcula con la velocidad del OBD. Sin adaptador, puedes apuntar los km a mano en el Libro.</p>
+      <p class="hint">Usa el GPS y, si está conectado, también el OBD. Deja la app abierta durante el viaje.</p>
+    </div>
+    <h2>Últimos recorridos</h2>
+    <div class="card" id="tripList"></div>
+    <div class="card" id="tripMapCard" hidden>
+      <div id="tripMap"></div>
+      <div id="tripMapInfo" style="margin-top:10px"></div>
     </div>
   </section>
 
@@ -141,6 +158,31 @@
   <button data-tab="informe"><span>🔧</span>Javi</button>
 </nav>
 
+<div id="dash" hidden>
+  <div class="dtop">
+    <span id="dClock"></span>
+    <span id="dGps" class="dsmall"></span>
+    <span class="dspacer"></span>
+    <button id="dashObd">Conectar OBD</button>
+    <button id="dashClose">Salir</button>
+  </div>
+  <div class="dmain">
+    <div class="dspeed"><span id="dSpeed">—</span><small id="dSpeedSrc">km/h</small></div>
+    <div class="dgrid">
+      <div class="dstat"><span id="dRpm">—</span><small>rpm</small></div>
+      <div class="dstat"><span id="dTemp">—</span><small>°C motor</small></div>
+      <div class="dstat"><span id="dTurbo">—</span><small>kPa turbo</small></div>
+      <div class="dstat"><span id="dVolt">—</span><small>V batería</small></div>
+      <div class="dstat"><span id="dTripKm">—</span><small>km recorrido</small></div>
+      <div class="dstat"><span id="dTripMin">—</span><small>min</small></div>
+    </div>
+  </div>
+  <div class="dbottom">
+    <button id="dTrip" class="primary">● Empezar recorrido</button>
+    <div id="dDest"></div>
+  </div>
+</div>
+
 <dialog id="btHelp">
   <h3>Este navegador no puede usar Bluetooth</h3>
   <p>En el iPad, Safari y Chrome no dejan que una web hable con el adaptador OBD.</p>
@@ -153,6 +195,7 @@
   <form method="dialog"><button class="primary">Entendido</button></form>
 </dialog>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="dtc.js"></script>
 <script src="obd.js"></script>
 <script src="app.js"></script>

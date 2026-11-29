@@ -81,3 +81,43 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 dialog { border: none; border-radius: 16px; background: var(--card); color: var(--text); max-width: 480px; width: calc(100% - 32px); }
 dialog::backdrop { background: rgba(0,0,0,.5); }
 @media (max-width: 480px) { .big { font-size: 22px; } .gauge .v { font-size: 28px; } }
+
+/* Destinos */
+.dests { display: flex; flex-wrap: wrap; gap: 10px; }
+.dest { display: inline-flex; align-items: center; gap: 2px; }
+.dest a.button { text-decoration: none; color: inherit; }
+.wide-btn { width: 100%; margin-top: 16px; font-size: 18px; min-height: 56px; }
+#tripMap { height: 340px; border-radius: 10px; position: relative; z-index: 0; isolation: isolate; }
+
+/* Modo salpicadero: siempre oscuro, números grandes */
+body.dash-on { overflow: hidden; }
+#dash { position: fixed; inset: 0; z-index: 50; background: #07090d; color: #f2f5f9; display: flex; flex-direction: column;
+  padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); gap: 12px; }
+#dash[hidden] { display: none !important; }
+#dash button { background: #1b222d; border-color: #2b3442; color: #f2f5f9; }
+#dash button.primary { background: #1f6feb; border-color: transparent; }
+#dash button.danger { background: #8b1d1d; color: #fff; }
+#dash button.on { background: #1a7f37; }
+#dash .dest a.button { background: #1b222d; border-color: #2b3442; color: #f2f5f9; }
+.dtop { display: flex; align-items: center; gap: 10px; }
+.dtop #dClock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dsmall { color: #9aa4b2; font-size: 14px; }
+.dspacer { flex: 1; }
+.dmain { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; align-items: center; }
+.dspeed { text-align: center; }
+.dspeed span { display: block; font-size: min(30vw, 34vh); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
+.dspeed small { color: #9aa4b2; font-size: 20px; }
+.dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dstat { background: #11161e; border: 1px solid #222a36; border-radius: 14px; padding: 12px 14px; }
+.dstat span { display: block; font-size: min(7vw, 9vh); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.dstat small { color: #9aa4b2; font-size: 14px; }
+.dstat.warn span { color: #e3a008; } .dstat.bad span { color: #ff6b6b; }
+.dbottom { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.dbottom #dTrip { min-height: 56px; font-size: 18px; }
+.dbottom #dDest { flex: 1; }
+.dbottom .hint { color: #9aa4b2; }
+@media (orientation: portrait) {
+  .dmain { grid-template-columns: 1fr; align-content: center; }
+  .dspeed span { font-size: min(40vw, 22vh); }
+  .dgrid { grid-template-columns: 1fr 1fr 1fr; }
+}

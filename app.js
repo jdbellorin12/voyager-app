@@ -33,6 +33,7 @@
     dtcHistory: [],
     trips: [],
     itvChecks: {},
+    destinations: [],
   };
 
   let db;
@@ -60,7 +61,6 @@
     window.scrollTo(0, 0);
     render();
   }));
-  try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
 
   // ---------- Bluetooth ----------
   const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.textContent = msg || ''; };
@@ -103,6 +103,7 @@
     g.push(`<div class="gauge ${volt != null && (volt < 12 || volt > 14.8) ? 'warn' : ''}"><div class="label">Batería</div><span class="v">${volt != null ? volt.toFixed(1).replace('.', ',') : '—'}</span><span class="u">V</span></div>`);
     $('#gauges').innerHTML = g.join('');
     $('#liveHint').hidden = OBD.isConnected();
+    renderDash();
   }
   async function startLive() {
     if (liveOn) return; liveOn = true; unsupported = new Set();
@@ -128,39 +129,200 @@
   }
   function stopLive() { liveOn = false; renderGauges(); }
 
-  // ---------- Recorridos ----------
-  let trip = null;
+  // ---------- Recorridos (OBD + GPS) ----------
+  const TRIP_KEY = 'voyager.trip';
+  let trip = null, geoWatch = null, gps = null, gpsError = '';
+  try { trip = JSON.parse(localStorage.getItem(TRIP_KEY)) || null; } catch { trip = null; }
+  const persistTrip = () => { try { trip ? localStorage.setItem(TRIP_KEY, JSON.stringify(trip)) : localStorage.removeItem(TRIP_KEY); } catch {} };
+  const fmt1 = n => (Math.round(n * 10) / 10).toLocaleString('es-ES');
+
+  function startGps() {
+    if (!navigator.geolocation || geoWatch != null) return;
+    geoWatch = navigator.geolocation.watchPosition(p => {
+      const c = p.coords;
+      gpsError = '';
+      gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp,
+        speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null };
+      onGps();
+    }, err => {
+      gps = null;
+      gpsError = err && err.code === 1 ? 'Sin permiso de ubicación' : 'Sin señal GPS';
+      renderTrip(); renderDash();
+    }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  }
+  function stopGps() { if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
+
+  function onGps() {
+    if (trip && gps && gps.acc <= 60) {
+      const last = trip.pts[trip.pts.length - 1];
+      const d = last ? distKm(last[0], last[1], gps.lat, gps.lon) : 0;
+      if (!last || d >= 0.025 || gps.t - last[2] >= 15000) {
+        if (last && d < 3) trip.gpsDist += d;          // descarta saltos raros
+        trip.pts.push([+gps.lat.toFixed(5), +gps.lon.toFixed(5), gps.t, gps.speed, live.speed ?? null, live.rpm ?? null]);
+        persistTrip();
+      }
+    }
+    renderTrip(); renderDash();
+  }
+
+  // Lo llama el bucle del OBD en cada vuelta
   function tripTick() {
     if (!trip) return;
-    const now = Date.now();
-    const v = live.speed;
-    if (v != null && trip.lastT) trip.dist += v * (now - trip.lastT) / 3600000;
+    const now = Date.now(), v = live.speed;
+    if (v != null && trip.lastT && now - trip.lastT < 10000) trip.obdDist += v * (now - trip.lastT) / 3600000;
     trip.lastT = now;
-    if (v != null) { trip.maxSpeed = Math.max(trip.maxSpeed, v); }
+    if (v != null) trip.maxSpeed = Math.max(trip.maxSpeed, v);
+    if (live.rpm != null) trip.maxRpm = Math.max(trip.maxRpm, live.rpm);
     if (live.coolant != null) trip.maxTemp = Math.max(trip.maxTemp, live.coolant);
-    renderTrip();
+    trip.usedObd = true;
+    if (!gps && now - (trip.savedT || 0) > 10000) { trip.savedT = now; persistTrip(); }
+    renderTrip(); renderDash();
   }
-  function renderTrip() {
-    if (!trip) { $('#tripInfo').textContent = 'Sin recorrido en marcha.'; $('#tripStart').hidden = false; $('#tripStop').hidden = true; return; }
-    const mins = Math.round((Date.now() - trip.start) / 60000);
-    $('#tripInfo').innerHTML = `<b>${trip.dist.toFixed(1).replace('.', ',')} km</b> · ${mins} min · máx. ${trip.maxSpeed} km/h · motor hasta ${trip.maxTemp > -99 ? trip.maxTemp + ' °C' : '—'}`;
-    $('#tripStart').hidden = true; $('#tripStop').hidden = false;
+
+  function tripKm(t) { return t.obdDist > 0.2 ? t.obdDist : t.gpsDist; }
+
+  function startTrip() {
+    trip = { start: Date.now(), lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false };
+    persistTrip(); startGps(); renderTrip(); renderDash();
   }
-  $('#tripStart').addEventListener('click', async () => {
-    if (!(await needObd())) return;
-    trip = { start: Date.now(), lastT: null, dist: 0, maxSpeed: 0, maxTemp: -99 };
-    renderTrip();
-  });
-  $('#tripStop').addEventListener('click', () => {
+  function stopTrip() {
     if (!trip) return;
-    const mins = Math.round((Date.now() - trip.start) / 60000);
-    const km = Math.round(trip.dist * 10) / 10;
-    db.trips.unshift({ date: today(), km, mins, maxSpeed: trip.maxSpeed, maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null });
-    db.trips = db.trips.slice(0, 100);
-    const l = lastKm();
-    if (l && km > 0) db.log.push({ id: 'l' + Date.now(), type: 'recorrido', date: today(), km: Math.round(estimatedKm()), notes: `Recorrido de ${km.toString().replace('.', ',')} km (${mins} min). Km estimados.` });
-    save(); trip = null; renderTrip(); render();
+    const mins = Math.max(1, Math.round((Date.now() - trip.start) / 60000));
+    let pts = trip.pts;
+    if (pts.length > 500) { const step = pts.length / 500; pts = Array.from({ length: 500 }, (_, i) => trip.pts[Math.floor(i * step)]); pts.push(trip.pts[trip.pts.length - 1]); }
+    const speeds = trip.pts.map(p => p[3] ?? p[4]).filter(v => v != null);
+    db.trips.unshift({
+      id: 't' + trip.start, date: today(), start: trip.start, mins,
+      km: Math.round(tripKm(trip) * 10) / 10, obdKm: Math.round(trip.obdDist * 10) / 10, gpsKm: Math.round(trip.gpsDist * 10) / 10,
+      maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
+      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts,
+    });
+    db.trips = db.trips.slice(0, 30);
+    save(); trip = null; persistTrip(); stopGps(); render();
+  }
+
+  // Cuánto se desvía la velocidad del coche respecto al GPS (con ambas por encima de 30 km/h)
+  function speedCompare(pts) {
+    const pairs = (pts || []).filter(p => p[3] >= 30 && p[4] >= 30);
+    if (pairs.length < 5) return null;
+    const ratio = pairs.reduce((s, p) => s + p[4] / p[3], 0) / pairs.length;
+    return Math.round((ratio - 1) * 1000) / 10;
+  }
+
+  function renderTrip() {
+    const info = $('#tripInfo');
+    if (!trip) {
+      info.textContent = 'Sin recorrido en marcha.';
+      $('#tripStart').hidden = false; $('#tripStop').hidden = true;
+    } else {
+      const mins = Math.round((Date.now() - trip.start) / 60000);
+      const src = trip.obdDist > 0.2 ? 'OBD' : 'GPS';
+      info.innerHTML = `<b>${fmt1(tripKm(trip))} km</b> (${src}) · ${mins} min · máx. ${trip.maxSpeed || '—'} km/h`
+        + `<div class="hint">${gps ? `GPS ±${Math.round(gps.acc)} m${gps.speed != null ? ' · ' + gps.speed + ' km/h' : ''}` : (gpsError || 'Buscando GPS…')} · ${OBD.isConnected() ? 'OBD conectado' : 'sin OBD'}</div>`;
+      $('#tripStart').hidden = true; $('#tripStop').hidden = false;
+    }
+    const list = $('#tripList');
+    if (!list) return;
+    list.innerHTML = db.trips.length ? `<table>${db.trips.slice(0, 10).map(t => `
+      <tr><td>${fmtDate(t.date)}${t.start ? ' · ' + new Date(t.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : ''}</td>
+      <td class="num">${fmt1(t.km)} km</td><td class="num">${t.mins} min</td>
+      <td>${t.pts && t.pts.length > 1 ? `<button class="link" data-trip="${t.id}">Ver mapa</button>` : ''}</td></tr>`).join('')}</table>`
+      : '<p class="hint">Aún no hay recorridos guardados.</p>';
+  }
+  $('#tripStart').addEventListener('click', startTrip);
+  $('#tripStop').addEventListener('click', stopTrip);
+  if (trip) startGps();
+
+  let map = null, mapLayer = null;
+  function showTripMap(id) {
+    const t = db.trips.find(x => x.id === id);
+    const box = $('#tripMapCard');
+    if (!t || !window.L) { box.hidden = false; $('#tripMapInfo').textContent = 'No se pudo cargar el mapa (¿sin conexión?).'; return; }
+    box.hidden = false;
+    if (!map) {
+      map = L.map('tripMap', { zoomControl: true, attributionControl: true });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    }
+    if (mapLayer) mapLayer.remove();
+    const ll = t.pts.map(p => [p[0], p[1]]);
+    mapLayer = L.layerGroup([
+      L.polyline(ll, { color: '#1f6feb', weight: 5 }),
+      L.circleMarker(ll[0], { radius: 7, color: '#1a7f37', fillOpacity: 1 }).bindTooltip('Salida'),
+      L.circleMarker(ll[ll.length - 1], { radius: 7, color: '#c62828', fillOpacity: 1 }).bindTooltip('Llegada'),
+    ]).addTo(map);
+    setTimeout(() => { map.invalidateSize(); map.fitBounds(L.latLngBounds(ll), { padding: [20, 20] }); }, 50);
+    const cmp = speedCompare(t.pts);
+    $('#tripMapInfo').innerHTML = `<b>${fmtDate(t.date)}</b> · ${fmt1(t.km)} km en ${t.mins} min · máx. ${t.maxSpeed || '—'} km/h`
+      + (t.maxRpm ? ` · hasta ${t.maxRpm} rpm` : '') + (t.maxTemp != null ? ` · motor hasta ${t.maxTemp} °C` : '')
+      + (t.obdKm && t.gpsKm ? `<div class="hint">Distancia según el coche ${fmt1(t.obdKm)} km · según el GPS ${fmt1(t.gpsKm)} km</div>` : '')
+      + (cmp != null ? `<div class="hint">El coche marca un ${Math.abs(cmp).toLocaleString('es-ES')} % ${cmp >= 0 ? 'más' : 'menos'} de velocidad que el GPS.</div>` : '');
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.addEventListener('click', e => { const id = e.target.dataset && e.target.dataset.trip; if (id) showTripMap(id); });
+
+  // ---------- Destinos frecuentes (Waze) ----------
+  const wazeQuery = q => `https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes`;
+  const wazeLL = (lat, lon) => `https://waze.com/ul?ll=${lat},${lon}&navigate=yes`;
+  function destHtml(editable) {
+    if (!db.destinations.length) return '<p class="hint">Añade tus destinos frecuentes para abrirlos en Waze con un toque.</p>';
+    return `<div class="dests">${db.destinations.map(d => `<span class="dest"><a class="button" href="${wazeQuery(d.query)}" target="_blank" rel="noopener">🧭 ${esc(d.name)}</a>${editable ? `<button class="del" data-deldest="${d.id}" title="Quitar">✕</button>` : ''}</span>`).join('')}</div>`;
+  }
+  function renderDest() { $('#destList').innerHTML = destHtml(true); }
+  $('#destForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('#destName').value.trim(), query = $('#destQuery').value.trim();
+    if (!name || !query) return;
+    db.destinations.push({ id: 'd' + Date.now(), name, query }); save();
+    $('#destName').value = ''; $('#destQuery').value = ''; renderDest(); renderDash();
   });
+  $('#destList').addEventListener('click', e => {
+    const id = e.target.dataset.deldest; if (!id) return;
+    if (!confirm('¿Quitar este destino?')) return;
+    db.destinations = db.destinations.filter(d => d.id !== id); save(); renderDest(); renderDash();
+  });
+
+  // ---------- Modo salpicadero ----------
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (!$('#dash').hidden) keepAwake(); });
+  function openDash() {
+    $('#dash').hidden = false; document.body.classList.add('dash-on');
+    keepAwake(); startGps(); renderDash();
+  }
+  function closeDash() {
+    $('#dash').hidden = true; document.body.classList.remove('dash-on');
+    try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
+    if (!trip) stopGps();
+  }
+  $('#dashOpen').addEventListener('click', openDash);
+  $('#dashClose').addEventListener('click', closeDash);
+  $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
+  $('#dashObd').addEventListener('click', () => $('#btConnect').click());
+  function renderDash() {
+    const d = $('#dash'); if (!d || d.hidden) return;
+    const speed = live.speed != null && OBD.isConnected() ? live.speed : gps && gps.speed != null ? gps.speed : null;
+    const speedSrc = live.speed != null && OBD.isConnected() ? 'coche' : gps && gps.speed != null ? 'GPS' : '';
+    $('#dSpeed').textContent = speed ?? '—';
+    $('#dSpeedSrc').textContent = speedSrc ? 'km/h · ' + speedSrc : 'km/h';
+    const set = (id, v, cls) => { const el = $(id); el.textContent = v ?? '—'; el.parentElement.className = 'dstat ' + (cls || ''); };
+    const ok = OBD.isConnected();
+    set('#dRpm', ok ? live.rpm : null, ok && live.rpm > 4000 ? 'warn' : '');
+    set('#dTemp', ok ? live.coolant : null, ok && live.coolant >= 105 ? 'bad' : ok && live.coolant >= 98 ? 'warn' : '');
+    set('#dVolt', ok && live.volt != null ? live.volt.toFixed(1).replace('.', ',') : null, ok && live.volt != null && (live.volt < 12 || live.volt > 14.8) ? 'warn' : '');
+    set('#dTurbo', ok && live.map != null ? Math.max(0, live.map - 100) : null);
+    $('#dTripKm').textContent = trip ? fmt1(tripKm(trip)) : '—';
+    $('#dTripMin').textContent = trip ? Math.round((Date.now() - trip.start) / 60000) : '—';
+    $('#dTrip').textContent = trip ? '■ Terminar recorrido' : '● Empezar recorrido';
+    $('#dTrip').classList.toggle('danger', !!trip);
+    $('#dashObd').textContent = ok ? 'OBD ✓' : 'Conectar OBD';
+    $('#dashObd').classList.toggle('on', ok);
+    $('#dGps').textContent = gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…');
+    $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    $('#dDest').innerHTML = destHtml(false);
+  }
+  setInterval(renderDash, 5000);
 
   // ---------- Resumen ----------
   function maintStatus(m) {
@@ -416,7 +578,7 @@
       out.innerHTML = `<p class="hint">Precios del ${esc(gasCache.fecha || '')}. Ordenadas por precio final (con tus descuentos).</p>` + list.map((s, i) => `
         <div class="card station"><div><b>${i === 0 ? '🏆 ' : ''}${esc(s.name)}</b><div class="hint">${esc(s.addr)}, ${esc(s.town)} · a ${s.d.toFixed(1).replace('.', ',')} km</div>
           <div class="hint">${esc(s.hours)}</div>
-          <a href="https://maps.apple.com/?daddr=${s.lat},${s.lon}" target="_blank" rel="noopener">Cómo llegar</a></div>
+          <a href="${wazeLL(s.lat, s.lon)}" target="_blank" rel="noopener">Ir con Waze</a> · <a href="https://maps.apple.com/?daddr=${s.lat},${s.lon}" target="_blank" rel="noopener">Mapas</a></div>
         <div class="price">${s.final.toFixed(3).replace('.', ',')} €<small>${s.why ? esc(s.why) + (s.final !== s.p ? ' · antes ' + s.p.toFixed(3).replace('.', ',') : '') : 'gasóleo A'}</small>
           <small>Lleno (~${full} L): ${fmtEur(s.final * full)}</small></div></div>`).join('');
     } catch {
@@ -475,7 +637,8 @@
 
   // ---------- Pintar ----------
   function render() {
-    renderSummary(); renderGauges(); renderTrip(); renderItv(); renderDtcHistory(); renderLibro();
+    renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
   }
   render();
+  try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
 })();
