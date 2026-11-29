@@ -205,7 +205,7 @@
     ['neumaticos', 'Neumáticos con más de 1,6 mm y sin cortes', 'También el de repuesto. Misma medida en cada eje.'],
     ['frenos', 'Frenos sin ruidos y el coche no se va a un lado', ''],
     ['freno_mano', 'El freno de mano sujeta en cuesta', ''],
-    ['humos', 'Sin humo negro al acelerar a fondo en parado', `Prueba de opacidad: límite orientativo ${DEFAULTS.car.opacityLimit.toFixed(1).replace('.', ',')} m⁻¹. Llevar el motor caliente y haber hecho un viaje por autovía antes.`],
+    ['humos', 'Sin humo negro al acelerar a fondo en parado', `Prueba de opacidad: límite orientativo ${DEFAULTS.car.opacityLimit.toFixed(1).replace('.', ',')} m⁻¹. Llevar el motor caliente y haber hecho un viaje por autovía antes.`, 'opacity'],
     ['fugas', 'Sin fugas de aceite, gasoil o agua debajo', ''],
     ['escape', 'Escape sin agujeros ni ruidos', ''],
     ['parabrisas', 'Parabrisas sin grietas en la zona del conductor y escobillas bien', 'Y líquido limpiaparabrisas lleno.'],
@@ -220,7 +220,7 @@
     $('#itvInfo').innerHTML = `<div class="label">Fecha límite</div>
       <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(c.itvDue)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
       <p class="hint">Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.</p>`;
-    $('#itvList').innerHTML = ITV_ITEMS.map(([id, t, h]) => `<li><label><input type="checkbox" data-id="${id}" ${db.itvChecks[id] ? 'checked' : ''}><span>${esc(t)}${h ? `<small>${esc(h)}</small>` : ''}</span></label></li>`).join('');
+    $('#itvList').innerHTML = ITV_ITEMS.map(([id, t, h, extra]) => { if (extra === 'opacity' && db.car.lastOpacity) h += ` Última medida: ${String(db.car.lastOpacity).replace('.', ',')} m⁻¹.`; return `<li><label><input type="checkbox" data-id="${id}" ${db.itvChecks[id] ? 'checked' : ''}><span>${esc(t)}${h ? `<small>${esc(h)}</small>` : ''}</span></label></li>`; }).join('');
   }
   $('#itvList').addEventListener('change', e => { const id = e.target.dataset.id; if (id) { db.itvChecks[id] = e.target.checked; save(); } });
   $('#itvReset').addEventListener('click', () => { db.itvChecks = {}; save(); renderItv(); });
