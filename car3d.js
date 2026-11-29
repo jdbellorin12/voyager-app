@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=20';
-import { buildBiome, detectRoad, ROAD_NAMES } from './roads.js?v=20';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=20';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -197,13 +197,23 @@ document.addEventListener('click', e => { if (e.target.closest && e.target.close
 // ---------------------------------------------------------------- Tipo de vía (OpenStreetMap)
 // Pregunta como mucho cada 15 s y solo si te has movido más de 80 m. Cambia de escenario cuando
 // dos respuestas seguidas coinciden (así un cruce no lo hace saltar).
-const Road = { kind: 'carretera', name: '', lastQ: 0, lastPos: null, pending: null, busy: false };
+const Road = { kind: 'carretera', env: { setting: 'campo', land: null }, name: '', town: '', lastQ: 0, lastPos: null, pending: null, busy: false, seen: {} };
 function distM(a, b) { const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) * k / 2), y = (b.lat - a.lat) * k; return Math.hypot(x, y) * 6371000; }
-function setRoad(kind, name) {
+const keyOf = (kind, env) => kind + '|' + (env.setting || '') + '|' + (env.land || '');
+const LAND_NAMES = { cereal: 'cereal', olivar: 'olivar', vinedo: 'viñedo', pinar: 'pinar', dehesa: 'dehesa', agua: 'junto al agua', costa: 'costa' };
+function setRoad(kind, name, env, town) {
   if (!kind || !ROAD_NAMES[kind]) return;
-  const changed = kind !== Road.kind; Road.kind = kind; Road.name = name || '';
+  env = env || Road.env;
+  const changed = keyOf(kind, env) !== keyOf(Road.kind, Road.env);
+  Road.kind = kind; Road.env = env; Road.name = name || ''; Road.town = town || '';
   if (changed) views.forEach(v => v.setBiome && v.setBiome(kind));
-  document.querySelectorAll('.road-chip').forEach(el => { el.textContent = ROAD_NAMES[kind] + (Road.name ? ' · ' + Road.name : ''); el.hidden = false; });
+  const where = Road.town ? Road.town : env.setting === 'campo' ? 'campo' + (env.land ? ' (' + LAND_NAMES[env.land] + ')' : '') : env.setting;
+  document.querySelectorAll('.road-chip').forEach(el => { el.textContent = [ROAD_NAMES[kind], Road.name, where].filter(Boolean).join(' · '); el.hidden = false; });
+}
+// Cosas puntuales (semáforo, paso de cebra, colegio, obras, paso a nivel, peaje): aparecen delante y pasan
+function spawnFeatures(list) {
+  const now = Date.now();
+  (list || []).forEach(f => { if (now - (Road.seen[f] || 0) < 60000) return; Road.seen[f] = now; views.forEach(v => v.spawn && v.spawn(f)); });
 }
 async function roadFromGps(g) {
   const now = Date.now(), here = { lat: g.lat, lon: g.lon };
@@ -211,15 +221,27 @@ async function roadFromGps(g) {
   if (g.acc != null && g.acc > 60) return;
   Road.busy = true; Road.lastQ = now; Road.lastPos = here;
   try {
-    const r = await detectRoad(g.lat, g.lon);
-    let kind = r.kind || (Brake.ms > 26 ? 'autovia' : null);
-    if (kind && (kind === Road.pending || Road.pending === undefined)) setRoad(kind, r.name);
-    else if (kind === Road.kind) Road.name = r.name;
-    Road.pending = kind === Road.kind ? null : kind;
+    const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow() });
+    const kind = r.kind || (Brake.ms > 26 ? 'autovia' : null), env = { setting: r.setting, land: r.land };
+    spawnFeatures(r.features);
+    const k = kind && keyOf(kind, env);
+    if (kind && (k === Road.pending || Road.pending === undefined)) setRoad(kind, r.name, env, r.town);
+    else if (k === keyOf(Road.kind, Road.env)) setRoad(kind, r.name, env, r.town);
+    Road.pending = !kind || k === keyOf(Road.kind, Road.env) ? null : k;
     if (Road.pending) Road.lastQ = now - 9000;     // confirmar pronto
   } catch (e) {
     if (Brake.ms > 26) setRoad('autovia', '');      // sin conexión: a más de 95 km/h, autovía
   } finally { Road.busy = false; }
+}
+// Cuesta: altitud del GPS en los últimos ~300 m (la usa el escenario de puerto de montaña)
+const altHist = [];
+window.addEventListener('voyager-gps', e => { const g = e.detail; if (!g || g.alt == null || (g.altAcc != null && g.altAcc > 15)) return;
+  altHist.push({ lat: g.lat, lon: g.lon, alt: g.alt }); if (altHist.length > 60) altHist.shift(); });
+function slopeNow() {
+  if (altHist.length < 2) return 0;
+  const last = altHist[altHist.length - 1];
+  for (let i = altHist.length - 2; i >= 0; i--) { const d = distM(altHist[i], last); if (d > 250) return (last.alt - altHist[i].alt) / d; }
+  return 0;
 }
 Road.pending = undefined;   // la primera respuesta se aplica directamente
 
@@ -286,7 +308,7 @@ function prepareCar(root) {
 const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
 const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
 const STOP3 = [0, 1.47, 1.77];   // tercera luz de freno, arriba en el portón
-const REV = [[-0.6, 0.76, 2.0], [0.6, 0.76, 2.0]];   // luces de marcha atrás (en los pilotos, por dentro)
+const REV = [[-0.79, 0.94, 1.9], [0.79, 0.94, 1.9]];   // luces de marcha atrás: la parte blanca de cada piloto (foto de atrás)
 
 function glowTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -369,7 +391,7 @@ class View {
     st.position.set(...STOP3); st.scale.set(this.tailK * 1.4, this.tailK * 0.45, 1); s.add(st);
     const wTex = glowTexture('rgba(255,255,255,1)', 'rgba(230,240,255,0.5)'); this.revK = 0;
     this.revs = REV.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: wTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
-      sp.position.set(...p); const k = this.tailK * 1.2; sp.scale.set(k, k, 1); s.add(sp); return sp; });
+      sp.position.set(...p); const k = this.tailK * 0.8; sp.scale.set(k, k, 1); s.add(sp); return sp; });
     const beam = this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5, 14), new THREE.MeshBasicMaterial({
       map: glowTexture('rgba(255,245,210,0.55)', 'rgba(255,240,200,0.25)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.02, -8.5); s.add(beam);
@@ -433,9 +455,15 @@ class View {
   setBiome(kind) {
     if (this.mode !== 'drive') return;
     if (this.biome) { this.scene.remove(this.biome.group); this.biome.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.biome.mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); }
-    this.biome = buildBiome(kind, ROAD_LEN); this.biomeKind = kind;
+    (this.shots || []).forEach(o => this.scene.remove(o)); this.shots = [];
+    this.biome = buildBiome(kind, ROAD_LEN, Object.assign({ cold: (wxInfo() || {}).temp < 3 || (wxInfo() || {}).kind === 'nieve' }, Road.env)); this.biomeKind = kind;
     this.scene.add(this.biome.group); this.ground.position.y = this.biome.groundY;
     if (this.kind) this.applyWeather(wxInfo());
+  }
+  // Algo puntual (semáforo, paso de cebra...) que aparece a 70 m y pasa con tu velocidad
+  spawn(f) {
+    if (this.mode !== 'drive' || !this.biome || this.biome.spin || this.biome.dark) return;
+    const o = makeFeature(f, this.biome); o.position.z = -70; this.scene.add(o); (this.shots = this.shots || []).push(o);
   }
   // Techo, parabrisas, portón y barras, según tus ajustes
   applyShape(shape) {
@@ -513,8 +541,11 @@ class View {
       const b = this.biome;
       b.tex.offset.y = ((b.tex.offset.y + ms * dt / b.tile) % 1 + 1) % 1;
       b.movers.forEach(p => { p.position.z += ms * dt; const per = p.userData.period;
-        if (p.position.z > 12) p.position.z -= per; else if (p.position.z < 12 - per) p.position.z += per; });
+        const lim = p.userData.near ? 3 : 12; if (p.position.z > lim) p.position.z -= per; else if (p.position.z < lim - per) p.position.z += per; });
     }
+    if (this.biome && this.biome.spin) this.biome.spin.obj.rotation.y -= ms * dt / this.biome.spin.r;   // rotonda
+    if (this.shots && this.shots.length) this.shots = this.shots.filter(o => { o.position.z += ms * dt;
+      if (o.position.z > 16 || o.position.z < -120) { this.scene.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); return false; } return true; });
     // Luces de marcha atrás
     const rk = reverseOn() || window.__revTest ? 1 : 0;
     this.revK += (rk - this.revK) * Math.min(1, dt * 10);
@@ -574,7 +605,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {
