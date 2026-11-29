@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=21">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 19;
+window.APP_V = 21;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 19;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 19</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 21</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -62,6 +62,10 @@ window.APP_V = 19;
         <input id="destQuery" placeholder="Dirección o coordenadas" style="flex:2 1 220px">
         <button type="submit">Añadir</button>
       </form>
+    </div>
+    <h2>Intermitentes</h2>
+    <div class="card"><div id="turnInfo"></div>
+      <p class="hint">En el salpicadero, toca 🎧 para que la app escuche el tic-tac del intermitente (el sonido no se graba ni sale del aparato). El lado lo saca de la ruta si abriste Waze desde aquí, del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
     </div>
     <h2>Recorrido</h2>
     <div class="card">
@@ -204,6 +208,8 @@ window.APP_V = 19;
     <span id="dGps" class="dsmall"></span>
     <span class="wx-chip dsmall" hidden></span>
     <span class="dspacer"></span>
+    <span id="dTurn" class="dsmall dturn" hidden></span>
+    <button id="dashMic" title="Escuchar el intermitente">🎧</button>
     <button id="dashObd">OBD</button>
     <button id="dashClose">Salir</button>
   </div>
@@ -240,11 +246,12 @@ window.APP_V = 19;
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=19"></script>
-<script src="obd.js?v=19"></script>
-<script src="guia.js?v=19"></script>
-<script src="app.js?v=19"></script>
+<script src="dtc.js?v=21"></script>
+<script src="obd.js?v=21"></script>
+<script src="guia.js?v=21"></script>
+<script src="app.js?v=21"></script>
+<script src="turn.js?v=21"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=19"></script>
+<script type="module" src="car3d.js?v=21"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=19';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=21';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -180,7 +180,8 @@ function prepareCar(root) {
 // Faros y pilotos medidos en el escaneo (metros; el morro mira hacia -Z)
 const HEAD = [[-0.58, 0.65, -2.33], [0.58, 0.65, -2.33]];
 const TAIL = [[-0.77, 0.88, 1.88], [0.77, 0.88, 1.88]];
-const STOP3 = [0, 1.47, 1.77];   // tercera luz de freno, arriba en el portón
+const STOP3 = [0, 1.47, 1.77];
+const BLINK = [[0.8, 0.62, -2.28], [0.86, 0.72, 1.86]];   // lado derecho (+x); el izquierdo es el espejo   // tercera luz de freno, arriba en el portón
 
 function glowTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -272,6 +273,10 @@ class View {
     this.tailK = mode === 'drive' ? 0.6 : 0.35; this.brakeK = 0;
     const st = this.stop3 = new THREE.Sprite(new THREE.SpriteMaterial({ map: tTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
     st.position.set(...STOP3); st.scale.set(this.tailK * 1.4, this.tailK * 0.45, 1); s.add(st);
+    // Intermitentes (turn.js): delante y detrás, en las esquinas; [izquierdo, derecho]
+    const aTex = glowTexture('rgba(255,190,60,1)', 'rgba(255,140,0,0.5)');
+    this.blinkers = [-1, 1].map(sd => BLINK.map(p => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: aTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+      sp.position.set(p[0] * sd, p[1], p[2]); const k = mode === 'drive' ? 0.75 : 0.42; sp.scale.set(k, k, 1); s.add(sp); return sp; }));
     const beam = this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5, 14), new THREE.MeshBasicMaterial({
       map: glowTexture('rgba(255,245,210,0.55)', 'rgba(255,240,200,0.25)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.02, -8.5); s.add(beam);
@@ -396,6 +401,8 @@ class View {
     const tk = this.tailK * (1 + 0.9 * this.brakeK);
     this.tails.forEach(sp => { sp.scale.set(tk, tk, 1); sp.material.opacity = 0.75 + 0.25 * this.brakeK; });
     this.stop3.material.opacity = this.brakeK;
+    const lm = window.VoyagerTurn ? window.VoyagerTurn.lamps() : { left: 0, right: 0 };
+    [lm.left, lm.right].forEach((v, i) => this.blinkers[i].forEach(sp => { sp.material.opacity += (v - sp.material.opacity) * Math.min(1, dt * 25); }));
     if (this.roadTex) {
       this.roadTex.offset.y = (this.roadTex.offset.y + ms * dt / TILE) % 1;
       this.posts.forEach(p => { p.position.z += ms * dt; if (p.position.z > 25) p.position.z -= 16 * 15; });
