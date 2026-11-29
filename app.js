@@ -31,6 +31,7 @@
     log: [
     ],
     dtcHistory: [],
+    battery: [],
     trips: [],
     itvChecks: {},
     destinations: [],
@@ -77,7 +78,7 @@
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
     if (ev === 'connected') { status(OBD.ecuOk() ? '' : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
-    if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); status('Adaptador desconectado.'); }
+    if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); if (bat.run) batteryClose(); status('Adaptador desconectado.'); }
   });
   $('#btConnect').addEventListener('click', async () => {
     if (OBD.isConnected()) { if (confirm('¿Desconectar el adaptador?')) OBD.disconnect(); return; }
@@ -132,7 +133,9 @@
         if (v == null) { misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3) unsupported.add(k); }
         else { misses[k] = 0; live[k] = v; }
       }
-      if (slow) live.volt = await OBD.readVoltage();
+      // Batería: con el motor parado se lee en cada vuelta para pillar la bajada al arrancar
+      const engineOn = live.rpm != null && live.rpm > 500;
+      if (slow || !engineOn) { const vv = await OBD.readVoltage(); if (vv != null) live.volt = vv; batteryTrack(vv); }
       if (live.rpm != null) window.dispatchEvent(new CustomEvent('voyager-obd', { detail: { rpm: live.rpm } }));
       tripTick();
       renderGauges();
@@ -232,12 +235,55 @@
       const d = last ? distKm(last[0], last[1], gps.lat, gps.lon) : 0;
       if (!last || d >= 0.025 || gps.t - last[2] >= 15000) {
         if (last && d < 3) trip.gpsDist += d;          // descarta saltos raros
-        trip.pts.push([+gps.lat.toFixed(5), +gps.lon.toFixed(5), gps.t, gps.speed, live.speed ?? null, live.rpm ?? null]);
+        trip.pts.push([+gps.lat.toFixed(5), +gps.lon.toFixed(5), gps.t, gps.speed, live.speed ?? null, live.rpm ?? null, live.volt ?? null]);
         persistTrip();
       }
     }
     renderTrip(); renderDash();
   }
+
+  const fmtV = v => v.toFixed(1).replace('.', ',') + ' V';
+  // ---------- Batería ----------
+  // Reposo (motor parado), bajada al arrancar y carga en marcha. Una entrada por arranque en db.battery.
+  const bat = { off: [], run: null, startT: null };
+  function batteryTrack(v) {
+    const now = Date.now(), on = live.rpm != null && live.rpm > 500;
+    bat.offN = on ? 0 : (bat.offN || 0) + 1;
+    if (!on) {
+      if (bat.run && bat.offN < 4) return;          // una lectura mala de rpm no es que se haya parado
+      if (bat.run) batteryClose();
+      if (v != null) { bat.off.push([now, v]); bat.off = bat.off.filter(x => now - x[0] < 120000); }
+      return;
+    }
+    if (!bat.run) {
+      const recent = bat.off.filter(x => now - x[0] < 15000);
+      const before = bat.off.filter(x => now - x[0] >= 4000);
+      bat.run = {
+        id: 'b' + now, date: today(), t: now,
+        rest: before.length ? before[before.length - 1][1] : null,
+        crank: recent.length ? Math.min(...recent.map(x => x[1])) : null,
+        sum: 0, n: 0, min: null, max: null,
+      };
+      bat.off = [];
+      return;
+    }
+    // En marcha: se cuenta a partir de 30 s, cuando el alternador ya carga
+    if (v != null && now - bat.run.t > 30000) {
+      const r = bat.run; r.sum += v; r.n++;
+      r.min = r.min == null ? v : Math.min(r.min, v); r.max = r.max == null ? v : Math.max(r.max, v);
+      if (r.n % 20 === 0) batterySave(false);
+    }
+  }
+  function batterySave(final) {
+    const r = bat.run; if (!r) return;
+    const e = { id: r.id, date: r.date, t: r.t, rest: r.rest, crank: r.crank,
+      run: r.n ? Math.round(r.sum / r.n * 100) / 100 : null, runMin: r.min, runMax: r.max, mins: Math.round((Date.now() - r.t) / 60000) };
+    db.battery = (db.battery || []).filter(x => x.id !== e.id);
+    db.battery.unshift(e); db.battery = db.battery.slice(0, 120);
+    if (trip) trip.bat = e;
+    if (final) save();
+  }
+  function batteryClose() { batterySave(true); bat.run = null; }
 
   // Lo llama el bucle del OBD en cada vuelta
   function tripTick() {
@@ -266,6 +312,7 @@
   }
   function stopTrip() {
     if (!trip) return;
+    if (bat.run) batterySave(true);
     const mins = Math.max(1, Math.round((Date.now() - trip.start) / 60000));
     let pts = trip.pts;
     if (pts.length > 500) { const step = pts.length / 500; pts = Array.from({ length: 500 }, (_, i) => trip.pts[Math.floor(i * step)]); pts.push(trip.pts[trip.pts.length - 1]); }
@@ -274,7 +321,7 @@
       id: 't' + trip.start, date: today(), start: trip.start, mins,
       km: Math.round(tripKm(trip) * 10) / 10, obdKm: Math.round(trip.obdDist * 10) / 10, gpsKm: Math.round(trip.gpsDist * 10) / 10,
       maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
-      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null,
+      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null,
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
     });
@@ -335,6 +382,7 @@
     const cmp = speedCompare(t.pts);
     $('#tripMapInfo').innerHTML = `<b>${fmtDate(t.date)}</b> · ${fmt1(t.km)} km en ${t.mins} min · máx. ${t.maxSpeed || '—'} km/h`
       + (t.maxRpm ? ` · hasta ${t.maxRpm} rpm` : '') + (t.maxTemp != null ? ` · motor hasta ${t.maxTemp} °C` : '')
+      + (t.bat ? `<div class="hint">Batería: ${[t.bat.rest != null ? `parado ${fmtV(t.bat.rest)}` : '', t.bat.crank != null ? `al arrancar ${fmtV(t.bat.crank)}` : '', t.bat.run != null ? `en marcha ${fmtV(t.bat.run)}` : ''].filter(Boolean).join(' · ')}</div>` : '')
       + (t.obdKm && t.gpsKm ? `<div class="hint">Distancia según el coche ${fmt1(t.obdKm)} km · según el GPS ${fmt1(t.gpsKm)} km</div>` : '')
       + (cmp != null ? `<div class="hint">El coche marca un ${Math.abs(cmp).toLocaleString('es-ES')} % ${cmp >= 0 ? 'más' : 'menos'} de velocidad que el GPS.</div>` : '');
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -650,6 +698,7 @@
     db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
+    db.battery = byId(db.battery, data.battery).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 120);
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
     (data.maint || []).forEach(m => {
       const mine = db.maint.find(x => x.id === m.id);
