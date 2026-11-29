@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=22">
+<link rel="stylesheet" href="styles.css?v=24">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 22;
+window.APP_V = 24;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 22;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 22</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 24</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -52,6 +52,8 @@ window.APP_V = 22;
     <div id="parkCard"></div>
     <div class="cards" id="summary"></div>
     <button id="dashOpen" class="primary wide-btn">🚐 Modo salpicadero</button>
+    <p class="hint night-row">Modo noche (pantalla oscura y roja):
+      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
     <h2>En directo</h2>
     <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
     <div class="gauges" id="gauges"></div>
@@ -83,9 +85,16 @@ window.APP_V = 22;
     </div>
     <h2>Últimos recorridos</h2>
     <div class="card" id="tripList"></div>
+    <a class="button wide-btn" href="video.html">🎬 Vídeo de la dashcam con tus datos</a>
     <div class="card" id="tripMapCard" hidden>
       <div id="tripMap"></div>
       <div id="tripMapInfo" style="margin-top:10px"></div>
+    </div>
+    <h2>Diario de viajes</h2>
+    <div class="card">
+      <div id="diaryHead"></div>
+      <div id="diaryMap" class="diary-map"></div>
+      <div id="diaryList"></div>
     </div>
   </section>
 
@@ -215,6 +224,9 @@ window.APP_V = 22;
     <span class="road-chip dsmall" hidden></span>
     <span class="dspacer"></span>
     <span id="dTurn" class="dsmall dturn" hidden></span>
+    <span id="dMark" class="dsmall dmark" hidden></span>
+    <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
+    <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
     <button id="dashObd">OBD</button>
     <button id="dashClose">Salir</button>
@@ -250,15 +262,17 @@ window.APP_V = 22;
   <p>El resto de la app (libro, gasolineras, informe) funciona en cualquier navegador.</p>
   <form method="dialog"><button class="primary">Entendido</button></form>
 </dialog>
+<div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=22"></script>
-<script src="obd.js?v=22"></script>
-<script src="guia.js?v=22"></script>
-<script src="app.js?v=22"></script>
-<script src="turn.js?v=22"></script>
-<script src="extras.js?v=22"></script>
+<script src="dtc.js?v=24"></script>
+<script src="obd.js?v=24"></script>
+<script src="guia.js?v=24"></script>
+<script src="vlog.js?v=24"></script>
+<script src="app.js?v=24"></script>
+<script src="turn.js?v=24"></script>
+<script src="extras.js?v=24"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=22"></script>
+<script type="module" src="car3d.js?v=24"></script>
 </body>
 </html>

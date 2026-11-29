@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=22';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=22';
-import { addWipers } from './wipers.js?v=22';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=23';
+import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';

@@ -38,6 +38,7 @@
     turns: [],
     bumps: [],
     sounds: [],
+    diary: [],
   };
 
   let db;
@@ -57,18 +58,26 @@
 
   function lastKm() {
     const withKm = db.log.filter(e => e.km).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.km - a.km);
-    return withKm[0] ? { km: +withKm[0].km, date: withKm[0].date } : null;
+    if (!withKm[0]) return null;
+    const e = withKm[0], m = /^l(\d{12,})$/.exec(e.id || '');
+    // Hora de la lectura: la del apunte si se sabe; si no, el final de ese día
+    const t = m ? +m[1] : new Date(e.date + 'T23:59:59').getTime();
+    return { km: +e.km, date: e.date, t };
   }
   // Km al mes: si hay reparto por meses (más en verano), se usa; si no, el ritmo fijo
   const monthKm = m => (db.car.kmByMonth && db.car.kmByMonth.length === 12 ? db.car.kmByMonth[m] : db.car.kmPerMonth) || 0;
   const kmYear = () => Array.from({ length: 12 }, (_, m) => monthKm(m)).reduce((a, b) => a + b, 0) || 18000;
+  // Km actuales = última lectura real del cuentakilómetros + km de los recorridos hechos después
+  function tripsSinceKm() {
+    const l = lastKm(); if (!l) return { km: 0, n: 0 };
+    const t = db.trips.filter(x => (x.start || 0) > l.t);
+    let km = t.reduce((a, x) => a + (+x.km || 0), 0);
+    if (trip && trip.start > l.t) km += tripKm(trip);
+    return { km, n: t.length + (trip && trip.start > l.t ? 1 : 0) };
+  }
   function estimatedKm() {
     const l = lastKm(); if (!l) return null;
-    const days = Math.max(0, daysBetween(l.date, today()));
-    let km = 0;
-    const d = new Date(l.date + 'T12:00:00');
-    for (let i = 0; i < days; i++) { d.setDate(d.getDate() + 1); km += monthKm(d.getMonth()) / 30.4; }
-    return l.km + km;
+    return l.km + tripsSinceKm().km;
   }
 
   // ---------- Pestañas ----------
@@ -362,7 +371,7 @@
   function driveEvents(a, dt) {
     if (!trip || !gps) return;
     const st = trip.st || (trip.st = newStats()), now = Date.now();
-    const hit = (k, cond) => { if (cond && now - (st.evT[k] || 0) > 5000) { st.ev[k]++; st.evT[k] = now; } };
+    const hit = (k, cond) => { if (cond && now - (st.evT[k] || 0) > 5000) { st.ev[k]++; st.evT[k] = now; if (k === 'brake') addMark('frenazo'); } };
     hit('brake', a < -3.0); hit('accel', a > 2.0);
     if (gps.heading != null && fuel.lastHead != null && gps.ms > 8) {
       let dh = gps.heading - fuel.lastHead; dh = ((dh + 540) % 360) - 180;
@@ -448,7 +457,10 @@
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
+      marks: trip.marks && trip.marks.length ? trip.marks : undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined,
     });
+    if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [] });
+    diaryAdd(db.trips[0]);
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();
     window.dispatchEvent(new Event('voyager-trip-end'));
@@ -502,12 +514,14 @@
       L.polyline(ll, { color: '#1f6feb', weight: 5 }),
       L.circleMarker(ll[0], { radius: 7, color: '#1a7f37', fillOpacity: 1 }).bindTooltip('Salida'),
       L.circleMarker(ll[ll.length - 1], { radius: 7, color: '#c62828', fillOpacity: 1 }).bindTooltip('Llegada'),
+      ...(t.marks || []).filter(m => m.lat != null).map(m => L.circleMarker([m.lat, m.lon], { radius: 6, color: '#e3a008', fillOpacity: 1 }).bindTooltip(`${MARK[m.k]} · ${hhmmss(m.t)}`)),
     ]).addTo(map);
     setTimeout(() => { map.invalidateSize(); map.fitBounds(L.latLngBounds(ll), { padding: [20, 20] }); }, 50);
     const cmp = speedCompare(t.pts);
     $('#tripMapInfo').innerHTML = `<b>${fmtDate(t.date)}</b> · ${fmt1(t.km)} km en ${t.mins} min · máx. ${t.maxSpeed || '—'} km/h`
       + (t.maxRpm ? ` · hasta ${t.maxRpm} rpm` : '') + (t.maxTemp != null ? ` · motor hasta ${t.maxTemp} °C` : '')
-      + tripAnHtml(t.an)
+      + tripAnHtml(t.an) + marksHtml(t)
+      + `<div class="row" style="margin-top:8px"><a class="button" href="video.html#${esc(t.id)}">🎬 Vídeo de la dashcam con estos datos</a></div>`
       + (t.bat ? `<div class="hint">Batería: ${[t.bat.rest != null ? `parado ${fmtV(t.bat.rest)}` : '', t.bat.crank != null ? `al arrancar ${fmtV(t.bat.crank)}` : '', t.bat.run != null ? `en marcha ${fmtV(t.bat.run)}` : ''].filter(Boolean).join(' · ')}</div>` : '')
       + (t.obdKm && t.gpsKm ? `<div class="hint">Distancia según el coche ${fmt1(t.obdKm)} km · según el GPS ${fmt1(t.gpsKm)} km</div>` : '')
       + (cmp != null ? `<div class="hint">El coche marca un ${Math.abs(cmp).toLocaleString('es-ES')} % ${cmp >= 0 ? 'más' : 'menos'} de velocidad que el GPS.</div>` : '');
@@ -547,7 +561,7 @@
   document.addEventListener('visibilitychange', () => { if (!$('#dash').hidden) keepAwake(); });
   function openDash() {
     $('#dash').hidden = false; document.body.classList.add('dash-on');
-    keepAwake(); startGps(); renderDash();
+    keepAwake(); startGps(); renderDash(); applyNight();
     // el micrófono para el intermitente se enciende solo (este toque sirve de permiso al navegador)
     const T = window.VoyagerTurn; if (T && T.earWanted()) T.earStart().then(renderDash);
   }
@@ -557,7 +571,141 @@
     if (!trip) stopGps();
     if (window.VoyagerTurn) window.VoyagerTurn.earStop();
     window.dispatchEvent(new Event('voyager-dash-close'));
+    applyNight();
   }
+  // ---------- Momentos para la dashcam (frenazos fuertes, baches y marcas a mano) ----------
+  const MARK = { frenazo: 'Frenazo fuerte', bache: 'Bache', manual: 'Marcado a mano' };
+  const hhmmss = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  let markToast = null;
+  // Bache gordo: golpe vertical fuerte con el coche en marcha (lo detecta extras.js; el aparato tiene que ir sujeto)
+  window.addEventListener('voyager-bump', e => { if (e.detail && e.detail.peak >= 6) addMark('bache'); });
+  function addMark(k) {
+    if (!trip) return;
+    const now = Date.now(), m = trip.marks || (trip.marks = []), last = m[m.length - 1];
+    if (last && now - last.t < 4000 && k !== 'manual') return;
+    m.push({ t: now, k, v: gps ? gps.speed : null, lat: gps ? +gps.lat.toFixed(5) : null, lon: gps ? +gps.lon.toFixed(5) : null });
+    if (m.length > 200) m.shift();
+    persistTrip();
+    const el = $('#dMark');
+    if (el) { el.textContent = `📌 ${MARK[k]} · ${hhmmss(now)}`; el.hidden = false; clearTimeout(markToast); markToast = setTimeout(() => { el.hidden = true; }, 5000); }
+  }
+  const marksHtml = t => !(t.marks && t.marks.length) ? '' : `<div class="hint"><b>Momentos para buscar en la dashcam:</b> ${t.marks.map(m => `${hhmmss(m.t)} ${MARK[m.k].toLowerCase()}${m.v != null ? ` a ${m.v} km/h` : ''}`).join(' · ')}</div>`;
+
+  // ---------- Registro fino para los vídeos de la dashcam (un dato por segundo) ----------
+  setInterval(() => {
+    if (!trip) return;
+    const now = Date.now(), fresh = gps && now - gps.t < 5000, ok = OBD.isConnected();
+    if (!fresh && !ok) return;
+    const T = window.VoyagerTurn && window.VoyagerTurn.active ? window.VoyagerTurn.active() : {}, C = window.Car3D;
+    const f = (C && C.brakeOn && C.brakeOn() ? 1 : 0) | (T.hazard ? 8 : (T.left ? 2 : 0) | (T.right ? 4 : 0));
+    const vl = trip.vl || (trip.vl = []);
+    vl.push([Math.round((now - trip.start) / 100) / 10, fresh ? +gps.lat.toFixed(5) : null, fresh ? +gps.lon.toFixed(5) : null, fresh ? gps.speed : null,
+      ok ? live.speed ?? null : null, ok ? live.rpm ?? null : null, gearSt.g || null, f]);
+    if (vl.length > 14400) vl.shift();              // como mucho 4 horas
+    if (now - (trip.vlSaved || 0) > 10000) { trip.vlSaved = now; persistTrip(); }
+  }, 1000);
+
+  // ---------- Diario de viajes ----------
+  // De cada recorrido se guarda un resumen pequeño para siempre (aunque el recorrido completo se borre al pasar de 30)
+  function diaryAdd(t) {
+    if (!t || !t.id || db.diary.some(x => x.id === t.id)) return;
+    const pts = (t.pts || []).filter(p => p[0] != null && p[1] != null);
+    const n = Math.min(40, pts.length);
+    const line = n > 1 ? Array.from({ length: n }, (_, i) => pts[Math.round(i * (pts.length - 1) / (n - 1))]).map(p => [p[0], p[1]]) : [];
+    const cells = [...new Set(pts.map(p => Math.round(p[0] * 100) + ':' + Math.round(p[1] * 100)))];
+    db.diary.push({ id: t.id, start: t.start, date: t.date, km: t.km, mins: t.mins, eur: t.totalEur ?? null, fuelEur: t.fuelEur ?? null, line, cells });
+    db.diary.sort((x, y) => (y.start || 0) - (x.start || 0));
+    if (db.diary.length > 1500) db.diary.length = 1500;
+  }
+  { const n0 = db.diary.length; db.trips.forEach(diaryAdd); if (db.diary.length !== n0) save({ keepTime: true }); }
+  const COLORS = ['#1f6feb', '#e3a008', '#1a7f37', '#c62828', '#8250df', '#0aa5a5', '#d1478b', '#7a5c00'];
+  const ymOf = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const monthName = ym => { const s = new Date(ym + '-15T12:00:00').toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }); return s[0].toUpperCase() + s.slice(1); };
+  let diaryMonth = null, diaryMap = null, diaryLayer = null, diaryVisible = false, diaryNow = null;
+  function renderDiary() {
+    const head = $('#diaryHead'); if (!head) return;
+    const months = [...new Set(db.diary.map(x => ymOf(x.start)))].sort().reverse();
+    if (!months.length) {
+      head.innerHTML = '<p class="hint" style="margin:0">Cuando termines recorridos, aquí verás el mapa y el resumen de cada mes.</p>';
+      $('#diaryList').innerHTML = ''; $('#diaryMap').hidden = true; return;
+    }
+    $('#diaryMap').hidden = false;
+    if (!diaryMonth || !months.includes(diaryMonth)) diaryMonth = months[0];
+    const i = months.indexOf(diaryMonth);
+    const list = db.diary.filter(x => ymOf(x.start) === diaryMonth).sort((a, b) => a.start - b.start);
+    const seen = new Set(); db.diary.filter(x => ymOf(x.start) < diaryMonth).forEach(x => (x.cells || []).forEach(c => seen.add(c)));
+    const fresh = new Set(); list.forEach(x => (x.cells || []).forEach(c => { if (!seen.has(c)) fresh.add(c); }));
+    const sum = k => list.reduce((s, x) => s + (x[k] || 0), 0);
+    const km = sum('km'), mins = sum('mins'), eur = sum('eur'), fuelEur = sum('fuelEur');
+    const prev = months[i + 1] ? db.diary.filter(x => ymOf(x.start) === months[i + 1]).reduce((s, x) => s + (x.km || 0), 0) : null;
+    const tile = (v, l) => `<div class="dtile"><b>${v}</b><span>${l}</span></div>`;
+    head.innerHTML = `<div class="row diary-nav"><button data-dm="${months[i + 1] || ''}" ${months[i + 1] ? '' : 'disabled'} aria-label="Mes anterior">‹</button>
+      <b>${monthName(diaryMonth)}</b><button data-dm="${months[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Mes siguiente">›</button></div>
+      <div class="dtiles">${tile(list.length, list.length === 1 ? 'viaje' : 'viajes')}${tile(fmt1(km), 'km')}${tile(mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min', 'al volante')}
+      ${tile(fmtEur(eur), fuelEur ? `en total (${fmtEur(fuelEur)} de gasoil)` : 'en total')}${tile(fresh.size, fresh.size === 1 ? 'lugar nuevo' : 'lugares nuevos')}</div>
+      ${prev != null && prev > 0 ? `<p class="hint">${km >= prev ? '+' : '−'}${fmt1(Math.abs(km - prev))} km que el mes anterior.</p>` : ''}
+      <p class="hint">Lugares nuevos: zonas de 1 km por las que no habías pasado antes con la app${i === months.length - 1 ? ' (este es el primer mes con datos, así que todo cuenta como nuevo)' : ''}. En verde en el mapa.</p>`;
+    $('#diaryList').innerHTML = `<table>${list.slice().reverse().map((x, j) => `<tr><td><span class="swatch" style="background:${COLORS[(list.length - 1 - j) % COLORS.length]}"></span>
+      ${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} · ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</td>
+      <td class="num">${fmt1(x.km || 0)} km</td><td class="num">${x.mins} min</td><td class="num">${x.eur != null ? fmtEur(x.eur) : ''}</td></tr>`).join('')}</table>`;
+    diaryNow = { list, fresh };
+    drawDiaryMap();
+  }
+  function drawDiaryMap() {
+    if (!diaryVisible || !diaryNow || !window.L || $('#diaryMap').hidden) return;
+    if (!diaryMap) {
+      diaryMap = L.map('diaryMap', { zoomControl: true });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(diaryMap);
+    }
+    if (diaryLayer) diaryLayer.remove();
+    const layers = [], all = [];
+    diaryNow.list.forEach((x, j) => { if (x.line && x.line.length > 1) { layers.push(L.polyline(x.line, { color: COLORS[j % COLORS.length], weight: 4, opacity: 0.85 })
+      .bindTooltip(`${new Date(x.start).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} · ${fmt1(x.km || 0)} km`)); all.push(...x.line); } });
+    diaryNow.fresh.forEach(c => { const [a, b] = c.split(':').map(Number); layers.push(L.circleMarker([a / 100, b / 100], { radius: 5, color: '#1a7f37', fillOpacity: 0.7, weight: 1 })); });
+    diaryLayer = L.layerGroup(layers).addTo(diaryMap);
+    setTimeout(() => { diaryMap.invalidateSize(); if (all.length) diaryMap.fitBounds(L.latLngBounds(all), { padding: [20, 20] }); else diaryMap.setView([40.656, -4.7], 11); }, 50);
+  }
+  $('#diaryHead').addEventListener('click', e => { const b = e.target.closest('[data-dm]'); if (b && b.dataset.dm) { diaryMonth = b.dataset.dm; renderDiary(); } });
+  // El mapa se carga solo cuando lo ves (ahorra datos)
+  if ('IntersectionObserver' in window) new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !diaryVisible) { diaryVisible = true; drawDiaryMap(); } }).observe($('#diaryMap'));
+  else diaryVisible = true;
+
+  // ---------- Modo noche (pantalla oscura y roja para no deslumbrar) ----------
+  const NIGHT_KEY = 'voyager.night';   // auto (de noche y solo en el coche) · on · off
+  let nightPref = 'auto'; try { nightPref = localStorage.getItem(NIGHT_KEY) || 'auto'; } catch {}
+  let lastSunPos = null; try { lastSunPos = JSON.parse(localStorage.getItem('voyager.sunPos')); } catch {}
+  // Altura del sol en grados (cálculo astronómico sencillo, sin internet)
+  function sunAlt(lat, lon, t) {
+    const r = Math.PI / 180, d = t / 86400000 - 10957.5;
+    const g = (357.529 + 0.98560028 * d) * r, q = 280.459 + 0.98564736 * d;
+    const Lm = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * r, e = (23.439 - 0.00000036 * d) * r;
+    const ra = Math.atan2(Math.cos(e) * Math.sin(Lm), Math.cos(Lm)), dec = Math.asin(Math.sin(e) * Math.sin(Lm));
+    const gmst = (18.697374558 + 24.06570982441908 * d) % 24, H = (gmst * 15 + lon) * r - ra;
+    return Math.asin(Math.sin(lat * r) * Math.sin(dec) + Math.cos(lat * r) * Math.cos(dec) * Math.cos(H)) / r;
+  }
+  function nightNow() {
+    if (nightPref === 'on') return true;
+    if (nightPref === 'off') return false;
+    if ($('#dash').hidden && !trip) return false;
+    const p = gps || lastSunPos || { lat: 40.656, lon: -4.7 };
+    return sunAlt(p.lat, p.lon, Date.now()) < -3;
+  }
+  function applyNight() {
+    if (gps && (!lastSunPos || Math.abs(gps.lat - lastSunPos.lat) + Math.abs(gps.lon - lastSunPos.lon) > 0.5)) {
+      lastSunPos = { lat: Math.round(gps.lat * 10) / 10, lon: Math.round(gps.lon * 10) / 10 }; try { localStorage.setItem('voyager.sunPos', JSON.stringify(lastSunPos)); } catch {}
+    }
+    const on = nightNow();
+    document.documentElement.classList.toggle('night', on);
+    const b = $('#dashNight'); if (b) { b.textContent = { auto: '🌙 A', on: '🌙', off: '☀️' }[nightPref]; b.title = { auto: 'Modo noche automático', on: 'Modo noche siempre', off: 'Modo noche apagado' }[nightPref]; }
+    const s = $('#nightSel'); if (s && s.value !== nightPref) s.value = nightPref;
+  }
+  const setNight = v => { nightPref = v; try { localStorage.setItem(NIGHT_KEY, v); } catch {} applyNight(); };
+  $('#dashNight').addEventListener('click', () => setNight({ auto: 'on', on: 'off', off: 'auto' }[nightPref]));
+  $('#nightSel').addEventListener('change', e => setNight(e.target.value));
+  $('#dashMark').addEventListener('click', () => trip ? addMark('manual') : alert('Empieza un recorrido para poder marcar momentos.'));
+  setInterval(applyNight, 30000);
+  window.VoyagerSun = { sunAlt };
+
   $('#dashOpen').addEventListener('click', openDash);
   $('#dashClose').addEventListener('click', closeDash);
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
@@ -650,16 +798,24 @@
     const c = db.car, l = lastKm(), est = estimatedKm();
     const itvDays = daysBetween(today(), c.itvDue);
     const insDays = daysBetween(today(), c.insuranceDue);
-    const urgent = db.maint.map(m => ({ m, s: maintStatus(m) })).filter(x => x.s.cls === 'bad').length;
-    $('#summary').innerHTML = `
+    const ms = db.maint.map(m => ({ m, s: maintStatus(m) }));
+    const urgent = ms.filter(x => x.s.cls === 'bad').length, soon = ms.filter(x => x.s.cls === 'warn' && x.m.last);
+    const since = tripsSinceKm();
+    // Solo se enseña lo que pide atención: ITV o seguro cerca, o mantenimiento pasado o a punto
+    const cards = [`
       <div class="card"><div class="label">Kilómetros</div><div class="big">${fmtKm(est)}</div>
-        <div class="hint">aprox. · última lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}</div></div>
+        <div class="hint">lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}${since.n ? ` + ${fmt1(since.km)} km de ${since.n} recorrido${since.n > 1 ? 's' : ''}` : ''}</div></div>`];
+    if (itvDays < 45) cards.push(`
       <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
-        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>
+        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>`);
+    if (insDays < 30) cards.push(`
       <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
-        <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>
-      <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : ''}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Al día'}</div>
-        <div class="hint">${db.maint.filter(m => !m.last).length} sin fecha conocida</div></div>`;
+        <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>`);
+    if (urgent || soon.length) cards.push(`
+      <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : 'warn'}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Pronto'}</div>
+        <div class="hint">${ms.filter(x => x.s.cls === 'bad' || (x.s.cls === 'warn' && x.m.last)).map(x => esc(x.m.name)).join(' · ')}</div></div>`);
+    if (cards.length === 1) cards.push(`<div class="card"><div class="label">Avisos</div><div class="big">Todo en orden</div><div class="hint">ITV, seguro y mantenimiento sin nada pendiente</div></div>`);
+    $('#summary').innerHTML = cards.join('');
   }
 
   // ---------- Pre-ITV ----------
@@ -839,6 +995,7 @@
     const gone = new Set(db.deleted);
     db.log = byId(db.log, data.log).filter(x => !gone.has(x.id));
     db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
+    db.diary = byId(db.diary, data.diary).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 1500);
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     // cruces aprendidos: de cada sitio se queda la copia con más pasadas
     const tm = new Map((db.turns || []).map(x => [x.id, x]));
@@ -1076,7 +1233,7 @@
     el.innerHTML = L.map(x => `<div>${x}</div>`).join('');
   }
   function render() {
-    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
+    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
   }
   render();
   renderSync();

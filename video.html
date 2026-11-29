@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14181f">
+<title>Vídeo dashcam</title>
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css?v=24">
+<style>
+  .vwrap { position: relative; background: #000; border-radius: 12px; overflow: hidden; }
+  .vwrap video { display: block; width: 100%; max-height: 70vh; }
+  .vwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .nudge { display: flex; flex-wrap: wrap; gap: 6px; }
+  .nudge button { min-height: 40px; padding: 6px 10px; font-size: 15px; }
+  .opts label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 14px 4px 0; }
+  .big-time { font-size: 20px; font-weight: 700; }
+  .marks button { margin: 4px 6px 0 0; min-height: 38px; padding: 6px 10px; font-size: 15px; }
+  progress { width: 100%; height: 14px; }
+  #result video { width: 100%; border-radius: 12px; background: #000; }
+  a.button { text-decoration: none; color: inherit; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Vídeo con datos</h1>
+    <p class="sub">Dashcam + velocidad, marcha, rpm, intermitentes, frenos y mapa</p>
+  </div>
+  <a class="button" href="./">← Volver</a>
+</header>
+<main>
+  <div class="card">
+    <label class="button primary" style="width:100%">🎬 Elegir vídeo de la dashcam<input type="file" id="file" accept="video/*,.mp4,.mov,.ts,.avi" hidden></label>
+    <p class="hint">Todo se hace en este aparato: el vídeo no se sube a ningún sitio. Los datos salen del recorrido que grabaste con la app a esa misma hora.</p>
+  </div>
+
+  <div id="work" hidden>
+    <div class="vwrap"><video id="vid" controls playsinline preload="auto"></video><canvas id="ov"></canvas></div>
+
+    <h2>Hora del vídeo</h2>
+    <div class="card">
+      <div class="big-time" id="vTime">—</div>
+      <p class="hint" id="vTimeSrc"></p>
+      <div class="nudge" id="nudge">
+        <button data-n="-3600">−1 h</button><button data-n="-60">−1 min</button><button data-n="-10">−10 s</button><button data-n="-1">−1 s</button>
+        <button data-n="1">+1 s</button><button data-n="10">+10 s</button><button data-n="60">+1 min</button><button data-n="3600">+1 h</button>
+      </div>
+      <p class="hint">Si los datos no van a la par que la imagen (por ejemplo, el coche ya arranca y la velocidad sigue en 0), corrige la hora con estos botones. El desfase de la dashcam se recuerda para los siguientes vídeos.</p>
+    </div>
+
+    <h2>Recorrido</h2>
+    <div class="card">
+      <select id="tripSel" style="width:100%"></select>
+      <p class="hint" id="tripInfo"></p>
+      <div class="marks" id="marks"></div>
+    </div>
+
+    <h2>Qué se ve encima</h2>
+    <div class="card opts">
+      <label><input type="checkbox" id="oSpeed" checked> Velocidad</label>
+      <label><input type="checkbox" id="oGear" checked> Marcha y rpm</label>
+      <label><input type="checkbox" id="oSig" checked> Intermitentes y frenos</label>
+      <label><input type="checkbox" id="oMap" checked> Mapa</label>
+      <label><input type="checkbox" id="oStreet" checked> Calle</label>
+      <label><input type="checkbox" id="oClock" checked> Fecha y hora</label>
+      <label><input type="checkbox" id="oAudio"> Sonido del vídeo</label>
+      <p class="hint">Quita la calle y el mapa si no quieres que se sepa por dónde vas. El sonido viene apagado para no compartir conversaciones sin querer.</p>
+    </div>
+
+    <h2>Trozo y calidad</h2>
+    <div class="card">
+      <div class="row">
+        <button id="cutFrom">Empieza aquí</button><button id="cutTo">Termina aquí</button><button id="cutAll" class="link">Todo el vídeo</button>
+      </div>
+      <p class="hint" id="cutInfo"></p>
+      <div class="row" style="margin-top:8px">
+        <label>Calidad <select id="quality"><option value="720">720p (más rápido, para WhatsApp)</option><option value="1080">1080p</option></select></label>
+      </div>
+    </div>
+
+    <div class="card">
+      <button id="make" class="primary" style="width:100%">Crear vídeo con los datos</button>
+      <div id="prog" hidden><progress id="progBar" max="1" value="0"></progress><p class="hint" id="progTxt"></p>
+        <button id="cancel" class="link">Cancelar</button></div>
+      <p class="hint">Se graba a la vez que se reproduce: un trozo de 2 minutos tarda 2 minutos. Deja la pantalla encendida y esta página delante.</p>
+      <div id="result"></div>
+    </div>
+  </div>
+</main>
+<script src="vlog.js?v=24"></script>
+<script src="video.js?v=24"></script>
+</body>
+</html>

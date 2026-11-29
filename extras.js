@@ -129,6 +129,7 @@
     let c = d.bumps.find(x => x.k === k);
     if (!c) { c = { id: 'b' + k, k, lat: +g.lat.toFixed(5), lon: +g.lon.toFixed(5), n: 0, s: 0, mx: 0, f3: [] }; d.bumps.push(c); }
     const p = Math.round(peak * 10) / 10;
+    window.dispatchEvent(new CustomEvent('voyager-bump', { detail: { peak: p } }));   // para apuntar los baches gordos (dashcam)
     c.n++; c.s = Math.round((c.s + p) * 10) / 10; c.mx = Math.max(c.mx, p); c.last = NOW();
     // con las tres primeras pasadas se fija cómo es el bache; después se compara cuánto bota el coche
     if (c.f3.length < 3) c.f3.push(p); else BP.ratios.push(p / (c.f3.reduce((s, x) => s + x, 0) / 3));

@@ -579,6 +579,8 @@
     audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
     limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },
     fuelNear: (lat, lon, r = 45) => { let best = null; for (const f of Map.fuel || []) { const d = distM(lat, lon, f.lat, f.lon); if (d < r && (!best || d < best.d)) best = Object.assign({ d }, f); } return best; },
+    // lado encendido ahora (para el registro de los vídeos de la dashcam)
+    active: () => ({ left: !!(Blink.on && (Blink.hazard || Blink.side === 'left')), right: !!(Blink.on && (Blink.hazard || Blink.side === 'right')), hazard: !!(Blink.on && Blink.hazard) }),
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
     _t: { Ear, onsetAt, rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },
