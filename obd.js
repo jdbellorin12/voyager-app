@@ -152,16 +152,31 @@ const OBD = (() => {
     busy = false;
   }
 
+  let ecuOk = false;
+  const answered = r => /41\s*00/i.test(r.replace(/\s/g, ' ')) || /4100/i.test(r.replace(/\s/g, ''));
+  async function tryProto(p, label) {
+    try { await send('ATSP' + p); } catch {}
+    let r = '';
+    try { r = await send('0100', p === '0' ? 20000 : 12000); } catch (e) { r = '(' + e.message + ')'; }
+    const ok = answered(r);
+    log('Protocolo ' + label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 60)));
+    return ok;
+  }
   async function init() {
     try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
-    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0']) {
+    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1']) {
       try { await send(c); } catch {}
     }
-    // Primera consulta: el adaptador busca el protocolo del coche (puede tardar)
-    try { await send('0100', 15000); } catch {}
+    // Buscar cómo habla el coche: automático y, si no, los típicos de los diésel de 2002
+    ecuOk = false;
+    const tries = [['0', 'automático'], ['5', 'KWP rápido'], ['4', 'KWP lento'], ['3', 'ISO 9141'], ['6', 'CAN']];
+    for (const [p, label] of tries) {
+      emit('status', 'Buscando cómo habla el coche (' + label + ')…');
+      if (await tryProto(p, label)) { ecuOk = true; break; }
+    }
     let proto = '';
     try { proto = await send('ATDPN'); } catch {}
-    log('Protocolo: ' + (proto || '?'));
+    log('Protocolo final: ' + (proto || '?'));
     emit('protocol', proto);
   }
 
@@ -281,5 +296,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, getLog, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
+  return { supported, getLog, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
 })();

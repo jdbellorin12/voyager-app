@@ -112,11 +112,17 @@ body.dash-on { overflow: hidden; }
 .dstat span { display: block; font-size: min(7vw, 9vh); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .dstat small { color: #9aa4b2; font-size: 14px; }
 .dstat.warn span { color: #e3a008; } .dstat.bad span { color: #ff6b6b; }
-.dbottom { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.dbottom { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .dbottom #dTrip { min-height: 56px; font-size: 18px; }
-.dbottom #dDest { flex: 1; }
+.dbottom #dTrip { flex: none; }
+.dbottom #dDest { flex: 1; min-width: 0; }
+#dDest .dests { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+#dDest .dest { flex: none; }
+#dDest .dest a.button { white-space: nowrap; min-height: 52px; display: inline-flex; align-items: center; }
 .dbottom .hint { color: #9aa4b2; }
 @media (orientation: portrait) {
+  .dbottom { flex-direction: column; align-items: stretch; }
+  .dbottom #dTrip { width: 100%; }
   .dmain { grid-template-columns: 1fr; align-content: center; }
   .dspeed span { font-size: min(40vw, 22vh); }
   .dgrid { grid-template-columns: 1fr 1fr 1fr; }
@@ -124,7 +130,8 @@ body.dash-on { overflow: hidden; }
 
 /* iPhone */
 .dspeed span.empty { font-size: min(18vw, 16vh); color: #4a5464; }
-.dtop #dGps { white-space: nowrap; }
+.dtop #dGps { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.dtop button { flex: none; }
 @media (max-width: 600px) {
   .cards { grid-template-columns: 1fr 1fr; gap: 10px; }
   .cards .card { padding: 12px; }

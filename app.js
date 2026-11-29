@@ -68,7 +68,7 @@
   const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.style.whiteSpace = 'pre-line'; s.textContent = msg || ''; };
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
-    if (ev === 'connected') { status(''); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
+    if (ev === 'connected') { status(OBD.ecuOk() ? '' : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
     if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); status('Adaptador desconectado.'); }
   });
   $('#btConnect').addEventListener('click', async () => {
@@ -116,6 +116,7 @@
     while (liveOn && OBD.isConnected()) {
       // Rápidos siempre; lentos cada 5 vueltas
       const slow = tick % 5 === 0;
+      if (tick % 60 === 59) unsupported = new Set();   // volver a probar lo que no contestó
       const keys = slow ? LIVE : ['rpm', 'speed', 'load', 'map'];
       for (const k of keys) {
         if (unsupported.has(k)) continue;
