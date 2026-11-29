@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 10;
+window.APP_V = 11;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 10;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 10</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 11</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -205,10 +205,13 @@ window.APP_V = 10;
     <div class="dgrid">
       <div class="dstat"><span id="dRpm">—</span><small>rpm</small></div>
       <div class="dstat"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
-      <div class="dstat"><span id="dVolt">—</span><small>V batería</small></div>
+      <div class="dstat"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
+      <div class="dstat"><span id="dFuelAvg">—</span><small>L/100 media</small></div>
+      <div class="dstat"><span id="dEurNow">—</span><small>cént/km ahora</small></div>
+      <div class="dstat"><span id="dPush">—</span><small id="dPushU">€ último acelerón</small></div>
       <div class="dstat"><span id="dTripKm">—</span><small>km recorrido</small></div>
       <div class="dstat"><span id="dTripMin">—</span><small>min</small></div>
-      <div class="dstat"><span id="dAvg">—</span><small>km/h media</small></div>
+      <div class="dstat"><span id="dTripEur">—</span><small id="dTripEurU">€ recorrido</small></div>
     </div>
   </div>
   <div class="dbottom">
@@ -230,9 +233,9 @@ window.APP_V = 10;
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=10"></script>
-<script src="obd.js?v=10"></script>
-<script src="guia.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="dtc.js?v=11"></script>
+<script src="obd.js?v=11"></script>
+<script src="guia.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
