@@ -236,3 +236,13 @@ body.dash-on { overflow: hidden; }
 :root.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.7); }
 #night { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; background: rgb(210, 24, 10); mix-blend-mode: multiply; }
 :root.night #night { display: block; }
+
+/* ---------- Tendencias ---------- */
+.tcards { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.tcard .thead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.tcard .ticon { font-size: 20px; }
+.tcard .tbody { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.tcard .tval { font-size: 28px; font-weight: 700; }
+.tcard .tspark { flex: 0 0 auto; }
+.tcard .tph { margin-top: 6px; font-weight: 600; }
+.tcard .tph.ok { color: var(--ok); } .tcard .tph.warn { color: var(--warn); } .tcard .tph.bad { color: var(--bad); }
