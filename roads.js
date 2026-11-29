@@ -33,11 +33,12 @@ export function classify(ways, buildings, parking, fuel = false) {
   if (fuel && /^(service|unclassified|residential)$/.test(hw)) return 'gasolinera';
   if (hw === 'service' && (w.service === 'parking_aisle' || parking)) return 'parking';
   if (/^(motorway|motorway_link)$/.test(hw)) return 'autovia';
-  if (/^(trunk|trunk_link)$/.test(hw)) return urban && !/^(yes|true)$/.test(w.oneway || '') ? 'avenida' : 'autovia';
+  if (/^(trunk|trunk_link)$/.test(hw)) return urban ? 'avenida' : 'autovia';   // dentro de la ciudad, una vía rápida se ve como avenida
   if (hw === 'track' || UNPAVED.test(w.surface || '') || hw === 'path') return 'tierra';
   if (/^(primary|secondary|tertiary)(_link)?$/.test(hw)) {
     if (!urban) return 'carretera';
-    return AVE.test(w.name || '') || +(w.lanes || 0) >= 3 ? 'avenida' : 'calle';
+    // Avenida: por el nombre, por tener 3 carriles o más, o por ser una calzada de 2 carriles en un solo sentido (vía desdoblada)
+    return AVE.test(w.name || '') || +(w.lanes || 0) >= 3 || (+(w.lanes || 0) >= 2 && /^(yes|true)$/.test(w.oneway || '') && /^(primary|secondary)/.test(hw)) ? 'avenida' : 'calle';
   }
   if (/^(residential|living_street|pedestrian|service)$/.test(hw)) return parking && hw === 'service' ? 'parking' : 'calle';
   if (hw === 'unclassified') return urban ? 'calle' : 'carretera';
@@ -48,7 +49,7 @@ export function classify(ways, buildings, parking, fuel = false) {
 const PLACE_R = { city: 7000, town: 3000, village: 1300, hamlet: 500 };
 export function settingOf(b150, places) {
   const inside = places.filter(p => p.d < (PLACE_R[p.type] || 0)).map(p => p.type);
-  if (b150 > 90 || (inside.includes('city') && b150 > 15) || (inside.includes('town') && b150 > 60)) return 'ciudad';
+  if (b150 > 90 || (inside.includes('city') && b150 > 2) || (inside.includes('town') && b150 > 60)) return 'ciudad';
   if (b150 > 6 || inside.length) return 'pueblo';
   return 'campo';
 }
@@ -69,7 +70,7 @@ export async function detectRoad(lat, lon, extra = {}) {
   const a = (r, sel) => `${sel}(around:${r},${lat},${lon})`;
   const q = `[out:json][timeout:10];(${a(25, 'way')}[highway][highway!~"footway|cycleway|steps|path|bridleway|corridor|platform|proposed|construction"];)->.r;`
     + `.r out tags geom;${a(70, 'way')}[building];out count;${a(40, 'nwr')}[amenity=parking];out count;${a(35, 'nwr')}[amenity=fuel];out count;`
-    + `${a(150, 'way')}[building];out count;${a(7000, 'node')}[place~"^(city|town|village|hamlet)$"];out tags;`
+    + `${a(150, 'way')}[building];out count;${a(7000, 'node')}[place~"^(city|town|village|hamlet)$"];out;`
     + `(${a(180, 'way')}[landuse];${a(180, 'way')}[natural~"^(water|wood|scrub|heath|coastline)$"];${a(200, 'way')}[waterway=river];);out tags 25;`
     + `${a(40, 'nwr')}[amenity=parking][parking~"underground|multi-storey"];out count;`
     + `(${a(70, 'node')}[highway~"^(traffic_signals|crossing)$"];${a(90, 'node')}[railway=level_crossing];${a(160, 'nwr')}[barrier=toll_booth];`
@@ -77,7 +78,12 @@ export async function detectRoad(lat, lon, extra = {}) {
     + `${a(4000, 'node')}[mountain_pass=yes];);out tags center 30;`;
   const r = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
   if (!r.ok) throw new Error('osm ' + r.status);
-  const d = await r.json(), els = d.elements || [];
+  const d = await r.json();
+  return interpret(d.elements || [], lat, lon, extra);
+}
+
+// Interpreta la respuesta del mapa (separado para poder probarlo con datos guardados)
+export function interpret(els, lat, lon, extra = {}) {
   const ways = els.filter(e => e.type === 'way' && e.geometry).map(e => ({ tags: e.tags, d: distToWay(lat, lon, e.geometry) })).sort((a, b) => a.d - b.d);
   const counts = els.filter(e => e.type === 'count').map(e => +(e.tags && e.tags.total) || 0);
   const kx = 111320 * Math.cos(lat * Math.PI / 180);
@@ -85,7 +91,10 @@ export async function detectRoad(lat, lon, extra = {}) {
   const tagsAll = els.filter(e => e.tags && !e.geometry && e.type !== 'count').map(e => e.tags);
   const land = landOf(tagsAll.filter(t => t.landuse || t.natural || t.waterway));
   let setting = settingOf(counts[3] || 0, places);
-  if (tagsAll.some(t => t.landuse === 'industrial') && !(setting === 'ciudad' && (counts[3] || 0) > 90)) setting = 'poligono';
+  // Polígono: suelo industrial cerca y nada residencial ni comercial alrededor
+  const lu = tagsAll.map(t => t.landuse).filter(Boolean);
+  const homeSt = ways[0] && /^(residential|living_street)$/.test(ways[0].tags.highway || '');   // en una calle de viviendas no es un polígono
+  if (lu.includes('industrial') && !lu.some(x => /^(residential|retail|commercial)$/.test(x)) && (counts[3] || 0) < 40 && !homeSt) setting = 'poligono';
   const town = places.filter(p => p.d < (PLACE_R[p.type] || 0)).sort((x, y) => x.d - y.d)[0];
   // Cosas puntuales cerca
   const f = new Set();
