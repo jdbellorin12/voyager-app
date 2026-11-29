@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=17';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=19';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -91,7 +91,9 @@ function brakeFromGps(g) {
     const dt = (t - p.t) / 1000;
     if (dt > 0.3 && dt < 4) {
       const acc = (ms - p.ms) / dt; Brake.gpsAcc = acc; Brake.gpsAccT = Date.now();
-      if (acc < -1.2 && p.ms > 1.5) brakeHit(1500);
+      if (acc < -1.2 && p.ms > 1.5) brakeHit(1300);
+      // Si el GPS ya ve que no frena (o acelera), se apagan enseguida
+      else if (acc > -0.4 && ms > 1.2) Brake.until = Math.min(Brake.until, Date.now() + 250);
     }
   }
   if (ms < 0.6 && Date.now() < Brake.until + 2500) Brake.hold = true;   // parado tras frenar
@@ -102,6 +104,12 @@ window.addEventListener('voyager-obd', e => {
   const now = Date.now(), p = Brake.rpm; Brake.rpm = { rpm: d.rpm, t: now };
   if (!p || p.rpm < 1000 || d.rpm < 900 || Brake.ms < 3) return;
   const dt = (now - p.t) / 1000; if (dt < 0.15 || dt > 2) return;
+  // Solo vale con una marcha metida antes y después: al pisar el embrague para cambiar
+  // las rpm también caen de golpe y eso NO es frenar (encendía las luces en cada cambio)
+  const G = window.VoyagerGear; if (!G) return;
+  const kmh = Brake.ms * 3.6, g0 = G.gearOf(kmh, p.rpm), g1 = G.gearOf(kmh, d.rpm);
+  if (!g0 || g0 !== g1) return;
+  if (Date.now() - Brake.gpsAccT < 2000 && Brake.gpsAcc > 0.2) return;   // el GPS ve que acelera
   // deceleración ≈ velocidad × (lo que caen las rpm por segundo / rpm)
   const dec = Brake.ms * ((p.rpm - d.rpm) / dt) / p.rpm;
   if (dec > 1.6) brakeHit(900);
@@ -118,7 +126,8 @@ function onMotion(e) {
   }
   if (Brake.fwd && Brake.fwdN > 8 && Brake.ms > 2) {
     const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
-    if (along < -1.8) brakeHit(700);
+    const gpsAccel = Date.now() - Brake.gpsAccT < 2000 && Brake.gpsAcc > 0.3;
+    if (along < -1.8 && !gpsAccel) brakeHit(700);
   }
 }
 function startMotion() {
