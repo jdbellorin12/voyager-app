@@ -180,11 +180,16 @@
     if (live.rpm != null) trip.maxRpm = Math.max(trip.maxRpm, live.rpm);
     if (live.coolant != null) trip.maxTemp = Math.max(trip.maxTemp, live.coolant);
     trip.usedObd = true;
+    trip.raw = OBD.getRaw();
     if (!gps && now - (trip.savedT || 0) > 10000) { trip.savedT = now; persistTrip(); }
     renderTrip(); renderDash();
   }
 
-  function tripKm(t) { return t.obdDist > 0.2 ? t.obdDist : t.gpsDist; }
+  // Si el cuentakilómetros del coche no cuadra con el GPS, manda el GPS
+  function tripKm(t) {
+    if (t.obdDist > 0.2 && !(t.gpsDist > 0.5 && (t.obdDist > t.gpsDist * 1.3 || t.obdDist < t.gpsDist * 0.7))) return t.obdDist;
+    return t.gpsDist || t.obdDist;
+  }
 
   function startTrip() {
     trip = { start: Date.now(), lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false };
@@ -200,7 +205,7 @@
       id: 't' + trip.start, date: today(), start: trip.start, mins,
       km: Math.round(tripKm(trip) * 10) / 10, obdKm: Math.round(trip.obdDist * 10) / 10, gpsKm: Math.round(trip.gpsDist * 10) / 10,
       maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
-      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts,
+      maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null,
     });
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();

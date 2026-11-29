@@ -225,12 +225,25 @@ const OBD = (() => {
     rail:     { pid: '23', label: 'Presión gasoil (rail)', unit: 'bar', f: b => Math.round((b[0] * 256 + b[1]) * 10 / 100) },
   };
 
+  // Últimas respuestas en bruto de cada dato, para poder revisar lo que manda el coche
+  const raw = {};
+  function getRaw() { return Object.assign({}, raw); }
+
+  // Arreglos para la Voyager 2.5 CRD (comprobados con el GPS el 29/11/2026):
+  // - manda FF ("no lo sé") en velocidad y temperatura: eso no es un dato
+  // - las revoluciones llegan divididas entre 4 (ralentí ~216 en vez de ~860)
   async function readPid(key) {
     const p = PIDS[key];
     try {
       const r = await send('01' + p.pid);
+      raw[key] = r.replace(/\s+/g, ' ').trim().slice(0, 60);
       const b = parseBytes(r, '41' + p.pid);
-      return b && b.length ? p.f(b) : null;
+      if (!b || !b.length) return null;
+      const n = p.pid === '0C' || p.pid === '23' ? 2 : 1;
+      if (b.length < n || b.slice(0, n).every(x => x === 0xff)) return null;
+      let v = p.f(b);
+      if (key === 'rpm' && v > 0 && v < 400) v *= 4;
+      return v;
     } catch { return null; }
   }
 
@@ -315,5 +328,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, getLog, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
+  return { supported, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, clearDtcs, readReadiness, PIDS };
 })();
