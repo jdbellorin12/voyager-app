@@ -140,3 +140,17 @@ body.dash-on { overflow: hidden; }
   .dspeed small { font-size: 16px; }
   .dbottom #dTrip { min-height: 46px; font-size: 16px; }
 }
+
+/* Guía */
+.gitem { border-top: 1px solid var(--line); padding: 10px 0; } .gitem:first-child { border-top: none; }
+.gitem summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 10px; list-style: none; }
+.gitem summary::-webkit-details-marker { display: none; }
+.gitem summary::after { content: '›'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+.gitem[open] summary::after { transform: rotate(90deg); }
+.gitem p { margin: 8px 0 0; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--muted); }
+.dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+.src { color: var(--muted); font-size: 12px; }
+.srcs { margin: 0; padding-left: 18px; } .srcs a { color: var(--accent); }
+.tabs button { min-width: 0; }
+@media (max-width: 400px) { .tabs button { font-size: 11px; } .tabs button span { font-size: 20px; } }
