@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=21';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=21';
+import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=22';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=22';
+import { addWipers } from './wipers.js?v=22';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -414,6 +415,7 @@ class View {
     this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
     this.snow.frustumCulled = false; s.add(this.snow);
 
+    this.wipers = addWipers(s);
     this.addCar();
     this.applyWeather(wxInfo());
     new ResizeObserver(() => this.resize()).observe(el);
@@ -544,6 +546,7 @@ class View {
     this.stop3.material.opacity = this.brakeK;
     const lm = window.VoyagerTurn ? window.VoyagerTurn.lamps() : { left: 0, right: 0 };
     [lm.left, lm.right].forEach((v, i) => this.blinkers[i].forEach(sp => { sp.material.opacity += (v - sp.material.opacity) * Math.min(1, dt * 25); }));
+    this.wipers.update(dt, window.__wiperTest || (window.VoyagerExtras ? window.VoyagerExtras.wipers() : 0));
     if (this.biome) {
       const b = this.biome;
       b.tex.offset.y = ((b.tex.offset.y + ms * dt / b.tile) % 1 + 1) % 1;

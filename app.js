@@ -36,6 +36,8 @@
     itvChecks: {},
     destinations: [],
     turns: [],
+    bumps: [],
+    sounds: [],
   };
 
   let db;
@@ -49,6 +51,8 @@
   window.VoyagerShape = { get: () => db.car.shape || null, set: v => { db.car.shape = v || null; save(); } };
   // Intermitentes (turn.js): cruces y costumbres aprendidos; viajan solo con tus datos privados
   window.VoyagerTurnStore = { turns: () => db.turns, car: () => db.car, save: () => { save(); renderTurnInfo(); } };
+  // Detecciones extra (extras.js): ruidos, baches, repostaje, aparcamiento; todo a tus datos privados
+  window.VoyagerDB = { db: () => db, save: () => save(), render: () => render(), km: () => estimatedKm(), today: () => today() };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -447,6 +451,7 @@
     });
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();
+    window.dispatchEvent(new Event('voyager-trip-end'));
   }
 
   // Cuánto se desvía la velocidad del coche respecto al GPS (con ambas por encima de 30 km/h)
@@ -551,6 +556,7 @@
     try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
     if (!trip) stopGps();
     if (window.VoyagerTurn) window.VoyagerTurn.earStop();
+    window.dispatchEvent(new Event('voyager-dash-close'));
   }
   $('#dashOpen').addEventListener('click', openDash);
   $('#dashClose').addEventListener('click', closeDash);
@@ -838,6 +844,10 @@
     const tm = new Map((db.turns || []).map(x => [x.id, x]));
     (data.turns || []).forEach(x => { const m = tm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) tm.set(x.id, x); });
     db.turns = [...tm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 400);
+    const bm = new Map((db.bumps || []).map(x => [x.id, x]));
+    (data.bumps || []).forEach(x => { const m = bm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) bm.set(x.id, x); });
+    db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
+    db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
     db.battery = byId(db.battery, data.battery).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 120);
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
@@ -1024,6 +1034,8 @@
       db.dtcHistory.slice(0, 10).forEach(h => L.push(`- ${h.code} (${fmtDate(h.last)}): ${DTC.describe(h.code).title}`));
       L.push('');
     }
+    const ex = window.VoyagerExtras ? window.VoyagerExtras.report() : [];
+    if (ex.length) { L.push('LO QUE HA NOTADO LA APP:'); ex.forEach(x => L.push('- ' + x)); L.push(''); }
     L.push('MANTENIMIENTO:');
     db.maint.forEach(m => L.push(`- ${m.name}: ${maintStatus(m).text}`));
     L.push('');
@@ -1064,7 +1076,7 @@
     el.innerHTML = L.map(x => `<div>${x}</div>`).join('');
   }
   function render() {
-    renderTurnInfo(); renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
+    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
   }
   render();
   renderSync();
