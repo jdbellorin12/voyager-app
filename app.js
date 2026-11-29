@@ -49,10 +49,16 @@
     const withKm = db.log.filter(e => e.km).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.km - a.km);
     return withKm[0] ? { km: +withKm[0].km, date: withKm[0].date } : null;
   }
+  // Km al mes: si hay reparto por meses (más en verano), se usa; si no, el ritmo fijo
+  const monthKm = m => (db.car.kmByMonth && db.car.kmByMonth.length === 12 ? db.car.kmByMonth[m] : db.car.kmPerMonth) || 0;
+  const kmYear = () => Array.from({ length: 12 }, (_, m) => monthKm(m)).reduce((a, b) => a + b, 0) || 18000;
   function estimatedKm() {
     const l = lastKm(); if (!l) return null;
     const days = Math.max(0, daysBetween(l.date, today()));
-    return l.km + days * (db.car.kmPerMonth / 30.4);
+    let km = 0;
+    const d = new Date(l.date + 'T12:00:00');
+    for (let i = 0; i < days; i++) { d.setDate(d.getDate() + 1); km += monthKm(d.getMonth()) / 30.4; }
+    return l.km + km;
   }
 
   // ---------- Pestañas ----------
@@ -180,12 +186,11 @@
     const driven = kmNow - km0;
     const spent = db.log.filter(l => l.cost > 0 && l.type !== 'repostaje' && l.type !== 'compra' && (!since || l.date >= since))
       .reduce((s, l) => s + l.cost, 0);
-    const kmYear = (db.car.kmPerMonth || 1500) * 12;
-    const yearly = (db.car.insuranceCost || 0) / kmYear;
+    const yearly = (db.car.insuranceCost || 0) / kmYear();
     const shop = driven > 500 ? spent / driven : 0;
     // Lo que se "gasta" del precio de compra: se reparte entre los km que se piensa hacer con ella
     const buyPrice = db.car.purchasePrice || 0, years = db.car.keepYears || 4, resale = db.car.resaleValue || 0;
-    const loss = buyPrice > 0 ? Math.max(0, buyPrice - resale) / (kmYear * years) : 0;
+    const loss = buyPrice > 0 ? Math.max(0, buyPrice - resale) / (kmYear() * years) : 0;
     return { perKm: shop + yearly + loss, shop, yearly, loss, driven, spent };
   }
   function fuelStep() {

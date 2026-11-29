@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 13;
+window.APP_V = 14;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 13;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 13</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 14</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -233,9 +233,9 @@ window.APP_V = 13;
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=13"></script>
-<script src="obd.js?v=13"></script>
-<script src="guia.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="dtc.js?v=14"></script>
+<script src="obd.js?v=14"></script>
+<script src="guia.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
