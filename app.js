@@ -20,7 +20,7 @@
       opacityLimit: 3.0,
     },
     maint: [
-      { id: 'aceite', name: 'Aceite y filtro de aceite', km: 10000, months: 12, last: null },
+      { id: 'aceite', name: 'Aceite y filtro de aceite', km: 15000, months: 12, last: null },
       { id: 'gasoil', name: 'Filtro de gasoil', km: 20000, months: 24, last: null },
       { id: 'aire', name: 'Filtro de aire', km: 20000, months: 24, last: null },
       { id: 'habitaculo', name: 'Filtro de habitáculo', km: 20000, months: 12, last: null },
@@ -46,6 +46,8 @@
   if (!db) db = structuredClone(DEFAULTS);
   // Rellenar campos nuevos si la copia guardada es antigua
   for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
+  // Javi: aceite cada 15.000 km o cada año (antes ponía 10.000)
+  { const o = db.maint.find(m => m.id === 'aceite'); if (o && o.km === 10000) o.km = 15000; }
   let onSaved = () => {};
   const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
   // Ajustes de la forma del coche en 3D (car3d.js); viajan con el resto de datos al sincronizar

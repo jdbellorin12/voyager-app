@@ -42,7 +42,7 @@ window.GUIA = {
     ['En cada cambio de aceite', 'Escape, latiguillos de freno, fuelles de las transmisiones, suspensión delantera, manguitos del agua y cruzar las ruedas'],
   ],
   mantenimiento: [
-    ['Aceite y filtro', 'Cada 10.000 km o una vez al año', 'javi'],
+    ['Aceite y filtro', 'Cada 15.000 km o una vez al año (lo que llegue antes)', 'javi'],
     ['Filtro de aire', 'Cada 20.000 km o 2 años; antes si hay mucho polvo', 'hy'],
     ['Filtro de gasoil', 'Lleva separador de agua. Cambiarlo cada 20.000-40.000 km o una vez al año si haces pocos km, y antes si notas que le falta gasoil (tirones, pierde fuerza)', 'ns', 'confirmar'],
     ['Líquido de frenos', 'Cada 2 años', 'hy'],
