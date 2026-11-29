@@ -305,6 +305,7 @@
     const speed = live.speed != null && OBD.isConnected() ? live.speed : gps && gps.speed != null ? gps.speed : null;
     const speedSrc = live.speed != null && OBD.isConnected() ? 'coche' : gps && gps.speed != null ? 'GPS' : '';
     $('#dSpeed').textContent = speed ?? '—';
+    $('#dSpeed').classList.toggle('empty', speed == null);
     $('#dSpeedSrc').textContent = speedSrc ? 'km/h · ' + speedSrc : 'km/h';
     const set = (id, v, cls) => { const el = $(id); el.textContent = v ?? '—'; el.parentElement.className = 'dstat ' + (cls || ''); };
     const ok = OBD.isConnected();
@@ -316,11 +317,11 @@
     $('#dTripMin').textContent = trip ? Math.round((Date.now() - trip.start) / 60000) : '—';
     $('#dTrip').textContent = trip ? '■ Terminar recorrido' : '● Empezar recorrido';
     $('#dTrip').classList.toggle('danger', !!trip);
-    $('#dashObd').textContent = ok ? 'OBD ✓' : 'Conectar OBD';
+    $('#dashObd').textContent = ok ? 'OBD ✓' : 'OBD';
     $('#dashObd').classList.toggle('on', ok);
     $('#dGps').textContent = gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…');
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    $('#dDest').innerHTML = destHtml(false);
+    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
   }
   setInterval(renderDash, 5000);
 
@@ -522,13 +523,37 @@
     download(`voyager_libro_${today()}.csv`, '﻿' + [head.join(';'), ...lines].join('\r\n'), 'text/csv');
   });
   $('#backupExport').addEventListener('click', () => download(`voyager_copia_${today()}.json`, JSON.stringify(db, null, 2), 'application/json'));
+  // Junta dos copias sin perder nada: listas por id, mantenimiento por la fecha más reciente
+  function mergeData(data) {
+    const byId = (mine, theirs, key = 'id') => {
+      const out = [...(mine || [])], seen = new Set(out.map(x => x[key]));
+      (theirs || []).forEach(x => { if (!seen.has(x[key])) { out.push(x); seen.add(x[key]); } });
+      return out;
+    };
+    db.car = Object.assign({}, data.car, db.car);
+    for (const k of Object.keys(data.car)) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
+    db.log = byId(db.log, data.log);
+    db.trips = byId(db.trips, data.trips).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
+    db.destinations = byId(db.destinations, data.destinations);
+    db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
+    db.itvChecks = Object.assign({}, data.itvChecks, db.itvChecks);
+    (data.maint || []).forEach(m => {
+      const mine = db.maint.find(x => x.id === m.id);
+      if (!mine) db.maint.push(m);
+      else if (m.last && (!mine.last || m.last.date > mine.last.date)) mine.last = m.last;
+    });
+  }
   $('#backupImport').addEventListener('change', async e => {
     const file = e.target.files[0]; if (!file) return;
     try {
       const data = JSON.parse(await file.text());
       if (!data.car || !data.log) throw 0;
-      if (!confirm('Esto sustituye los datos actuales por los de la copia. ¿Seguir?')) return;
-      db = data; for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
+      if (confirm('¿Combinar la copia con lo que ya hay en este aparato? (recomendado: así pasas recorridos del iPhone al iPad)\n\nAceptar = combinar · Cancelar = otras opciones')) {
+        mergeData(data);
+      } else {
+        if (!confirm('¿Sustituir TODOS los datos de este aparato por los de la copia?')) return;
+        db = data; for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
+      }
       save(); render(); alert('Copia recuperada.');
     } catch { alert('Ese archivo no es una copia de esta app.'); }
     e.target.value = '';

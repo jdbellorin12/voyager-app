@@ -121,3 +121,22 @@ body.dash-on { overflow: hidden; }
   .dspeed span { font-size: min(40vw, 22vh); }
   .dgrid { grid-template-columns: 1fr 1fr 1fr; }
 }
+
+/* iPhone */
+.dspeed span.empty { font-size: min(18vw, 16vh); color: #4a5464; }
+.dtop #dGps { white-space: nowrap; }
+@media (max-width: 600px) {
+  .cards { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cards .card { padding: 12px; }
+  .big { font-size: 20px; }
+  .gauges { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .gauge .v { font-size: 26px; }
+  h2 { margin-top: 18px; }
+  .station .price { font-size: 20px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #dash { gap: 6px; }
+  .dstat { padding: 6px 10px; }
+  .dspeed small { font-size: 16px; }
+  .dbottom #dTrip { min-height: 46px; font-size: 16px; }
+}
