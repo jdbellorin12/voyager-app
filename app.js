@@ -263,7 +263,10 @@
   document.addEventListener('click', e => { const id = e.target.dataset && e.target.dataset.trip; if (id) showTripMap(id); });
 
   // ---------- Destinos frecuentes (Waze) ----------
-  const wazeQuery = q => `https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes`;
+  const wazeQuery = q => {
+    const m = String(q).match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);   // coordenadas "lat, lon"
+    return m ? `https://waze.com/ul?ll=${(+m[1]).toFixed(6)},${(+m[2]).toFixed(6)}&navigate=yes` : `https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes`;
+  };
   const wazeLL = (lat, lon) => `https://waze.com/ul?ll=${lat},${lon}&navigate=yes`;
   function destHtml(editable) {
     if (!db.destinations.length) return '<p class="hint">Añade tus destinos frecuentes para abrirlos en Waze con un toque.</p>';
