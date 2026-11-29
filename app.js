@@ -57,18 +57,26 @@
 
   function lastKm() {
     const withKm = db.log.filter(e => e.km).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.km - a.km);
-    return withKm[0] ? { km: +withKm[0].km, date: withKm[0].date } : null;
+    if (!withKm[0]) return null;
+    const e = withKm[0], m = /^l(\d{12,})$/.exec(e.id || '');
+    // Hora de la lectura: la del apunte si se sabe; si no, el final de ese día
+    const t = m ? +m[1] : new Date(e.date + 'T23:59:59').getTime();
+    return { km: +e.km, date: e.date, t };
   }
   // Km al mes: si hay reparto por meses (más en verano), se usa; si no, el ritmo fijo
   const monthKm = m => (db.car.kmByMonth && db.car.kmByMonth.length === 12 ? db.car.kmByMonth[m] : db.car.kmPerMonth) || 0;
   const kmYear = () => Array.from({ length: 12 }, (_, m) => monthKm(m)).reduce((a, b) => a + b, 0) || 18000;
+  // Km actuales = última lectura real del cuentakilómetros + km de los recorridos hechos después
+  function tripsSinceKm() {
+    const l = lastKm(); if (!l) return { km: 0, n: 0 };
+    const t = db.trips.filter(x => (x.start || 0) > l.t);
+    let km = t.reduce((a, x) => a + (+x.km || 0), 0);
+    if (trip && trip.start > l.t) km += tripKm(trip);
+    return { km, n: t.length + (trip && trip.start > l.t ? 1 : 0) };
+  }
   function estimatedKm() {
     const l = lastKm(); if (!l) return null;
-    const days = Math.max(0, daysBetween(l.date, today()));
-    let km = 0;
-    const d = new Date(l.date + 'T12:00:00');
-    for (let i = 0; i < days; i++) { d.setDate(d.getDate() + 1); km += monthKm(d.getMonth()) / 30.4; }
-    return l.km + km;
+    return l.km + tripsSinceKm().km;
   }
 
   // ---------- Pestañas ----------
@@ -650,16 +658,24 @@
     const c = db.car, l = lastKm(), est = estimatedKm();
     const itvDays = daysBetween(today(), c.itvDue);
     const insDays = daysBetween(today(), c.insuranceDue);
-    const urgent = db.maint.map(m => ({ m, s: maintStatus(m) })).filter(x => x.s.cls === 'bad').length;
-    $('#summary').innerHTML = `
+    const ms = db.maint.map(m => ({ m, s: maintStatus(m) }));
+    const urgent = ms.filter(x => x.s.cls === 'bad').length, soon = ms.filter(x => x.s.cls === 'warn' && x.m.last);
+    const since = tripsSinceKm();
+    // Solo se enseña lo que pide atención: ITV o seguro cerca, o mantenimiento pasado o a punto
+    const cards = [`
       <div class="card"><div class="label">Kilómetros</div><div class="big">${fmtKm(est)}</div>
-        <div class="hint">aprox. · última lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}</div></div>
+        <div class="hint">lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}${since.n ? ` + ${fmt1(since.km)} km de ${since.n} recorrido${since.n > 1 ? 's' : ''}` : ''}</div></div>`];
+    if (itvDays < 45) cards.push(`
       <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
-        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>
+        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>`);
+    if (insDays < 30) cards.push(`
       <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
-        <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>
-      <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : ''}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Al día'}</div>
-        <div class="hint">${db.maint.filter(m => !m.last).length} sin fecha conocida</div></div>`;
+        <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>`);
+    if (urgent || soon.length) cards.push(`
+      <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : 'warn'}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Pronto'}</div>
+        <div class="hint">${ms.filter(x => x.s.cls === 'bad' || (x.s.cls === 'warn' && x.m.last)).map(x => esc(x.m.name)).join(' · ')}</div></div>`);
+    if (cards.length === 1) cards.push(`<div class="card"><div class="label">Avisos</div><div class="big">Todo en orden</div><div class="hint">ITV, seguro y mantenimiento sin nada pendiente</div></div>`);
+    $('#summary').innerHTML = cards.join('');
   }
 
   // ---------- Pre-ITV ----------
