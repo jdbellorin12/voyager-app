@@ -161,3 +161,12 @@ body.dash-on { overflow: hidden; }
 .srcs { margin: 0; padding-left: 18px; } .srcs a { color: var(--accent); }
 .tabs button { min-width: 0; }
 @media (max-width: 400px) { .tabs button { font-size: 11px; } .tabs button span { font-size: 20px; } }
+
+/* iPhone: salpicadero ligero (sin L/100 ahora, km ni minutos) para dejar sitio al modelo 3D */
+@media (max-width: 600px) {
+  #dash .ipad-only { display: none; }
+  #dash .dgrid { gap: 8px; }
+  #dash .dstat { padding: 6px 10px; border-radius: 12px; }
+  #dash .dstat span { font-size: 24px; }
+  #dash .dstat small { font-size: 12px; line-height: 1.2; }
+}
