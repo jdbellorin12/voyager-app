@@ -92,7 +92,7 @@
   }
 
   // ---------- Panel en directo ----------
-  const LIVE = ['rpm', 'speed', 'coolant', 'load', 'map', 'intake', 'rail'];
+  const LIVE = ['rpm', 'coolant', 'load', 'map', 'intake', 'rail'];   // la velocidad del coche no es fiable en esta Voyager: se usa el GPS
   const live = {};
   let liveOn = false, unsupported = new Set();
   function renderGauges() {
@@ -117,7 +117,7 @@
       // Rápidos siempre; lentos cada 5 vueltas
       const slow = tick % 5 === 0;
       if (tick % 60 === 59) unsupported = new Set();   // volver a probar lo que no contestó
-      const keys = slow ? LIVE : ['rpm', 'speed', 'load', 'map'];
+      const keys = slow ? LIVE : ['rpm'];
       for (const k of keys) {
         if (unsupported.has(k)) continue;
         const v = await OBD.readPid(k);
@@ -313,19 +313,35 @@
   $('#dashClose').addEventListener('click', closeDash);
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
+  // km/h por cada 1.000 rpm en cada marcha (2.ª y 3.ª medidas con GPS el 29/11/2026; el resto calculadas)
+  const GEARS = [9.3, 16.2, 24.2, 34.8, 44];
+  function gearOf(speed, rpm) {
+    if (speed == null || rpm == null || speed < 5 || rpm < 600) return null;
+    const k = speed / (rpm / 1000);
+    let best = null, err = 1;
+    GEARS.forEach((g, i) => { const e = Math.abs(Math.log(k / g)); if (e < err) { err = e; best = i + 1; } });
+    return err < 0.12 ? best : null;   // si no cuadra con ninguna, está con el embrague pisado o en punto muerto
+  }
   function renderDash() {
     const d = $('#dash'); if (!d || d.hidden) return;
-    const speed = live.speed != null && OBD.isConnected() ? live.speed : gps && gps.speed != null ? gps.speed : null;
-    const speedSrc = live.speed != null && OBD.isConnected() ? 'coche' : gps && gps.speed != null ? 'GPS' : '';
+    const speed = gps && gps.speed != null ? gps.speed : null;
     $('#dSpeed').textContent = speed ?? '—';
     $('#dSpeed').classList.toggle('empty', speed == null);
-    $('#dSpeedSrc').textContent = speedSrc ? 'km/h · ' + speedSrc : 'km/h';
+    $('#dSpeedSrc').textContent = speed != null ? 'km/h · GPS' : 'km/h';
     const set = (id, v, cls) => { const el = $(id); el.textContent = v ?? '—'; el.parentElement.className = 'dstat ' + (cls || ''); };
     const ok = OBD.isConnected();
-    set('#dRpm', ok ? live.rpm : null, ok && live.rpm > 4000 ? 'warn' : '');
-    set('#dTemp', ok ? live.coolant : null, ok && live.coolant >= 105 ? 'bad' : ok && live.coolant >= 98 ? 'warn' : '');
+    const rpm = ok ? live.rpm : null;
+    set('#dRpm', rpm != null ? rpm.toLocaleString('es-ES') : null, rpm > 3500 ? 'bad' : rpm > 2500 ? 'warn' : '');
     set('#dVolt', ok && live.volt != null ? live.volt.toFixed(1).replace('.', ',') : null, ok && live.volt != null && (live.volt < 12 || live.volt > 14.8) ? 'warn' : '');
-    set('#dTurbo', ok && live.map != null ? Math.max(0, live.map - 100) : null);
+    // Marcha estimada con revoluciones y velocidad GPS (relaciones medidas en esta Voyager)
+    const g = gearOf(speed, rpm);
+    let hint = 'marcha';
+    if (g && g < 5 && rpm > 2400) hint = '↑ sube marcha';
+    else if (g && g > 1 && rpm < 1200 && speed > 15) hint = '↓ baja marcha';
+    set('#dGear', g ? g + 'ª' : null, hint !== 'marcha' ? 'warn' : '');
+    $('#dGearHint').textContent = hint;
+    const mins = trip ? (Date.now() - trip.start) / 3600000 : 0;
+    $('#dAvg').textContent = trip && mins > 0.01 ? Math.round(tripKm(trip) / mins) : '—';
     $('#dTripKm').textContent = trip ? fmt1(tripKm(trip)) : '—';
     $('#dTripMin').textContent = trip ? Math.round((Date.now() - trip.start) / 60000) : '—';
     $('#dTrip').textContent = trip ? '■ Terminar recorrido' : '● Empezar recorrido';
