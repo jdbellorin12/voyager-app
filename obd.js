@@ -188,7 +188,7 @@ const OBD = (() => {
     for (const t of order) {
       emit('status', 'Buscando cómo habla el coche (' + t.label + ')…');
       if (await tryProto(t)) {
-        ecuOk = true;
+        ecuOk = true; raw._forma = t.id;
         try { localStorage.setItem(SAVED, t.id); } catch {}
         break;
       }
