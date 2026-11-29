@@ -197,3 +197,17 @@ body.dash-on { overflow: hidden; }
 /* Intermitentes */
 .dtop .dturn { white-space: nowrap; color: #ffb43a; font-weight: 600; }
 #dashMic.on { background: #3a2a08; color: #ffb43a; border-color: #ffb43a; }
+/* Límite de velocidad, repostaje, aparcamiento y baches */
+.dspeed > span.dlimit { position: absolute; top: 10px; right: 10px; z-index: 2; width: 74px; height: 74px; margin: 0; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: #fff; color: #111; border: 8px solid #d93025; box-sizing: border-box; font-size: 30px !important; letter-spacing: -0.03em; text-shadow: none; animation: limpulse 1s ease-in-out infinite; }
+.dlimit[hidden] { display: none !important; }
+@keyframes limpulse { 50% { transform: scale(1.08); } }
+#dSpeed.over { color: #ff6b5e; }
+.fuel-ask { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 1000; width: min(560px, calc(100% - 32px)); box-sizing: border-box;
+  background: #1c2230; color: #fff; border: 1px solid #f29900; border-radius: 14px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+.fuel-ask .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.fuel-ask input { flex: 1 1 90px; min-width: 0; }
+.card.park { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.card.park b { flex: 1 1 auto; }
+.bump-map { height: 300px; border-radius: 12px; margin-top: 10px; }
+#noiseInfo .warn, #bumpInfo .warn { color: #b3261e; font-weight: 600; }

@@ -92,7 +92,7 @@
       };
       src.connect(hp); hp.connect(hp2); hp2.connect(proc);
       const mute = ctx.createGain(); mute.gain.value = 0; proc.connect(mute); mute.connect(ctx.destination);
-      Ear.proc = proc; Ear.on = true; Ear.err = '';
+      Ear.proc = proc; Ear.src = src; Ear.on = true; Ear.err = '';
       return true;
     } catch (e) {
       Ear.err = e && e.name === 'NotAllowedError' ? 'Sin permiso para el micrófono' : 'Este navegador no deja usar el micrófono';
@@ -228,7 +228,7 @@
     if (Map.at && distM(g.lat, g.lon, Map.at.lat, Map.at.lon) < 250) return;
     Map.busy = true; Map.lastT = NOW();
     try {
-      const q = `[out:json][timeout:15];way(around:450,${g.lat.toFixed(5)},${g.lon.toFixed(5)})[highway~"^(${HW})$"];(._;>;);out body;`;
+      const q = `[out:json][timeout:15];way(around:450,${g.lat.toFixed(5)},${g.lon.toFixed(5)})[highway~"^(${HW})$"];(._;>;);out body;nwr(around:450,${g.lat.toFixed(5)},${g.lon.toFixed(5)})[amenity=fuel];out center tags;`;
       const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
       mapLoad(await res.json()); Map.at = { lat: g.lat, lon: g.lon };
     } catch {} finally { Map.busy = false; }
@@ -241,11 +241,15 @@
       const ro = t.junction === 'roundabout' || t.junction === 'circular';
       let one = t.oneway === 'yes' || t.oneway === '1' ? 1 : t.oneway === '-1' ? -1 : 0;
       if (!one && (ro || hw === 'motorway' || hw === 'motorway_link')) one = t.oneway === 'no' ? 0 : 1;
-      const w = { id: e.id, n: e.nodes.filter(id => nodes[id]), hw, one, ro };
+      if (!hw) continue;
+      const w = { id: e.id, n: e.nodes.filter(id => nodes[id]), hw, one, ro,
+        ms: speedOf(t.maxspeed, hw), msF: speedOf(t['maxspeed:forward']), msB: speedOf(t['maxspeed:backward']) };
       ways.push(w);
       w.n.forEach((id, i) => (adj[id] = adj[id] || []).push([w, i]));
     }
     Map.nodes = nodes; Map.ways = ways; Map.adj = adj;
+    Map.fuel = (j.elements || []).filter(e => e.tags && e.tags.amenity === 'fuel').map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon),
+      name: [e.tags.brand, e.tags.name].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') || 'Gasolinera' })).filter(f => f.lat != null);
   }
   // Calle por la que voy: el tramo más cercano que lleva mi dirección
   function mapWhere(g) {
@@ -269,8 +273,18 @@
     return Math.hypot(px - t * bx, py - t * by);
   }
   // El próximo cruce por delante y a qué lados se puede salir de él
+  // Límite de velocidad (OpenStreetMap). Si la vía no lo tiene puesto, solo se supone en autopista/autovía.
+  function speedOf(v, hw) {
+    if (v) {
+      const z = { 'ES:urban': 50, 'ES:rural': 90, 'ES:motorway': 120, 'ES:trunk': 100, 'ES:living_street': 20, 'ES:zone30': 30, 'ES:zone20': 20 }[v];
+      if (z) return z;
+      const m = String(v).match(/^(\d+)\s*(mph)?/); if (m) return Math.round(+m[1] * (m[2] ? 1.609 : 1));
+      return null;
+    }
+    return hw === 'motorway' ? 120 : null;
+  }
   function mapAhead(g) {
-    const here = mapWhere(g); if (!here) return null;
+    const here = mapWhere(g); Map.here = here && here.d < 20 ? here : null; if (!here) return null;
     let { w, dir } = here, i = dir === 1 ? here.i + 1 : here.i, prev = dir === 1 ? here.i : here.i + 1;
     let dist = distM(g.lat, g.lon, Map.nodes[w.n[i]][0], Map.nodes[w.n[i]][1]);
     const out = { onRo: w.ro, motorway: /^(motorway|trunk)$/.test(w.hw), hw: w.hw };
@@ -562,6 +576,9 @@
   }
 
   window.VoyagerTurn = {
+    audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
+    limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },
+    fuelNear: (lat, lon, r = 45) => { let best = null; for (const f of Map.fuel || []) { const d = distM(lat, lon, f.lat, f.lon); if (d < r && (!best || d < best.d)) best = Object.assign({ d }, f); } return best; },
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
     _t: { Ear, onsetAt, rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },

@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=21">
+<link rel="stylesheet" href="styles.css?v=22">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 21;
+window.APP_V = 22;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 21;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 21</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 22</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -49,6 +49,7 @@ window.APP_V = 21;
       <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
       <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
     </div>
+    <div id="parkCard"></div>
     <div class="cards" id="summary"></div>
     <button id="dashOpen" class="primary wide-btn">🚐 Modo salpicadero</button>
     <h2>En directo</h2>
@@ -66,6 +67,10 @@ window.APP_V = 21;
     <h2>Intermitentes</h2>
     <div class="card"><div id="turnInfo"></div>
       <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca de la ruta si abriste Waze desde aquí, del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
+    </div>
+    <h2>Ruidos y baches</h2>
+    <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
+      <p class="hint">Con el salpicadero abierto: escucha el motor al ralentí (con la radio apagada sale mejor) y nota los baches si el iPhone o el iPad va sujeto.</p>
     </div>
     <h2>Recorrido</h2>
     <div class="card">
@@ -215,7 +220,7 @@ window.APP_V = 21;
     <button id="dashClose">Salir</button>
   </div>
   <div class="dmain">
-    <div class="dspeed"><div id="d3d" class="d3d"></div><span id="dSpeed">—</span><small id="dSpeedSrc">km/h</small></div>
+    <div class="dspeed"><div id="d3d" class="d3d"></div><span id="dLimit" class="dlimit" hidden></span><span id="dSpeed">—</span><small id="dSpeedSrc">km/h</small></div>
     <div class="dgrid">
       <div class="dstat"><span id="dRpm">—</span><small>rpm</small></div>
       <div class="dstat"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
@@ -247,12 +252,13 @@ window.APP_V = 21;
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=21"></script>
-<script src="obd.js?v=21"></script>
-<script src="guia.js?v=21"></script>
-<script src="app.js?v=21"></script>
-<script src="turn.js?v=21"></script>
+<script src="dtc.js?v=22"></script>
+<script src="obd.js?v=22"></script>
+<script src="guia.js?v=22"></script>
+<script src="app.js?v=22"></script>
+<script src="turn.js?v=22"></script>
+<script src="extras.js?v=22"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=21"></script>
+<script type="module" src="car3d.js?v=22"></script>
 </body>
 </html>
