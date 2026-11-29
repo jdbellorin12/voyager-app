@@ -35,6 +35,7 @@
     trips: [],
     itvChecks: {},
     destinations: [],
+    turns: [],
   };
 
   let db;
@@ -46,6 +47,8 @@
   const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
   // Ajustes de la forma del coche en 3D (car3d.js); viajan con el resto de datos al sincronizar
   window.VoyagerShape = { get: () => db.car.shape || null, set: v => { db.car.shape = v || null; save(); } };
+  // Intermitentes (turn.js): cruces y costumbres aprendidos; viajan solo con tus datos privados
+  window.VoyagerTurnStore = { turns: () => db.turns, car: () => db.car, save: () => { save(); renderTurnInfo(); } };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -550,6 +553,13 @@
   $('#dashClose').addEventListener('click', closeDash);
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
+  $('#dashMic').addEventListener('click', async () => {
+    const T = window.VoyagerTurn; if (!T) return;
+    if (T.ear().on) T.earStop();
+    else if (!await T.earStart()) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando la ruta de Waze o tu costumbre dicen que viene un giro.');
+    renderDash();
+  });
+  setInterval(() => { if (!$('#dash').hidden && window.VoyagerTurn) { const l = window.VoyagerTurn.label(), el = $('#dTurn'); if (el.textContent !== l) { el.textContent = l; el.hidden = !l; } } }, 500);
   // km/h por cada 1.000 rpm en cada marcha (2.ª y 3.ª medidas con GPS el 29/11/2026; el resto calculadas)
   const GEARS = [9.3, 16.2, 24.2, 34.8, 44];
   window.VoyagerGear = { gearOf: (s, r) => gearOf(s, r), current: () => gearSt.g };
@@ -600,6 +610,9 @@
     $('#dGps').textContent = (gps ? `GPS ±${Math.round(gps.acc)} m` : (gpsError || 'Buscando GPS…')) + (ok && live.volt != null ? ' · ' + live.volt.toFixed(1).replace('.', ',') + ' V' : '')
       + (db.maint.some(m => maintStatus(m).cls === 'bad') ? ' · ⚠ toca: ' + db.maint.filter(m => maintStatus(m).cls === 'bad').map(m => m.name.split(' ')[0].toLowerCase()).join(', ') : '');
     $('#dTripEurU').textContent = trip && trip.fuelL ? `€ recorrido (gasoil ${((trip.fuelL || 0) * price).toFixed(2).replace('.', ',')})` : '€ recorrido (todo)';
+    const TT = window.VoyagerTurn;
+    if (TT) { const l = TT.label(), el = $('#dTurn'); el.textContent = l; el.hidden = !l;
+      const ea = TT.ear(), mb = $('#dashMic'); mb.classList.toggle('on', ea.on); mb.textContent = ea.on ? (ea.hearing ? '🎧 tic-tac' : '🎧 ✓') : '🎧'; mb.title = ea.err || 'Escuchar el intermitente'; }
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
   }
@@ -818,6 +831,10 @@
     db.log = byId(db.log, data.log).filter(x => !gone.has(x.id));
     db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
+    // cruces aprendidos: de cada sitio se queda la copia con más pasadas
+    const tm = new Map((db.turns || []).map(x => [x.id, x]));
+    (data.turns || []).forEach(x => { const m = tm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) tm.set(x.id, x); });
+    db.turns = [...tm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 400);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
     db.battery = byId(db.battery, data.battery).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 120);
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
@@ -1032,8 +1049,19 @@
   $('#reportNotes').addEventListener('input', e => { try { localStorage.setItem('voyager.notes', e.target.value); } catch {} });
 
   // ---------- Pintar ----------
+  function renderTurnInfo() {
+    const el = $('#turnInfo'); if (!el) return;
+    const T = db.car.turnStats, places = (db.turns || []).filter(r => r.n >= 3).length, pct = (a, b) => b ? Math.round(a / b * 100) + ' %' : '—';
+    if (!T || !T.n) { el.innerHTML = '<p class="hint">Aún no ha aprendido nada: aprende sola al conducir con el salpicadero abierto.</p>'; return; }
+    const L = [`<b>${T.n}</b> giros vistos · <b>${places}</b> cruces por los que pasas a menudo`];
+    if (T.hn) L.push(`Pones el intermitente en el <b>${pct(T.sig, T.hn)}</b> de los giros${T.sig ? `, unos <b>${String(T.lead).replace('.', ',')} s</b> antes` : ''}`);
+    else L.push('Para saber cuándo pones el intermitente, activa 🎧 en el salpicadero.');
+    if (T.ro) L.push(`Rotondas: ${T.ro}${T.roHeard ? ` · intermitente derecho al salir en el ${pct(T.roRight, T.roHeard)} · izquierdo al entrar en el ${pct(T.roLeft, T.roHeard)}` : ''}`);
+    if (db.car.blinkPeriod) L.push(`Tu intermitente hace un ciclo cada ${String(db.car.blinkPeriod.toFixed(2)).replace('.', ',')} s`);
+    el.innerHTML = L.map(x => `<div>${x}</div>`).join('');
+  }
   function render() {
-    renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
+    renderTurnInfo(); renderSummary(); renderGauges(); renderTrip(); renderDest(); renderItv(); renderDtcHistory(); renderLibro();
   }
   render();
   renderSync();

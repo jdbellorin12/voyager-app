@@ -194,3 +194,6 @@ body.dash-on { overflow: hidden; }
   #dash .dstat span { font-size: 24px; }
   #dash .dstat small { font-size: 12px; line-height: 1.2; }
 }
+/* Intermitentes */
+.dtop .dturn { white-space: nowrap; color: #ffb43a; font-weight: 600; }
+#dashMic.on { background: #3a2a08; color: #ffb43a; border-color: #ffb43a; }
