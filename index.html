@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=17">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 15;
+window.APP_V = 17;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 15;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 15</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 17</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -211,12 +211,12 @@ window.APP_V = 15;
     <div class="dgrid">
       <div class="dstat"><span id="dRpm">—</span><small>rpm</small></div>
       <div class="dstat"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
-      <div class="dstat"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
+      <div class="dstat ipad-only"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
       <div class="dstat"><span id="dFuelAvg">—</span><small>L/100 media</small></div>
       <div class="dstat"><span id="dEurNow">—</span><small>cént/km ahora (todo)</small></div>
       <div class="dstat"><span id="dPush">—</span><small id="dPushU">€ último acelerón</small></div>
-      <div class="dstat"><span id="dTripKm">—</span><small>km recorrido</small></div>
-      <div class="dstat"><span id="dTripMin">—</span><small>min</small></div>
+      <div class="dstat ipad-only"><span id="dTripKm">—</span><small>km recorrido</small></div>
+      <div class="dstat ipad-only"><span id="dTripMin">—</span><small>min</small></div>
       <div class="dstat"><span id="dTripEur">—</span><small id="dTripEurU">€ recorrido</small></div>
     </div>
   </div>
@@ -239,11 +239,11 @@ window.APP_V = 15;
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=15"></script>
-<script src="obd.js?v=15"></script>
-<script src="guia.js?v=15"></script>
-<script src="app.js?v=15"></script>
+<script src="dtc.js?v=17"></script>
+<script src="obd.js?v=17"></script>
+<script src="guia.js?v=17"></script>
+<script src="app.js?v=17"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=15"></script>
+<script type="module" src="car3d.js?v=17"></script>
 </body>
 </html>

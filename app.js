@@ -396,7 +396,7 @@
     $('#dSpeed').textContent = speed ?? '—';
     $('#dSpeed').classList.toggle('empty', speed == null);
     $('#dSpeedSrc').textContent = speed != null ? 'km/h · GPS' : 'km/h';
-    const set = (id, v, cls) => { const el = $(id); el.textContent = v ?? '—'; el.parentElement.className = 'dstat ' + (cls || ''); };
+    const set = (id, v, cls) => { const el = $(id); el.textContent = v ?? '—'; el.parentElement.classList.remove('warn', 'bad'); if (cls) el.parentElement.classList.add(cls); };
     const ok = OBD.isConnected();
     const rpm = ok ? live.rpm : null;
     set('#dRpm', rpm != null ? rpm.toLocaleString('es-ES') : null, rpm > 3500 ? 'bad' : rpm > 2500 ? 'warn' : '');
