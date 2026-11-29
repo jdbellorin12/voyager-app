@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=27">
+<link rel="stylesheet" href="styles.css?v=28">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 27;
+window.APP_V = 28;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 27;
   <div>
     <h1>Grand Voyager</h1>
     <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 25</p>
+    <p class="sub" style="font-size:11px;opacity:.6">Versión 28</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -115,6 +115,18 @@ window.APP_V = 27;
 
   <!-- AVERÍAS -->
   <section id="tab-dtc" class="tab">
+    <h2>Vigilante de averías</h2>
+    <div class="card">
+      <p class="hint">Para pillar el chivato de los calentadores (la espiral) cuando parpadea: con el OBD conectado, la app mira sola si el coche apunta una avería y, en cuanto sale, guarda la hora, el sitio y cómo iba el motor, y te avisa con un pitido y en voz alta. Si ves el chivato, pulsa el botón: así queda apuntado aunque el coche no dé código.</p>
+      <div id="vigState"></div>
+      <div class="row">
+        <button id="vigSaw" class="primary">🔶 Lo veo encendido ahora</button>
+        <button id="vigDeep">Probar lectura a fondo</button>
+      </div>
+      <div id="vigDeepResult"><p class="hint">La lectura a fondo pregunta a la centralita en su propio idioma, que a veces enseña averías que la lectura normal no ve. Pruébala una vez con el motor en marcha: si funciona, el vigilante la usa también.</p></div>
+      <h3>Lo que se ha pillado</h3>
+      <div id="vigEvents"></div>
+    </div>
     <div class="card">
       <div class="row">
         <button id="dtcRead" class="primary">Leer averías</button>
@@ -228,6 +240,8 @@ window.APP_V = 27;
     <span class="dspacer"></span>
     <span id="dTurn" class="dsmall dturn" hidden></span>
     <span id="dMark" class="dsmall dmark" hidden></span>
+    <span id="dAlert" class="dsmall dalert" hidden></span>
+    <button id="dashSaw" title="Apuntar que ves el chivato de los calentadores">🔶 Chivato</button>
     <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
     <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
@@ -268,15 +282,15 @@ window.APP_V = 27;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=27"></script>
-<script src="obd.js?v=27"></script>
-<script src="guia.js?v=27"></script>
-<script src="vlog.js?v=27"></script>
-<script src="app.js?v=27"></script>
-<script src="turn.js?v=27"></script>
-<script src="extras.js?v=27"></script>
-<script src="trends.js?v=27"></script>
+<script src="dtc.js?v=28"></script>
+<script src="obd.js?v=28"></script>
+<script src="guia.js?v=28"></script>
+<script src="vlog.js?v=28"></script>
+<script src="app.js?v=28"></script>
+<script src="turn.js?v=28"></script>
+<script src="extras.js?v=28"></script>
+<script src="trends.js?v=28"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=27"></script>
+<script type="module" src="car3d.js?v=28"></script>
 </body>
 </html>

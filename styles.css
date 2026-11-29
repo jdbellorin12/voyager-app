@@ -246,3 +246,10 @@ body.dash-on { overflow: hidden; }
 .tcard .tspark { flex: 0 0 auto; }
 .tcard .tph { margin-top: 6px; font-weight: 600; }
 .tcard .tph.ok { color: var(--ok); } .tcard .tph.warn { color: var(--warn); } .tcard .tph.bad { color: var(--bad); }
+
+/* Vigilante de averías */
+#dash .dalert { color: #ff5a4a; font-weight: 700; }
+.tabs button.alert { color: #ff5a4a; }
+.tabs button.alert span { animation: vigblink 1s steps(2) infinite; }
+@keyframes vigblink { 50% { opacity: .2; } }
+.vigev .link { margin-top: 4px; }
