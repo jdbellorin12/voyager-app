@@ -108,16 +108,38 @@ function prepareCar(root) {
   root.updateMatrixWorld(true);
 }
 
-// Techo: negro brillante con las cuatro estrías que se ven en tus fotos
-function roofTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#16181c'; g.fillRect(0, 0, 256, 512);
-  for (const x of [100, 115, 141, 156]) {
-    g.fillStyle = '#0b0c0e'; g.fillRect(x - 3, 30, 6, 470);
-    g.fillStyle = 'rgba(255,255,255,0.10)'; g.fillRect(x + 3, 30, 2, 470);
+// Parte de arriba: dónde van los pilares y los cristales, medidos en tus fotos de perfil (metros a lo largo del coche)
+const UP = { aBelt: -1.15, aRoof: -0.78, b: [-0.28, -0.19], c: [0.68, 0.75], d: 1.56, uSide: 0.133, uRoof: 0.36 };
+const zToY = (z, H) => (z + 2.6) / 4.9 * H;
+// Dos dibujos: el color y el "acabado" (verde = rugosidad, azul = metal), para que el cristal brille y la chapa no tanto
+function upperTextures() {
+  const W = 256, H = 1024;
+  const col = document.createElement('canvas'), fin = document.createElement('canvas');
+  col.width = fin.width = W; col.height = fin.height = H;
+  const c = col.getContext('2d'), f = fin.getContext('2d');
+  const GLASS = '#4a525c', PAINT = '#111316', gF = 'rgb(0,8,250)', pF = 'rgb(0,95,40)';
+  const fill = (x0, y0, x1, y1, color, fc) => { c.fillStyle = color; c.fillRect(x0, y0, x1 - x0, y1 - y0); f.fillStyle = fc; f.fillRect(x0, y0, x1 - x0, y1 - y0); };
+  // Todo chapa negra de base (techo y marcos)
+  fill(0, 0, W, H, PAINT, pF);
+  const yA = u => { const t = Math.min(u, UP.uRoof) / UP.uRoof; return zToY(UP.aBelt + (UP.aRoof - UP.aBelt) * t, H); };
+  for (let x = 0; x < W; x++) {
+    const u = Math.min(x / W, 1 - x / W);            // los dos lados son iguales
+    const ya = yA(u);
+    // Parabrisas: todo lo que queda por delante del pilar A
+    fill(x, 0, x + 1, ya - 6, GLASS, gF);
+    // Ventanillas laterales: entre la cintura y el marco de arriba
+    if (u < UP.uSide) {
+      fill(x, ya + 8, x + 1, zToY(UP.b[0], H), GLASS, gF);
+      fill(x, zToY(UP.b[1], H), x + 1, zToY(UP.c[0], H), GLASS, gF);
+      fill(x, zToY(UP.c[1], H), x + 1, zToY(UP.d, H), GLASS, gF);
+    }
   }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  // Estrías del techo (cuatro, como en las fotos)
+  for (const u of [0.43, 0.47, 0.53, 0.57]) { c.fillStyle = '#08090b'; c.fillRect(u * W - 1.5, zToY(-0.6, H), 3, zToY(1.75, H) - zToY(-0.6, H));
+    c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(u * W + 1.5, zToY(-0.6, H), 1, zToY(1.75, H) - zToY(-0.6, H)); }
+  const t1 = new THREE.CanvasTexture(col), t2 = new THREE.CanvasTexture(fin);
+  t1.colorSpace = THREE.SRGBColorSpace; t1.anisotropy = t2.anisotropy = 4;
+  return [t1, t2];
 }
 
 // Faros y pilotos medidos en el escaneo (metros; el morro mira hacia -Z)
@@ -179,7 +201,14 @@ function buildCap(car) {
   // Suavizado a lo largo del coche
   const smooth = (arr, r) => arr.map((x, j) => { if (x == null) return null; let s = 0, n = 0;
     for (let k = -r; k <= r; k++) { const y = arr[j + k]; if (y != null) { s += y; n++; } } return s / n; });
-  H = smooth(H, 3); W = smooth(W, 3);
+  W = smooth(smooth(W, 4), 4);
+  // Techo recto como el de verdad (altura medida en el escaneo) y parabrisas inclinado como en las fotos
+  const mid = []; H.forEach((h, j) => { const z = Z0 + (j + 0.5) * DZ; if (h != null && z > 0 && z < 1.5) mid.push(h); });
+  const roofH = Math.min(1.68, pct(mid, 0.7) || 1.62), zBase = -1.5, zTop = UP.aRoof + 0.05;
+  H = H.map((h, j) => { if (h == null) return null; const z = Z0 + (j + 0.5) * DZ;
+    if (z >= zTop) return roofH - 0.012 - Math.max(0, (z - 1.45) / 0.37) ** 2 * 0.09;
+    if (z <= zBase) return null;
+    const t = (z - zBase) / (zTop - zBase); return YB + (roofH - YB) * Math.sin(t * Math.PI / 2) ** 0.8 - 0.012; });
   const rows = [];
   // Hasta donde empieza el portón: la luna trasera del escaneo está bien y se queda
   for (let j = 0; j < NZ; j++) if (H[j] != null && W[j] != null && H[j] > YB + 0.12 && Z0 + (j + 0.5) * DZ < 1.82) rows.push(j);
@@ -193,35 +222,38 @@ function buildCap(car) {
     pts.push([wt, h - r], [w * 0.93, YB + (h - YB) * 0.5], [w, YB]);
     return pts;
   };
-  const P = prof(1, 2).length, roofFrom = 3, roofTo = P - 4;   // puntos que son techo
-  const glass = { pos: [], idx: [] }, roof = { pos: [], uv: [], idx: [] };
+  const P = prof(1, 2).length;
+  const glass = { pos: [], uv: [], idx: [] };
   rows.forEach((j, r) => {
     const z = Z0 + (j + 0.5) * DZ, w = W[j] + 0.012, h = H[j] + 0.012, pts = prof(w, h);
     pts.forEach(([x, y], k) => {
-      glass.pos.push(x, y, z);
-      roof.pos.push(x, y + 0.002, z); roof.uv.push(k / (P - 1), 1 - (z + 2.6) / 4.9);
+      glass.pos.push(x, y, z); glass.uv.push(k / (P - 1), 1 - (z + 2.6) / 4.9);
     });
     if (r === 0 || rows[r - 1] !== j - 1) return;
     const a0 = (r - 1) * P, b0 = r * P;
     for (let k = 0; k < P - 1; k++) {
       const quad = [a0 + k, b0 + k, a0 + k + 1, a0 + k + 1, b0 + k, b0 + k + 1];
-      (k >= roofFrom && k < roofTo ? roof : glass).idx.push(...quad);
+      glass.idx.push(...quad);
     }
   });
   const mk = (d, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3));
     if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2)); g.setIndex(d.idx); g.computeVertexNormals(); return g; };
   // Barras del techo
   const rails = [[], []];
-  rows.forEach(j => { const z = Z0 + (j + 0.5) * DZ; if (z < -1.0 || z > 1.9) return;
-    const x = (W[j] + 0.012) * 0.86 - 0.1, y = H[j] + 0.04;
+  rows.forEach(j => { const z = Z0 + (j + 0.5) * DZ; if (z < -0.3 || z > 1.5) return;
+    const x = (W[j] + 0.012) * 0.86 - 0.07, y = H[j] + 0.03;
     rails[0].push(new THREE.Vector3(-x, y, z)); rails[1].push(new THREE.Vector3(x, y, z)); });
+  // Gomas de la cintura (tapan la unión con la chapa)
+  const belts = [[], []];
+  rows.forEach(j => { const z = Z0 + (j + 0.5) * DZ, x = W[j] + 0.012;
+    belts[0].push(new THREE.Vector3(-x, YB + 0.005, z)); belts[1].push(new THREE.Vector3(x, YB + 0.005, z)); });
   // Cierre trasero (luna de atrás), por detrás queda la luna real del escaneo
   const last = rows.length - 1, base = last * P, cz = glass.pos.length / 3;
   let cx = 0, cy = 0; for (let k = 0; k < P; k++) { cx += glass.pos[(base + k) * 3]; cy += glass.pos[(base + k) * 3 + 1]; }
-  glass.pos.push(cx / P, cy / P, glass.pos[base * 3 + 2]);
+  glass.pos.push(cx / P, cy / P, glass.pos[base * 3 + 2]); glass.uv.push(0.5, 1 - (glass.pos[base * 3 + 2] + 2.6) / 4.9);
   for (let k = 0; k < P - 1; k++) glass.idx.push(base + k, cz, base + k + 1);
   const zFront = Z0 + (rows[0] + 0.5) * DZ, zBack = Z0 + (rows[last] + 0.5) * DZ;
-  return { glass: mk(glass), roof: mk(roof, true), rails, zFront, zBack, yb: YB };
+  return { upper: mk(glass, true), rails, belts, zFront, zBack, yb: YB };
 }
 
 class View {
@@ -326,11 +358,13 @@ class View {
       // Techo y cristales que el escaneo no recogió: se rellenan con una tapa oscura que sigue la forma del coche
       if (!g.userData.cap) g.userData.cap = buildCap(car);
       const cap = g.userData.cap;
-      const glassMat = new THREE.MeshStandardMaterial({ color: 0x30363e, roughness: 0.07, metalness: 0.9, side: THREE.DoubleSide });
-      const roofMat = new THREE.MeshStandardMaterial({ map: this.roofTex || (this.roofTex = roofTexture()), roughness: 0.28, metalness: 0.25, side: THREE.DoubleSide });
-      this.scene.add(new THREE.Mesh(cap.glass, glassMat), new THREE.Mesh(cap.roof, roofMat)); this.carMats.push(glassMat, roofMat);
+      const [tc, tf] = this.upperTex || (this.upperTex = upperTextures());
+      const upMat = new THREE.MeshStandardMaterial({ map: tc, roughnessMap: tf, metalnessMap: tf, roughness: 1, metalness: 1, side: THREE.DoubleSide });
+      this.scene.add(new THREE.Mesh(cap.upper, upMat)); this.carMats.push(upMat);
       const railMat = new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.35, metalness: 0.3 });
-      cap.rails.forEach(pts => { if (pts.length > 3) this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.022, 8), railMat)); });
+      cap.rails.forEach(pts => { if (pts.length > 3) this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.02, 8), railMat)); });
+      const rubber = new THREE.MeshStandardMaterial({ color: 0x08090a, roughness: 0.7 });
+      cap.belts.forEach(pts => { if (pts.length > 3) this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.016, 6), rubber)); });
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ color: 0x08090b }));
       floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.45, 0.15); this.scene.add(floor);
       this.applyWeather(wxInfo());
