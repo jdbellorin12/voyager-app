@@ -1,0 +1,9 @@
+{
+  "name": "Voyager",
+  "short_name": "Voyager",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#14181f",
+  "theme_color": "#14181f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

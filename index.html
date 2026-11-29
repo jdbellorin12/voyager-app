@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Voyager">
+<meta name="theme-color" content="#14181f">
+<title>Voyager</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Grand Voyager</h1>
+    <p class="sub" id="carSub">2.5 CRD</p>
+  </div>
+  <button id="btConnect" class="bt">Conectar OBD</button>
+</header>
+<div id="btStatus" class="status" hidden></div>
+
+<main>
+  <!-- PANEL -->
+  <section id="tab-panel" class="tab active">
+    <div class="cards" id="summary"></div>
+    <h2>En directo</h2>
+    <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
+    <div class="gauges" id="gauges"></div>
+    <h2>Recorrido</h2>
+    <div class="card">
+      <div id="tripInfo" class="trip">Sin recorrido en marcha.</div>
+      <div class="row">
+        <button id="tripStart" class="primary">Empezar recorrido</button>
+        <button id="tripStop" hidden>Terminar</button>
+      </div>
+      <p class="hint">La distancia se calcula con la velocidad del OBD. Sin adaptador, puedes apuntar los km a mano en el Libro.</p>
+    </div>
+  </section>
+
+  <!-- PRE-ITV -->
+  <section id="tab-itv" class="tab">
+    <div class="card" id="itvInfo"></div>
+    <h2>Comprobación con el OBD</h2>
+    <div class="card">
+      <button id="itvScan" class="primary">Hacer comprobación</button>
+      <div id="itvResult"></div>
+    </div>
+    <h2>Repaso a mano</h2>
+    <div class="card"><ul class="checklist" id="itvList"></ul>
+      <button id="itvReset" class="link">Desmarcar todo</button></div>
+  </section>
+
+  <!-- AVERÍAS -->
+  <section id="tab-dtc" class="tab">
+    <div class="card">
+      <div class="row">
+        <button id="dtcRead" class="primary">Leer averías</button>
+        <button id="dtcClear" class="danger">Borrar averías</button>
+      </div>
+      <div id="dtcResult"><p class="hint">Con el motor en marcha o el contacto puesto.</p></div>
+    </div>
+    <h2>Buscar un código</h2>
+    <div class="card">
+      <div class="row"><input id="dtcInput" placeholder="Ej.: P0401" autocapitalize="characters"><button id="dtcLookup">Buscar</button></div>
+      <div id="dtcLookupResult"></div>
+    </div>
+    <h2>Averías vistas antes</h2>
+    <div class="card" id="dtcHistory"></div>
+  </section>
+
+  <!-- LIBRO -->
+  <section id="tab-libro" class="tab">
+    <h2>Mantenimiento</h2>
+    <div class="card" id="maint"></div>
+    <h2>Apuntar</h2>
+    <div class="card">
+      <form id="entryForm" class="form">
+        <label>Tipo
+          <select name="type">
+            <option value="repostaje">Repostaje</option>
+            <option value="km">Lectura de km</option>
+            <option value="mantenimiento">Mantenimiento</option>
+            <option value="reparacion">Reparación</option>
+            <option value="otro">Otro</option>
+          </select></label>
+        <label>Fecha <input type="date" name="date" required></label>
+        <label>Km del cuadro <input type="number" name="km" inputmode="numeric" min="0"></label>
+        <label data-for="repostaje">Litros <input type="number" name="liters" step="0.01" inputmode="decimal"></label>
+        <label data-for="repostaje">Gasolinera <input name="station" placeholder="Carrefour, Alcampo…"></label>
+        <label data-for="mantenimiento">Qué se ha hecho
+          <select name="maintId" id="maintSelect"></select></label>
+        <label>Importe (€) <input type="number" name="cost" step="0.01" inputmode="decimal"></label>
+        <label class="wide">Notas <input name="notes"></label>
+        <button class="primary wide" type="submit">Guardar</button>
+      </form>
+    </div>
+    <h2>Historial</h2>
+    <div class="card" id="log"></div>
+    <div class="row">
+      <button id="csvExport">Exportar CSV</button>
+      <button id="backupExport">Copia de seguridad</button>
+      <label class="button">Recuperar copia<input type="file" id="backupImport" accept=".json,application/json" hidden></label>
+    </div>
+  </section>
+
+  <!-- GASOLINERAS -->
+  <section id="tab-gas" class="tab">
+    <div class="card">
+      <div class="row">
+        <button id="gasFind" class="primary">Buscar gasoil cerca</button>
+        <select id="gasRadius"><option value="5">5 km</option><option value="10" selected>10 km</option><option value="25">25 km</option><option value="50">50 km</option></select>
+      </div>
+      <p class="hint">Precios oficiales del Ministerio. Ya descuenta tu −8 % de Carrefour y −1 cént. de Alcampo.</p>
+    </div>
+    <div id="gasResult"></div>
+  </section>
+
+  <!-- INFORME -->
+  <section id="tab-informe" class="tab">
+    <div class="card">
+      <label class="block">Qué le notas al coche (para Javi)
+        <textarea id="reportNotes" rows="4" placeholder="Ruidos, humo, tirones, testigos encendidos…"></textarea></label>
+      <div class="row">
+        <button id="reportMake" class="primary">Preparar informe</button>
+        <button id="reportShare">Enviar / compartir</button>
+        <button id="reportCopy">Copiar</button>
+      </div>
+    </div>
+    <pre class="card report" id="reportText"></pre>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-tab="panel" class="active"><span>🚐</span>Panel</button>
+  <button data-tab="itv"><span>✅</span>Pre-ITV</button>
+  <button data-tab="dtc"><span>⚠️</span>Averías</button>
+  <button data-tab="libro"><span>📒</span>Libro</button>
+  <button data-tab="gas"><span>⛽</span>Gasoil</button>
+  <button data-tab="informe"><span>🔧</span>Javi</button>
+</nav>
+
+<dialog id="btHelp">
+  <h3>Este navegador no puede usar Bluetooth</h3>
+  <p>En el iPad, Safari y Chrome no dejan que una web hable con el adaptador OBD.</p>
+  <ol>
+    <li>Instala <b>Bluefy – Web BLE Browser</b> (gratis en la App Store).</li>
+    <li>Abre esta misma dirección dentro de Bluefy.</li>
+    <li>Enchufa el adaptador, pon el contacto y pulsa «Conectar OBD».</li>
+  </ol>
+  <p>El resto de la app (libro, gasolineras, informe) funciona en cualquier navegador.</p>
+  <form method="dialog"><button class="primary">Entendido</button></form>
+</dialog>
+
+<script src="dtc.js"></script>
+<script src="obd.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

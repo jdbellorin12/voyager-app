@@ -1,0 +1,480 @@
+// App del Chrysler Grand Voyager 2.5 CRD
+(() => {
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtKm = n => n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString('es-ES') + ' km';
+  const fmtEur = n => n == null || isNaN(n) ? '' : Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+  const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+  const addMonths = (d, m) => { const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + m); return x.toISOString().slice(0, 10); };
+
+  // ---------- Datos ----------
+  const KEY = 'voyager.v1';
+  const DEFAULTS = {
+    car: {
+      model: 'Chrysler Grand Voyager 2.5 CRD LX', plate: '', fuel: 'Diésel turbo',
+      year: 2002, firstReg: '2005-07-10', tank: 75, kmPerMonth: 1580,
+      itvDue: '2027-01-07', insurer: '', insuranceDue: '2027-02-28',
+      opacityLimit: 3.0,
+    },
+    maint: [
+      { id: 'aceite', name: 'Aceite y filtro de aceite', km: 10000, months: 12, last: null },
+      { id: 'gasoil', name: 'Filtro de gasoil', km: 20000, months: 24, last: null },
+      { id: 'aire', name: 'Filtro de aire', km: 20000, months: 24, last: null },
+      { id: 'habitaculo', name: 'Filtro de habitáculo', km: 20000, months: 12, last: null },
+      { id: 'frenos', name: 'Líquido de frenos', km: null, months: 24, last: null },
+      { id: 'anticongelante', name: 'Anticongelante', km: null, months: 48, last: null },
+      { id: 'distribucion', name: 'Correa de distribución', km: null, months: null, last: null, note: 'Preguntar a Javi el intervalo y cuándo se cambió.' },
+    ],
+    log: [
+    ],
+    dtcHistory: [],
+    trips: [],
+    itvChecks: {},
+  };
+
+  let db;
+  try { db = JSON.parse(localStorage.getItem(KEY)) || null; } catch { db = null; }
+  if (!db) db = structuredClone(DEFAULTS);
+  // Rellenar campos nuevos si la copia guardada es antigua
+  for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} };
+
+  function lastKm() {
+    const withKm = db.log.filter(e => e.km).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.km - a.km);
+    return withKm[0] ? { km: +withKm[0].km, date: withKm[0].date } : null;
+  }
+  function estimatedKm() {
+    const l = lastKm(); if (!l) return null;
+    const days = Math.max(0, daysBetween(l.date, today()));
+    return l.km + days * (db.car.kmPerMonth / 30.4);
+  }
+
+  // ---------- Pestañas ----------
+  $$('.tabs button').forEach(b => b.addEventListener('click', () => {
+    $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+    $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
+    try { localStorage.setItem('voyager.tab', b.dataset.tab); } catch {}
+    window.scrollTo(0, 0);
+    render();
+  }));
+  try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
+
+  // ---------- Bluetooth ----------
+  const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.textContent = msg || ''; };
+  OBD.on((ev, data) => {
+    if (ev === 'status') status(data);
+    if (ev === 'connected') { status(''); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
+    if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); status('Adaptador desconectado.'); }
+  });
+  $('#btConnect').addEventListener('click', async () => {
+    if (OBD.isConnected()) { if (confirm('¿Desconectar el adaptador?')) OBD.disconnect(); return; }
+    if (!OBD.supported()) { $('#btHelp').showModal(); return; }
+    try { await OBD.connect(); }
+    catch (e) {
+      if (e && e.name === 'NotFoundError') { status(''); return; } // canceló la ventana
+      status(e.message === 'NO_CHAR'
+        ? 'Ese aparato no parece un adaptador OBD. Prueba a elegir otro de la lista.'
+        : 'No se pudo conectar. Comprueba que el adaptador tiene luz y el contacto está puesto.');
+    }
+  });
+  async function needObd() {
+    if (OBD.isConnected()) return true;
+    if (!OBD.supported()) { $('#btHelp').showModal(); return false; }
+    status('Primero pulsa «Conectar OBD».');
+    return false;
+  }
+
+  // ---------- Panel en directo ----------
+  const LIVE = ['rpm', 'speed', 'coolant', 'load', 'map', 'intake', 'rail'];
+  const live = {};
+  let liveOn = false, unsupported = new Set();
+  function renderGauges() {
+    const keys = LIVE.filter(k => !unsupported.has(k));
+    const g = keys.map(k => {
+      const p = OBD.PIDS[k], v = live[k];
+      let cls = '';
+      if (k === 'coolant' && v != null) cls = v >= 105 ? 'bad' : v >= 98 ? 'warn' : '';
+      return `<div class="gauge ${cls}"><div class="label">${p.label}</div><span class="v">${v ?? '—'}</span><span class="u">${p.unit}</span></div>`;
+    });
+    const volt = live.volt;
+    g.push(`<div class="gauge ${volt != null && (volt < 12 || volt > 14.8) ? 'warn' : ''}"><div class="label">Batería</div><span class="v">${volt != null ? volt.toFixed(1).replace('.', ',') : '—'}</span><span class="u">V</span></div>`);
+    $('#gauges').innerHTML = g.join('');
+    $('#liveHint').hidden = OBD.isConnected();
+  }
+  async function startLive() {
+    if (liveOn) return; liveOn = true; unsupported = new Set();
+    const misses = {};
+    let tick = 0;
+    while (liveOn && OBD.isConnected()) {
+      // Rápidos siempre; lentos cada 5 vueltas
+      const slow = tick % 5 === 0;
+      const keys = slow ? LIVE : ['rpm', 'speed', 'load', 'map'];
+      for (const k of keys) {
+        if (unsupported.has(k)) continue;
+        const v = await OBD.readPid(k);
+        if (v == null) { misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3) unsupported.add(k); }
+        else { misses[k] = 0; live[k] = v; }
+      }
+      if (slow) live.volt = await OBD.readVoltage();
+      tripTick();
+      renderGauges();
+      tick++;
+      await new Promise(r => setTimeout(r, 300));
+    }
+    liveOn = false;
+  }
+  function stopLive() { liveOn = false; renderGauges(); }
+
+  // ---------- Recorridos ----------
+  let trip = null;
+  function tripTick() {
+    if (!trip) return;
+    const now = Date.now();
+    const v = live.speed;
+    if (v != null && trip.lastT) trip.dist += v * (now - trip.lastT) / 3600000;
+    trip.lastT = now;
+    if (v != null) { trip.maxSpeed = Math.max(trip.maxSpeed, v); }
+    if (live.coolant != null) trip.maxTemp = Math.max(trip.maxTemp, live.coolant);
+    renderTrip();
+  }
+  function renderTrip() {
+    if (!trip) { $('#tripInfo').textContent = 'Sin recorrido en marcha.'; $('#tripStart').hidden = false; $('#tripStop').hidden = true; return; }
+    const mins = Math.round((Date.now() - trip.start) / 60000);
+    $('#tripInfo').innerHTML = `<b>${trip.dist.toFixed(1).replace('.', ',')} km</b> · ${mins} min · máx. ${trip.maxSpeed} km/h · motor hasta ${trip.maxTemp > -99 ? trip.maxTemp + ' °C' : '—'}`;
+    $('#tripStart').hidden = true; $('#tripStop').hidden = false;
+  }
+  $('#tripStart').addEventListener('click', async () => {
+    if (!(await needObd())) return;
+    trip = { start: Date.now(), lastT: null, dist: 0, maxSpeed: 0, maxTemp: -99 };
+    renderTrip();
+  });
+  $('#tripStop').addEventListener('click', () => {
+    if (!trip) return;
+    const mins = Math.round((Date.now() - trip.start) / 60000);
+    const km = Math.round(trip.dist * 10) / 10;
+    db.trips.unshift({ date: today(), km, mins, maxSpeed: trip.maxSpeed, maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null });
+    db.trips = db.trips.slice(0, 100);
+    const l = lastKm();
+    if (l && km > 0) db.log.push({ id: 'l' + Date.now(), type: 'recorrido', date: today(), km: Math.round(estimatedKm()), notes: `Recorrido de ${km.toString().replace('.', ',')} km (${mins} min). Km estimados.` });
+    save(); trip = null; renderTrip(); render();
+  });
+
+  // ---------- Resumen ----------
+  function maintStatus(m) {
+    const now = estimatedKm();
+    if (!m.last) return { text: m.note || 'Sin dato: ¿cuándo se hizo por última vez?', cls: 'warn', sort: 1 };
+    const parts = []; let cls = 'ok', sort = 3;
+    if (m.km && m.last.km != null && now != null) {
+      const left = m.last.km + m.km - now;
+      parts.push(left <= 0 ? `pasado ${fmtKm(-left)}` : `faltan ${fmtKm(left)}`);
+      if (left <= 0) { cls = 'bad'; sort = 0; } else if (left < 1500 && cls !== 'bad') { cls = 'warn'; sort = Math.min(sort, 2); }
+    }
+    if (m.months) {
+      const due = addMonths(m.last.date, m.months), d = daysBetween(today(), due);
+      parts.push(d < 0 ? `caducado hace ${-d} días` : `antes del ${fmtDate(due)}`);
+      if (d < 0) { cls = 'bad'; sort = 0; } else if (d < 45 && cls !== 'bad') { cls = 'warn'; sort = Math.min(sort, 2); }
+    }
+    return { text: `Hecho ${fmtDate(m.last.date)}${m.last.km ? ' a ' + fmtKm(m.last.km) : ''} · ${parts.join(' · ')}`, cls, sort };
+  }
+
+  function renderSummary() {
+    $('#carSub').textContent = ['2.5 CRD', db.car.plate].filter(Boolean).join(' · ');
+    const c = db.car, l = lastKm(), est = estimatedKm();
+    const itvDays = daysBetween(today(), c.itvDue);
+    const insDays = daysBetween(today(), c.insuranceDue);
+    const urgent = db.maint.map(m => ({ m, s: maintStatus(m) })).filter(x => x.s.cls === 'bad').length;
+    $('#summary').innerHTML = `
+      <div class="card"><div class="label">Kilómetros</div><div class="big">${fmtKm(est)}</div>
+        <div class="hint">aprox. · última lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}</div></div>
+      <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
+        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>
+      <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
+        <div class="hint">vence ${fmtDate(c.insuranceDue)}</div></div>
+      <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : ''}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Al día'}</div>
+        <div class="hint">${db.maint.filter(m => !m.last).length} sin fecha conocida</div></div>`;
+  }
+
+  // ---------- Pre-ITV ----------
+  const ITV_ITEMS = [
+    ['brake', 'Testigo BRAKE apagado con el freno de mano quitado', 'En la foto del 21/11 estaba encendido. Si sigue, mirar el nivel del líquido de frenos.'],
+    ['testigos', 'Ningún testigo encendido con el motor en marcha', 'Motor, ABS, airbag, aceite, batería.'],
+    ['luces', 'Todas las luces funcionan', 'Cruce, largas, antiniebla, intermitentes, freno (las 3), marcha atrás, matrícula.'],
+    ['neumaticos', 'Neumáticos con más de 1,6 mm y sin cortes', 'También el de repuesto. Misma medida en cada eje.'],
+    ['frenos', 'Frenos sin ruidos y el coche no se va a un lado', ''],
+    ['freno_mano', 'El freno de mano sujeta en cuesta', ''],
+    ['humos', 'Sin humo negro al acelerar a fondo en parado', `Prueba de opacidad: límite orientativo ${DEFAULTS.car.opacityLimit.toFixed(1).replace('.', ',')} m⁻¹. Llevar el motor caliente y haber hecho un viaje por autovía antes.`],
+    ['fugas', 'Sin fugas de aceite, gasoil o agua debajo', ''],
+    ['escape', 'Escape sin agujeros ni ruidos', ''],
+    ['parabrisas', 'Parabrisas sin grietas en la zona del conductor y escobillas bien', 'Y líquido limpiaparabrisas lleno.'],
+    ['claxon', 'El claxon funciona', ''],
+    ['cinturones', 'Cinturones abrochan y recogen bien', 'Todas las plazas.'],
+    ['chaleco', 'Chalecos y triángulos / baliza V16 en el coche', 'Desde 2026 la baliza V16 conectada sustituye a los triángulos.'],
+    ['papeles', 'Llevar permiso de circulación, ficha técnica y seguro', 'Y el informe de la ITV anterior.'],
+  ];
+  function renderItv() {
+    const c = db.car, d = daysBetween(today(), c.itvDue);
+    const from = addMonths(c.itvDue, -1);
+    $('#itvInfo').innerHTML = `<div class="label">Fecha límite</div>
+      <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(c.itvDue)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
+      <p class="hint">Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.</p>`;
+    $('#itvList').innerHTML = ITV_ITEMS.map(([id, t, h]) => `<li><label><input type="checkbox" data-id="${id}" ${db.itvChecks[id] ? 'checked' : ''}><span>${esc(t)}${h ? `<small>${esc(h)}</small>` : ''}</span></label></li>`).join('');
+  }
+  $('#itvList').addEventListener('change', e => { const id = e.target.dataset.id; if (id) { db.itvChecks[id] = e.target.checked; save(); } });
+  $('#itvReset').addEventListener('click', () => { db.itvChecks = {}; save(); renderItv(); });
+
+  let lastScan = null;
+  $('#itvScan').addEventListener('click', async () => {
+    if (!(await needObd())) return;
+    const out = $('#itvResult'); out.innerHTML = '<p class="hint">Comprobando… (unos segundos)</p>';
+    const mil = await OBD.readMil();
+    let codes = { stored: [], pending: [] };
+    try { codes = await OBD.readDtcs(); } catch {}
+    const ready = await OBD.readReadiness();
+    const volt = await OBD.readVoltage();
+    const temp = await OBD.readPid('coolant');
+    lastScan = { date: today(), mil, codes, ready, volt, temp };
+    recordDtcs(codes);
+    const notReady = (ready || []).filter(m => !m.ready);
+    const okAll = mil && !mil.on && !codes.stored.length && !notReady.length;
+    const items = [];
+    items.push(mil == null ? `<li class="warn">No se pudo leer el testigo de avería.</li>`
+      : mil.on ? `<li class="bad">Testigo de avería del motor ENCENDIDO. En la ITV es defecto grave.</li>`
+      : `<li class="ok">Testigo de avería del motor apagado.</li>`);
+    items.push(codes.stored.length ? `<li class="bad">${codes.stored.length} avería(s) guardada(s): ${codes.stored.join(', ')}. Mira la pestaña Averías.</li>` : `<li class="ok">Sin averías guardadas.</li>`);
+    if (codes.pending.length) items.push(`<li class="warn">Averías en observación: ${codes.pending.join(', ')}.</li>`);
+    if (ready == null) items.push(`<li class="warn">El coche no informa de los autodiagnósticos (normal en algunos diésel de esta época).</li>`);
+    else if (notReady.length) items.push(`<li class="warn">Autodiagnósticos sin terminar: ${notReady.map(m => m.name).join(', ')}. Si se han borrado averías hace poco, conduce unos días (ciudad y carretera) antes de la ITV.</li>`);
+    else items.push(`<li class="ok">Autodiagnósticos completos.</li>`);
+    if (volt != null) items.push(`<li class="${volt < 12.2 ? 'warn' : 'ok'}">Batería: ${volt.toFixed(1).replace('.', ',')} V ${volt < 12.2 ? '(baja con el motor parado; revisar)' : ''}</li>`);
+    if (temp != null) items.push(`<li class="${temp < 70 ? 'warn' : 'ok'}">Motor a ${temp} °C ${temp < 70 ? '(para la prueba de humos conviene llegar caliente)' : ''}</li>`);
+    out.innerHTML = `<h3 class="${okAll ? 'ok' : 'warn'}" style="margin-top:14px">${okAll ? 'Todo bien para la ITV por la parte del OBD' : 'Hay cosas que revisar'}</h3><ul>${items.join('')}</ul>`;
+  });
+
+  // ---------- Averías ----------
+  function recordDtcs(codes) {
+    const all = [...codes.stored, ...codes.pending];
+    all.forEach(code => {
+      const ex = db.dtcHistory.find(h => h.code === code);
+      if (ex) { ex.last = today(); ex.times = (ex.times || 1) + 1; }
+      else db.dtcHistory.unshift({ code, first: today(), last: today(), times: 1 });
+    });
+    save();
+  }
+  const dtcHtml = (code, extra = '') => {
+    const d = DTC.describe(code);
+    return `<div class="dtc"><b>${esc(d.code)}</b><span class="pill ${d.level}">${{ alta: 'Importante', media: 'Revisar', baja: 'Leve' }[d.level]}</span>${extra}
+      <div>${esc(d.title)}</div><div class="hint">${esc(d.advice)}</div></div>`;
+  };
+  $('#dtcRead').addEventListener('click', async () => {
+    if (!(await needObd())) return;
+    const out = $('#dtcResult'); out.innerHTML = '<p class="hint">Leyendo…</p>';
+    try {
+      const codes = await OBD.readDtcs();
+      recordDtcs(codes);
+      lastScan = Object.assign(lastScan || {}, { date: today(), codes });
+      if (!codes.stored.length && !codes.pending.length) out.innerHTML = '<p class="ok"><b>No hay averías guardadas en el motor.</b></p><p class="hint">Este adaptador solo ve el motor (y a veces el cambio). Airbag o ABS necesitan equipo de taller.</p>';
+      else out.innerHTML = codes.stored.map(c => dtcHtml(c)).join('') + codes.pending.map(c => dtcHtml(c, ' <span class="pill">En observación</span>')).join('');
+      renderDtcHistory();
+    } catch { out.innerHTML = '<p class="bad">No respondió el coche. Pon el contacto y vuelve a probar.</p>'; }
+  });
+  $('#dtcClear').addEventListener('click', async () => {
+    if (!(await needObd())) return;
+    if (!confirm('Borrar averías apaga el testigo, pero no arregla nada. Además, la ITV puede notar que se han borrado hace poco. ¿Borrar de todas formas? (Mejor hacerlo con el motor parado y el contacto puesto)')) return;
+    try {
+      const ok = await OBD.clearDtcs();
+      $('#dtcResult').innerHTML = ok ? '<p class="ok">Averías borradas. Si vuelven a salir, el problema sigue ahí.</p>' : '<p class="warn">El coche no confirmó el borrado.</p>';
+    } catch { $('#dtcResult').innerHTML = '<p class="bad">No respondió el coche.</p>'; }
+  });
+  const lookup = () => { const v = $('#dtcInput').value.trim(); $('#dtcLookupResult').innerHTML = v ? dtcHtml(v) : ''; };
+  $('#dtcLookup').addEventListener('click', lookup);
+  $('#dtcInput').addEventListener('keydown', e => { if (e.key === 'Enter') lookup(); });
+  function renderDtcHistory() {
+    $('#dtcHistory').innerHTML = db.dtcHistory.length
+      ? db.dtcHistory.map(h => dtcHtml(h.code, ` <span class="hint">visto ${h.times} vez/veces · último ${fmtDate(h.last)}</span>`)).join('')
+      : '<p class="hint">Todavía no se ha leído ninguna avería.</p>';
+  }
+
+  // ---------- Libro ----------
+  const TYPE_LABEL = { compra: 'Compra', repostaje: 'Repostaje', km: 'Km', mantenimiento: 'Mantenimiento', reparacion: 'Reparación', recorrido: 'Recorrido', otro: 'Otro' };
+  const form = $('#entryForm');
+  function syncForm() {
+    const t = form.type.value;
+    form.querySelectorAll('[data-for]').forEach(l => l.hidden = l.dataset.for !== t);
+  }
+  form.type.addEventListener('change', syncForm);
+  $('#maintSelect').innerHTML = db.maint.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
+  form.date.value = today();
+  syncForm();
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const entry = { id: 'l' + Date.now(), type: f.type, date: f.date, km: f.km ? +f.km : null, cost: f.cost ? +f.cost : null, notes: f.notes || '' };
+    if (f.type === 'repostaje') { entry.liters = f.liters ? +f.liters : null; entry.station = f.station || ''; }
+    if (f.type === 'mantenimiento') {
+      const m = db.maint.find(x => x.id === f.maintId);
+      entry.maintId = f.maintId; entry.notes = (m ? m.name : '') + (f.notes ? ' · ' + f.notes : '');
+      if (m && (!m.last || m.last.date <= f.date)) m.last = { date: f.date, km: entry.km };
+    }
+    db.log.push(entry); save();
+    form.reset(); form.date.value = today(); syncForm();
+    render();
+  });
+  function consumption() {
+    const r = db.log.filter(e => e.type === 'repostaje' && e.km && e.liters).sort((a, b) => a.km - b.km);
+    if (r.length < 2) return null;
+    const km = r[r.length - 1].km - r[0].km, l = r.slice(1).reduce((s, e) => s + e.liters, 0);
+    return km > 0 ? l / km * 100 : null;
+  }
+  function renderLibro() {
+    $('#maint').innerHTML = `<table>${db.maint.map(m => {
+      const s = maintStatus(m);
+      const every = [m.km ? fmtKm(m.km) : '', m.months ? m.months + ' meses' : ''].filter(Boolean).join(' / ');
+      return `<tr><td><b>${esc(m.name)}</b><div class="hint">${every ? 'cada ' + every : ''}</div></td><td class="${s.cls}">${esc(s.text)}</td></tr>`;
+    }).join('')}</table><p class="hint">Intervalos orientativos: confírmalos con Javi. Para marcar uno como hecho, apúntalo abajo como «Mantenimiento».</p>`;
+    const rows = [...db.log].sort((a, b) => a.date < b.date ? 1 : -1);
+    const cons = consumption();
+    const fuelCost = db.log.filter(e => e.type === 'repostaje' && e.cost).reduce((s, e) => s + e.cost, 0);
+    $('#log').innerHTML = (cons ? `<p><b>Consumo medio:</b> ${cons.toFixed(1).replace('.', ',')} L/100 km · gastado en gasoil: ${fmtEur(fuelCost)}</p>` : '<p class="hint">Apunta dos repostajes con los km para ver el consumo medio.</p>')
+      + `<table><tr><th>Fecha</th><th>Qué</th><th class="num">Km</th><th class="num">€</th><th></th></tr>${rows.map(e => `
+      <tr><td>${fmtDate(e.date)}</td><td><b>${TYPE_LABEL[e.type] || e.type}</b>${e.liters ? ` · ${String(e.liters).replace('.', ',')} L` : ''}${e.station ? ' · ' + esc(e.station) : ''}<div class="hint">${esc(e.notes)}</div></td>
+      <td class="num">${e.km ? Math.round(e.km).toLocaleString('es-ES') : ''}</td><td class="num">${fmtEur(e.cost)}</td>
+      <td><button class="del" data-del="${e.id}" title="Borrar">✕</button></td></tr>`).join('')}</table>`;
+  }
+  $('#log').addEventListener('click', e => {
+    const id = e.target.dataset.del; if (!id) return;
+    if (!confirm('¿Borrar esta anotación?')) return;
+    db.log = db.log.filter(x => x.id !== id); save(); render();
+  });
+  function download(name, text, type) {
+    const blob = new Blob([text], { type });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  $('#csvExport').addEventListener('click', () => {
+    const head = ['fecha', 'tipo', 'km', 'litros', 'gasolinera', 'importe_eur', 'notas'];
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [...db.log].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [e.date, TYPE_LABEL[e.type] || e.type, e.km ?? '', e.liters ?? '', e.station ?? '', e.cost ?? '', e.notes ?? ''].map(q).join(';'));
+    download(`voyager_libro_${today()}.csv`, '﻿' + [head.join(';'), ...lines].join('\r\n'), 'text/csv');
+  });
+  $('#backupExport').addEventListener('click', () => download(`voyager_copia_${today()}.json`, JSON.stringify(db, null, 2), 'application/json'));
+  $('#backupImport').addEventListener('change', async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data.car || !data.log) throw 0;
+      if (!confirm('Esto sustituye los datos actuales por los de la copia. ¿Seguir?')) return;
+      db = data; for (const k of Object.keys(DEFAULTS)) if (db[k] == null) db[k] = structuredClone(DEFAULTS[k]);
+      save(); render(); alert('Copia recuperada.');
+    } catch { alert('Ese archivo no es una copia de esta app.'); }
+    e.target.value = '';
+  });
+
+  // ---------- Gasolineras ----------
+  const API = 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+  let gasCache = null;
+  const num = s => s ? parseFloat(String(s).replace(',', '.')) : NaN;
+  function distKm(a, b, c, d) {
+    const R = 6371, r = x => x * Math.PI / 180;
+    const h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function discount(name, price) {
+    const n = (name || '').toUpperCase();
+    if (n.includes('CARREFOUR')) return { price: price * 0.92, why: 'Club Carrefour −8 %' };
+    if (n.includes('ALCAMPO')) return { price: price - 0.01, why: 'Alcampo −1 cént.' };
+    return { price, why: '' };
+  }
+  $('#gasFind').addEventListener('click', async () => {
+    const out = $('#gasResult');
+    out.innerHTML = '<div class="card"><p class="hint">Buscando tu ubicación…</p></div>';
+    let pos;
+    try {
+      pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }));
+    } catch { out.innerHTML = '<div class="card"><p class="bad">No tengo permiso para saber dónde estás. Actívalo en Ajustes › Privacidad › Localización.</p></div>'; return; }
+    const { latitude: lat, longitude: lon } = pos.coords;
+    try {
+      if (!gasCache || Date.now() - gasCache.t > 30 * 60000) {
+        out.innerHTML = '<div class="card"><p class="hint">Descargando precios del Ministerio… (la primera vez tarda unos segundos)</p></div>';
+        const r = await fetch(API, { headers: { Accept: 'application/json' } });
+        if (!r.ok) throw new Error('HTTP');
+        const j = await r.json();
+        gasCache = { t: Date.now(), list: j.ListaEESSPrecio || [], fecha: j.Fecha };
+      }
+      const radius = +$('#gasRadius').value;
+      const list = gasCache.list.map(s => {
+        const p = num(s['Precio Gasoleo A']);
+        const d = distKm(lat, lon, num(s['Latitud']), num(s['Longitud (WGS84)']));
+        const disc = discount(s['Rótulo'], p);
+        return { name: s['Rótulo'], addr: s['Dirección'], town: s['Municipio'], hours: s['Horario'], p, d, final: disc.price, why: disc.why, lat: num(s['Latitud']), lon: num(s['Longitud (WGS84)']) };
+      }).filter(s => !isNaN(s.p) && s.d <= radius).sort((a, b) => a.final - b.final).slice(0, 15);
+      if (!list.length) { out.innerHTML = `<div class="card"><p>No hay gasolineras con gasoil a menos de ${radius} km. Prueba con más distancia.</p></div>`; return; }
+      const full = db.car.tank;
+      out.innerHTML = `<p class="hint">Precios del ${esc(gasCache.fecha || '')}. Ordenadas por precio final (con tus descuentos).</p>` + list.map((s, i) => `
+        <div class="card station"><div><b>${i === 0 ? '🏆 ' : ''}${esc(s.name)}</b><div class="hint">${esc(s.addr)}, ${esc(s.town)} · a ${s.d.toFixed(1).replace('.', ',')} km</div>
+          <div class="hint">${esc(s.hours)}</div>
+          <a href="https://maps.apple.com/?daddr=${s.lat},${s.lon}" target="_blank" rel="noopener">Cómo llegar</a></div>
+        <div class="price">${s.final.toFixed(3).replace('.', ',')} €<small>${s.why ? esc(s.why) + ' · antes ' + s.p.toFixed(3).replace('.', ',') : 'gasóleo A'}</small>
+          <small>Lleno (~${full} L): ${fmtEur(s.final * full)}</small></div></div>`).join('');
+    } catch {
+      out.innerHTML = `<div class="card"><p class="bad">No se pudieron descargar los precios.</p><p class="hint">Puede ser la cobertura. También puedes mirarlos en <a href="https://geoportalgasolineras.es" target="_blank" rel="noopener">geoportalgasolineras.es</a>.</p></div>`;
+    }
+  });
+
+  // ---------- Informe para Javi ----------
+  function makeReport() {
+    const c = db.car, l = lastKm();
+    const L = [];
+    L.push(`INFORME DEL COCHE · ${fmtDate(today())}`);
+    L.push([c.model, c.plate, c.fuel].filter(Boolean).join(' · '));
+    L.push(`Km: ${fmtKm(l?.km)} (lectura del ${fmtDate(l?.date)}), ahora aprox. ${fmtKm(estimatedKm())}`);
+    L.push(`ITV hasta: ${fmtDate(c.itvDue)}`);
+    L.push('');
+    const notes = $('#reportNotes').value.trim();
+    if (notes) { L.push('LO QUE LE NOTO:'); L.push(notes); L.push(''); }
+    if (lastScan) {
+      L.push(`LECTURA OBD (${fmtDate(lastScan.date)}):`);
+      if (lastScan.mil) L.push(`- Testigo de avería: ${lastScan.mil.on ? 'ENCENDIDO' : 'apagado'}`);
+      const cs = lastScan.codes || { stored: [], pending: [] };
+      if (!cs.stored.length && !cs.pending.length) L.push('- Sin códigos de avería');
+      cs.stored.forEach(code => L.push(`- ${code}: ${DTC.describe(code).title}`));
+      cs.pending.forEach(code => L.push(`- ${code} (en observación): ${DTC.describe(code).title}`));
+      if (lastScan.volt) L.push(`- Batería: ${lastScan.volt.toFixed(1).replace('.', ',')} V`);
+      L.push('');
+    } else if (db.dtcHistory.length) {
+      L.push('CÓDIGOS VISTOS ANTES:');
+      db.dtcHistory.slice(0, 10).forEach(h => L.push(`- ${h.code} (${fmtDate(h.last)}): ${DTC.describe(h.code).title}`));
+      L.push('');
+    }
+    L.push('MANTENIMIENTO:');
+    db.maint.forEach(m => L.push(`- ${m.name}: ${maintStatus(m).text}`));
+    L.push('');
+    const rep = db.log.filter(e => ['reparacion', 'mantenimiento'].includes(e.type)).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8);
+    if (rep.length) { L.push('ÚLTIMOS TRABAJOS:'); rep.forEach(e => L.push(`- ${fmtDate(e.date)}${e.km ? ' · ' + fmtKm(e.km) : ''}: ${e.notes}${e.cost ? ' (' + fmtEur(e.cost) + ')' : ''}`)); L.push(''); }
+    L.push('PREGUNTAS:');
+    L.push('- ¿Cada cuánto toca la correa de distribución y cuándo se cambió?');
+    L.push('- ¿Qué valor de opacidad trae la placa del fabricante?');
+    L.push('- Testigo BRAKE encendido en noviembre: ¿líquido de frenos?');
+    return L.join('\n');
+  }
+  $('#reportMake').addEventListener('click', () => { $('#reportText').textContent = makeReport(); });
+  $('#reportShare').addEventListener('click', async () => {
+    const text = $('#reportText').textContent || makeReport(); $('#reportText').textContent = text;
+    if (navigator.share) { try { await navigator.share({ title: 'Informe Voyager', text }); } catch {} }
+    else { await navigator.clipboard?.writeText(text); alert('Copiado. Pégalo en WhatsApp para Javi.'); }
+  });
+  $('#reportCopy').addEventListener('click', async () => {
+    const text = $('#reportText').textContent || makeReport(); $('#reportText').textContent = text;
+    try { await navigator.clipboard.writeText(text); status('Informe copiado.'); setTimeout(() => status(''), 2000); } catch { alert('No se pudo copiar.'); }
+  });
+  $('#reportNotes').value = (() => { try { return localStorage.getItem('voyager.notes') || ''; } catch { return ''; } })();
+  $('#reportNotes').addEventListener('input', e => { try { localStorage.setItem('voyager.notes', e.target.value); } catch {} });
+
+  // ---------- Pintar ----------
+  function render() {
+    renderSummary(); renderGauges(); renderTrip(); renderItv(); renderDtcHistory(); renderLibro();
+  }
+  render();
+})();
