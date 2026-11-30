@@ -182,7 +182,7 @@
       gpsError = '';
       gps = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: p.timestamp, ms: c.speed != null && c.speed >= 0 ? c.speed : null,
         speed: c.speed != null && c.speed >= 0 ? Math.round(c.speed * 3.6) : null,
-        heading: c.heading != null && !isNaN(c.heading) ? c.heading : null, alt: c.altitude != null ? c.altitude : null, altAcc: c.altitudeAccuracy };
+        heading: c.heading != null && !isNaN(c.heading) && c.heading >= 0 ? c.heading : null, alt: c.altitude != null ? c.altitude : null, altAcc: c.altitudeAccuracy };
       onGps();
       window.dispatchEvent(new CustomEvent('voyager-gps', { detail: gps }));
     }, err => {
@@ -445,13 +445,23 @@
     return t.gpsDist || t.obdDist;
   }
 
-  function startTrip() {
-    trip = { start: Date.now(), lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false, st: newStats() };
+  // Un «recorrido» en el que el coche no se ha movido (pruebas en casa) no se guarda
+  const tripMoved = t => Math.max(t.gpsDist || 0, t.obdDist || 0) >= 0.3 || Math.max(t.maxSpeed || 0, ...(t.pts || []).map(p => p[3] ?? 0)) >= 15;
+  let tripNote = '';
+  function startTrip(auto) {
+    tripNote = '';
+    trip = { start: Date.now(), auto: auto === true, lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false, st: newStats() };
     persistTrip(); startGps(); renderTrip(); renderDash();
   }
   function stopTrip() {
     if (!trip) return;
     if (bat.run) batterySave(true);
+    if (!tripMoved(trip)) {
+      tripNote = 'El último recorrido no se ha guardado: el coche no se movió (parecía una prueba).';
+      trip = null; persistTrip(); if ($('#dash').hidden) stopGps(); render();
+      window.dispatchEvent(new Event('voyager-trip-end'));
+      return;
+    }
     const mins = Math.max(1, Math.round((Date.now() - trip.start) / 60000));
     let pts = trip.pts;
     if (pts.length > 500) { const step = pts.length / 500; pts = Array.from({ length: 500 }, (_, i) => trip.pts[Math.floor(i * step)]); pts.push(trip.pts[trip.pts.length - 1]); }
@@ -483,7 +493,7 @@
   function renderTrip() {
     const info = $('#tripInfo');
     if (!trip) {
-      info.textContent = 'Sin recorrido en marcha.';
+      info.textContent = 'Sin recorrido en marcha.' + (tripNote ? ' ' + tripNote : '');
       $('#tripStart').hidden = false; $('#tripStop').hidden = true;
     } else {
       const mins = Math.round((Date.now() - trip.start) / 60000);
@@ -500,7 +510,7 @@
       <td>${t.pts && t.pts.length > 1 ? `<button class="link" data-trip="${t.id}">Ver mapa</button>` : ''}</td></tr>`).join('')}</table>`
       : '<p class="hint">Aún no hay recorridos guardados.</p>';
   }
-  $('#tripStart').addEventListener('click', startTrip);
+  $('#tripStart').addEventListener('click', () => startTrip());
   $('#tripStop').addEventListener('click', stopTrip);
   if (trip) startGps();
 
@@ -567,11 +577,14 @@
   document.addEventListener('visibilitychange', () => { if (!$('#dash').hidden) keepAwake(); });
   function openDash() {
     $('#dash').hidden = false; document.body.classList.add('dash-on');
-    keepAwake(); startGps(); renderDash(); applyNight();
+    keepAwake(); startGps();
+    if (!trip) startTrip(true);   // al abrir el salpicadero el recorrido empieza solo
+    renderDash(); applyNight();
     // el micrófono para el intermitente se enciende solo (este toque sirve de permiso al navegador)
     const T = window.VoyagerTurn; if (T && T.earWanted()) T.earStart().then(renderDash);
   }
   function closeDash() {
+    if (trip && trip.auto && !tripMoved(trip)) stopTrip();   // abierto y cerrado sin moverse: no era un viaje
     $('#dash').hidden = true; document.body.classList.remove('dash-on');
     try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
     if (!trip) stopGps();
@@ -714,6 +727,7 @@
 
   $('#dashOpen').addEventListener('click', openDash);
   $('#dashClose').addEventListener('click', closeDash);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dash').hidden) closeDash(); });
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   $('#dashMic').addEventListener('click', async () => {

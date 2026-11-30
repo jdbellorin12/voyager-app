@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=27';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=29';
 import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
@@ -65,9 +65,23 @@ function askPosition() {
 }
 
 // ---------------------------------------------------------------- Velocidad (viene del GPS de la app)
-let target = 0, lastGpsT = 0;
+let target = 0, lastGpsT = 0, prevFix = null;
+// Despacio, el iPad muchas veces no da la velocidad (sale vacía) y antes se quedaba con la última que tuvo:
+// si ibas a 15 km/h al entrar al parking, para la app seguías a 15 y la marcha atrás no se miraba nunca.
+// Ahora, sin velocidad, se calcula con lo que se ha movido entre dos posiciones.
+function fillSpeed(g) {
+  const t = g.t || Date.now(), p = prevFix; prevFix = { lat: g.lat, lon: g.lon, t, acc: g.acc };
+  if (g.ms != null || g.speed != null) return g;
+  let ms = 0;
+  if (p && t > p.t) {
+    const d = km(p, g) * 1000, dt = (t - p.t) / 1000, noise = Math.max(3, ((g.acc || 10) + (p.acc || 10)) / 4);
+    ms = dt < 10 && d > noise ? d / dt : 0;
+  }
+  return Object.assign({}, g, { ms, speed: Math.round(ms * 3.6) });
+}
 window.addEventListener('voyager-gps', e => {
-  const g = e.detail; if (!g) return;
+  let g = e.detail; if (!g) return;
+  g = fillSpeed(g);
   lastPos = { lat: g.lat, lon: g.lon };
   target = g.speed != null ? g.speed : 0; lastGpsT = Date.now();
   brakeFromGps(g);
@@ -85,6 +99,15 @@ window.addEventListener('voyager-gps', e => {
 // Al pararse después de frenar se quedan encendidas, como al esperar en un semáforo.
 const Brake = { until: 0, hold: false, gpsAcc: 0, gpsAccT: 0, ms: 0, prev: null, rpm: null,
   fwd: null, fwdN: 0, a: [0, 0, 0], motionAsked: false };
+// Lo aprendido de cómo va puesto el iPad (hacia dónde es «adelante» y la brújula) se recuerda entre viajes:
+// antes se perdía al cerrar la app y, al salir de un parking recién abierta, no sabía nada.
+const SENSE_KEY = 'voyager.sense';
+try { const k = JSON.parse(localStorage.getItem(SENSE_KEY)); if (k && Date.now() - k.t < 30 * 864e5) { if (k.fwd) { Brake.fwd = k.fwd; Brake.fwdN = 9; } } } catch {}
+let senseSaveT = 0;
+function senseSave() {
+  if (Date.now() - senseSaveT < 20000) return; senseSaveT = Date.now();
+  try { localStorage.setItem(SENSE_KEY, JSON.stringify({ t: Date.now(), fwd: Brake.fwdN >= 8 ? Brake.fwd : null, off: Rev.offN >= 5 ? Rev.offset : null })); } catch {}
+}
 const brakeHit = ms => { Brake.until = Math.max(Brake.until, Date.now() + ms); };
 export const brakeOn = () => Date.now() < Brake.until || Brake.hold;
 function brakeFromGps(g) {
@@ -128,6 +151,7 @@ function onMotion(e) {
     const s = Math.sign(Brake.gpsAcc) / mag, f = Brake.fwd || [0, 0, 0];
     Brake.fwd = f.map((c, i) => c * 0.9 + v[i] * s * 0.1); Brake.fwdN++;
     const n = Math.hypot(...Brake.fwd) || 1; Brake.fwd = Brake.fwd.map(c => c / n);
+    if (Brake.fwdN >= 8) senseSave();
   }
   if (Brake.fwd && Brake.fwdN > 8 && Brake.ms > 2) {
     const along = v[0] * Brake.fwd[0] + v[1] * Brake.fwd[1] + v[2] * Brake.fwd[2];
@@ -143,8 +167,51 @@ function onMotion(e) {
 //     parado mira hacia dónde empuja el coche el primer segundo: si es hacia atrás, marcha atrás.
 //  2) Brújula + GPS: compara hacia dónde mira el coche (brújula) con hacia dónde se mueve (GPS).
 //     Si van en sentidos contrarios, vas marcha atrás.
+//  3) GPS solo (no necesita nada aprendido): recuerda hacia dónde miraba el coche al pararse (yendo hacia
+//     delante) y, al volver a moverse, si se aleja hacia el lado contrario es marcha atrás. Lo de «hacia
+//     dónde mira» se guarda al aparcar, así funciona también al abrir la app en el parking.
 // Se apaga al ir hacia delante, al pasar de 12 km/h o tras 20 s parado.
-const Rev = { on: false, decided: true, v: 0, lastT: 0, stopT: 0, compass: null, offset: null, offN: 0, votes: 0 };
+const Rev = { on: false, decided: true, v: 0, lastT: 0, stopT: 0, compass: null, offset: null, offN: 0, votes: 0,
+  face: null, anchor: null, fvotes: 0 };
+const FACE_KEY = 'voyager.face';
+try { const k = JSON.parse(localStorage.getItem(SENSE_KEY)); if (k && k.off != null && Date.now() - k.t < 30 * 864e5) { Rev.offset = k.off; Rev.offN = 5; } } catch {}
+function bearing(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r),
+    x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function faceSave(g) { try { localStorage.setItem(FACE_KEY, JSON.stringify({ lat: g.lat, lon: g.lon, face: Rev.face, t: Date.now() })); } catch {} }
+function faceFromGps(g) {
+  const ms = Brake.ms, here = { lat: g.lat, lon: g.lon };
+  // Al principio (app recién abierta), si estás donde aparcaste, ya sabe hacia dónde mira el coche
+  if (Rev.face == null && !Rev.faceTried) {
+    Rev.faceTried = true;
+    try { const k = JSON.parse(localStorage.getItem(FACE_KEY)); if (k && Date.now() - k.t < 14 * 864e5 && km(k, here) * 1000 < 30) Rev.face = k.face; } catch {}
+  }
+  const mov = g.heading != null && ms > 1.2 ? g.heading : null;   // rumbo del GPS = hacia dónde te mueves
+  // Rápido (> 15 km/h) siempre es hacia delante: el coche mira hacia donde va
+  if (mov != null && ms > 15 / 3.6) { Rev.face = mov; Rev.anchor = null; Rev.fvotes = 0; return; }
+  if (ms < 0.4) {   // parado: punto de partida para ver hacia dónde sale
+    if (!Rev.anchor || km(Rev.anchor, here) * 1000 > 4) Rev.anchor = { lat: g.lat, lon: g.lon, acc: g.acc || 10 };
+    if (Rev.face != null) faceSave(g);
+    return;
+  }
+  if (Rev.face == null) return;
+  // Moviéndose despacio: comparar hacia dónde se aleja con hacia dónde mira el coche
+  let dir = mov;
+  if (dir == null && Rev.anchor) {
+    const d = km(Rev.anchor, here) * 1000;
+    if (d > Math.max(4, ((g.acc || 10) + Rev.anchor.acc) / 3)) dir = bearing(Rev.anchor, here);
+  }
+  if (dir == null) return;
+  const rel = Math.abs(angDiff(dir, Rev.face));
+  Rev.fvotes = rel > 130 ? Math.min(3, Math.max(Rev.fvotes, 0) + 1) : rel < 50 ? Math.max(-3, Math.min(Rev.fvotes, 0) - 1) : Rev.fvotes;
+  if (Rev.fvotes >= 2) setRev(true, 'gps');
+  else if (Rev.fvotes <= -2) setRev(false, 'gps');
+  // El coche sigue mirando al revés de por donde va si vas marcha atrás
+  Rev.face = Rev.on ? (dir + 180) % 360 : rel < 50 ? dir : Rev.face;
+  if (Rev.anchor && km(Rev.anchor, here) * 1000 > 6) Rev.anchor = { lat: g.lat, lon: g.lon, acc: g.acc || 10 };
+}
 export const reverseOn = () => Rev.on;
 const setRev = (on, why) => { if (Rev.on !== on) { Rev.on = on; Rev.why = why; } };
 function revFromMotion(v, ts) {
@@ -168,11 +235,12 @@ function revFromGps(g) {
     if (now - Rev.stopT > 1200) { Rev.decided = false; Rev.v = 0; }
     if (now - Rev.stopT > 20000) setRev(false, 'parado');
   } else Rev.stopT = 0;
-  if (ms > 12 / 3.6) { setRev(false, 'rápido'); Rev.decided = true; }
+  if (ms > 12 / 3.6) { setRev(false, 'rápido'); Rev.decided = true; Rev.fvotes = 0; }
+  faceFromGps(g);
   // Brújula: aprender la diferencia entre la brújula y el rumbo del GPS yendo hacia delante (> 20 km/h)
   if (Rev.compass == null || g.heading == null) return;
   const d = angDiff(g.heading, Rev.compass);
-  if (ms > 20 / 3.6) { Rev.offset = Rev.offset == null ? d : Rev.offset + angDiff(d, Rev.offset) * 0.1; Rev.offN++; return; }
+  if (ms > 20 / 3.6) { Rev.offset = Rev.offset == null ? d : Rev.offset + angDiff(d, Rev.offset) * 0.1; Rev.offN++; if (Rev.offN >= 5) senseSave(); return; }
   if (Rev.offN < 5 || ms < 1.5 / 3.6) return;
   const rel = Math.abs(angDiff(d, Rev.offset));
   Rev.votes = rel > 135 ? Math.min(3, Math.max(Rev.votes, 0) + 1) : rel < 45 ? Math.max(-3, Math.min(Rev.votes, 0) - 1) : Rev.votes;
@@ -193,12 +261,12 @@ function startMotion() {
     DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') goO(); }).catch(() => {});
   else goO();
 }
-document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen')) startMotion(); }, true);
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen, #tripStart, #dTrip')) startMotion(); }, true);
 
 // ---------------------------------------------------------------- Tipo de vía (OpenStreetMap)
 // Pregunta como mucho cada 15 s y solo si te has movido más de 80 m. Cambia de escenario cuando
 // dos respuestas seguidas coinciden (así un cruce no lo hace saltar).
-const Road = { kind: 'carretera', env: { setting: 'campo', land: null }, name: '', town: '', lastQ: 0, lastPos: null, pending: null, busy: false, seen: {} };
+const Road = { kind: 'carretera', env: { setting: 'campo', land: null }, name: '', town: '', lastQ: 0, lastPos: null, pending: null, busy: false, seen: {}, first: true, lastFix: null };
 function distM(a, b) { const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) * k / 2), y = (b.lat - a.lat) * k; return Math.hypot(x, y) * 6371000; }
 const keyOf = (kind, env) => kind + '|' + (env.setting || '') + '|' + (env.land || '');
 const LAND_NAMES = { cereal: 'cereal', olivar: 'olivar', vinedo: 'viñedo', pinar: 'pinar', dehesa: 'dehesa', agua: 'junto al agua', costa: 'costa' };
@@ -218,22 +286,27 @@ function spawnFeatures(list) {
 }
 async function roadFromGps(g) {
   const now = Date.now(), here = { lat: g.lat, lon: g.lon };
+  Road.lastFix = { lat: g.lat, lon: g.lon, acc: g.acc, alt: g.alt };
   if (Road.busy || now - Road.lastQ < 15000 || (Road.lastPos && distM(Road.lastPos, here) < 80 && Road.pending == null)) return;
   if (g.acc != null && g.acc > 60) return;
   Road.busy = true; Road.lastQ = now; Road.lastPos = here;
   try {
-    const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow() });
+    const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow(), ms: Brake.ms });
     const kind = r.kind || (Brake.ms > 26 ? 'autovia' : null), env = { setting: r.setting, land: r.land };
     spawnFeatures(r.features);
     const k = kind && keyOf(kind, env);
-    if (kind && (k === Road.pending || Road.pending === undefined)) setRoad(kind, r.name, env, r.town);
+    // La primera respuesta (al arrancar) se pone ya: parado en un parking no hay una segunda posición que la confirme
+    if (kind && (k === Road.pending || Road.first)) { Road.first = false; setRoad(kind, r.name, env, r.town); }
     else if (k === keyOf(Road.kind, Road.env)) setRoad(kind, r.name, env, r.town);
     Road.pending = !kind || k === keyOf(Road.kind, Road.env) ? null : k;
     if (Road.pending) Road.lastQ = now - 9000;     // confirmar pronto
   } catch (e) {
+    Road.lastQ = now - 7000; Road.lastPos = null;   // el mapa no contestó: volver a preguntar en unos segundos
     if (Brake.ms > 26) setRoad('autovia', '');      // sin conexión: a más de 95 km/h, autovía
   } finally { Road.busy = false; }
 }
+// Parado, el iPad apenas manda posiciones: se vuelve a mirar el mapa con la última (para confirmar o reintentar)
+setInterval(() => { const f = Road.lastFix; if (f && (Road.pending != null || Road.lastPos == null)) roadFromGps(f); }, 5000);
 // Cuesta: altitud del GPS en los últimos ~300 m (la usa el escenario de puerto de montaña)
 const altHist = [];
 window.addEventListener('voyager-gps', e => { const g = e.detail; if (!g || g.alt == null || (g.altAcc != null && g.altAcc > 15)) return;
