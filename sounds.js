@@ -122,7 +122,7 @@
     const P = prints(); if (!P) return null;
     let best = null, second = 0;
     for (const [k, p] of Object.entries(P)) {
-      if (!KINDS[k] || p.n < 8) continue;
+      if (!KINDS[k] || k === 'mano' || p.n < 8) continue;   // el freno de mano se reconoce por su ritmo, no por la huella
       const s = cos(v, p.v);
       if (!best || s > best.s) { second = best ? best.s : second; best = { k, s }; } else second = Math.max(second, s);
     }
@@ -131,12 +131,13 @@
   function learn(k, v) {
     const P = prints(); if (!P) return;
     const p = P[k] || (P[k] = { n: 0, v: v.map(() => 0) });
-    const w = 1 / Math.min(p.n + 1, 50);                     // media que sigue aprendiendo poco a poco
+    const w = p.guided ? 1 / 50 : 1 / Math.min(p.n + 1, 50);   // lo enseñado a mano pesa más que lo adivinado                     // media que sigue aprendiendo poco a poco
     p.v = norm(p.v.map((x, i) => x + (v[i] - x) * w)).map(x => Math.round(x * 1000) / 1000); p.n++;
     if (++A.learned % 10 === 0) DB().save();
   }
   function finish(ev) {
     const v = norm(ev.sum.map(x => x / ev.n));
+    if (Teach.on) { Teach.heard(v, ev); return; }        // en la clase de sonidos no se adivina nada
     ctx.loud.push(ev.total); if (ctx.loud.length > 60) ctx.loud.shift();
     const decide = (tries) => {
       if (tries === 0 && loudKnock(ev)) return setTimeout(() => decide(1), 1200);   // el bache lo notan los sensores un poco después
@@ -180,6 +181,90 @@
     setTimeout(() => { if (NOW() - labelT >= 1900) el.hidden = true; }, 2000);
   }
   setInterval(tick, 50);
+
+  // ---------------------------------------------------------------- Clase de sonidos (🎙)
+  // Con el coche parado y el motor en marcha, la app pide cada acción, la oye 3 veces y se queda con
+  // cómo suena de verdad. Esa huella sustituye a la aprendida sola (que puede venir mezclada).
+  const LESSONS = [
+    { k: 'mano', say: 'Sube y baja el freno de mano' },
+    { k: 'embrague', say: 'Pisa el embrague a fondo y suéltalo' },
+    { k: 'cambio', say: 'Con el embrague pisado, mete una marcha y vuelve a punto muerto' },
+    { k: 'freno', say: 'Pisa el freno con fuerza y suéltalo' },
+    { k: 'volante', say: 'Gira el volante hasta el tope y vuelve' },
+  ];
+  const Teach = { on: false, i: 0, got: [], t0: 0, timer: null, done: [] };
+  function speak(t) { try { if (window.speechSynthesis) { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'es-ES'; speechSynthesis.speak(u); } } catch {} }
+  function teachBox() {
+    let el = $('#soundTeach');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'soundTeach';
+      el.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:50;background:#111c;color:#fff;border:1px solid #ffb43a;border-radius:14px;padding:16px 18px;max-width:min(92vw,520px);font-size:20px;line-height:1.35;text-align:center';
+      document.body.append(el);
+    }
+    return el;
+  }
+  function teachShow(main, sub, buttons) {
+    const el = teachBox(); el.replaceChildren();
+    const p = document.createElement('div'); p.textContent = main; el.append(p);
+    if (sub) { const s2 = document.createElement('div'); s2.style.cssText = 'font-size:15px;opacity:.8;margin-top:6px'; s2.textContent = sub; el.append(s2); }
+    const row = document.createElement('div'); row.style.cssText = 'margin-top:12px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap';
+    for (const [txt, fn] of buttons) { const b = document.createElement('button'); b.textContent = txt; b.style.cssText = 'font-size:17px;padding:8px 14px;border-radius:10px'; b.onclick = fn; row.append(b); }
+    el.append(row); el.hidden = false;
+  }
+  function teachStep() {
+    clearTimeout(Teach.timer);
+    if (!Teach.on) return;
+    const L = LESSONS[Teach.i];
+    if (!L) { teachEnd(); return; }
+    Teach.got = []; Teach.t0 = NOW();
+    const msg = `${L.say}. Tres veces, despacio.`;
+    teachShow(`${Teach.i + 1}/${LESSONS.length} · ${L.say}`, 'Tres veces, con una pausa entre cada una. Te aviso al oír cada una.', [['Saltar', () => { Teach.i++; teachStep(); }], ['Terminar', teachEnd]]);
+    speak(msg);
+    Teach.timer = setTimeout(() => teachSave(true), 30000);   // si en 30 s no oye las 3, se queda con lo que tenga
+  }
+  Teach.heard = (v, ev) => {
+    if (NOW() - Teach.t0 < 1500 || Teach.got.length >= 3) return;   // lo que suena mientras habla la app no cuenta
+    if (Teach.got.length && ev.t - Teach.got[Teach.got.length - 1].t < 900) return;   // el mismo movimiento
+    Teach.got.push({ v, t: ev.t });
+    const L = LESSONS[Teach.i];
+    teachShow(`${Teach.i + 1}/${LESSONS.length} · ${L.say}`, `Oído ${Teach.got.length} de 3.`, [['Saltar', () => { Teach.i++; teachStep(); }], ['Terminar', teachEnd]]);
+    if (Teach.got.length >= 3) setTimeout(() => teachSave(false), 600);
+  };
+  function teachSave(timeout) {
+    clearTimeout(Teach.timer);
+    const L = LESSONS[Teach.i]; if (!L) return;
+    const P = prints();
+    if (P && Teach.got.length >= 2) {
+      const n = Teach.got.length, v = norm(Teach.got[0].v.map((_, j) => Teach.got.reduce((s2, g) => s2 + g.v[j], 0) / n));
+      P[L.k] = { n: 20, v: v.map(x => Math.round(x * 1000) / 1000), guided: Date.now() };
+      Teach.done.push(L.k); DB().save();
+      speak('Aprendido');
+    } else if (timeout) speak('No lo he oído bien. Paso al siguiente');
+    Teach.i++; if (Teach.i >= LESSONS.length) teachEnd(); else setTimeout(teachStep, 1200);
+  }
+  function teachEnd() {
+    clearTimeout(Teach.timer); Teach.on = false;
+    const P = prints() || {}, ks = Object.keys(P).filter(k => KINDS[k]);
+    // Qué tal se distinguen ahora: el par que más se parece
+    let worst = null;
+    for (const a of ks) for (const b of ks) if (a < b) { const s2 = cos(P[a].v, P[b].v); if (!worst || s2 > worst.s) worst = { a, b, s: s2 }; }
+    const learned = Teach.done.map(k => KINDS[k].replace(/^\S+ /, '')).join(', ');
+    teachShow(Teach.done.length ? `Aprendido: ${learned}.` : 'No he aprendido nada nuevo.',
+      worst ? `Lo que más se parece entre sí: ${KINDS[worst.a].replace(/^\S+ /, '')} y ${KINDS[worst.b].replace(/^\S+ /, '')} (${Math.round(worst.s * 100)} %).` : '',
+      [['Cerrar', () => { $('#soundTeach').hidden = true; }]]);
+    Teach.done = [];
+  }
+  async function teachStart() {
+    if (kmhNow() > 3) { alert('Esto se hace con el coche parado y el motor en marcha.'); return; }
+    const T0 = T(); if (!T0) return;
+    if (!T0.ear().on && !await T0.earStart(true)) { alert((T0.ear().err || 'Sin micrófono') + '.'); return; }
+    if (!analyser()) { alert('No llega el sonido del micrófono.'); return; }
+    Teach.on = true; Teach.i = 0; Teach.done = [];
+    teachShow('Clase de sonidos', 'Coche parado, motor en marcha y freno de mano puesto. Te iré diciendo qué hacer.', [['Empezar', teachStep], ['Cancelar', () => { Teach.on = false; $('#soundTeach').hidden = true; }]]);
+  }
+  document.addEventListener('click', e => { if (e.target && e.target.id === 'dashTeach') teachStart(); });
+  // Si el coche se mueve en plena clase, se para
+  setInterval(() => { if (Teach.on && kmhNow() > 5) { teachEnd(); speak('Clase parada: el coche se mueve'); } }, 1000);
 
   // ---------------------------------------------------------------- Freno de mano
   // Al subirlo hace «ra-ca-ca-ca»: chasquidos secos muy seguidos (cada 30–130 ms) durante medio segundo o
