@@ -31,7 +31,9 @@ const OBD = (() => {
 
   function emit(ev, data) { listeners.forEach(fn => fn(ev, data)); }
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-  function log(msg) { trace.push(msg); emit('log', msg); }
+  // cada línea lleva los segundos desde que pulsaste «Conectar», para ver qué paso tarda
+  let t0 = Date.now();
+  function log(msg) { msg = ((Date.now() - t0) / 1000).toFixed(1) + ' s · ' + msg; trace.push(msg); emit('log', msg); }
   function getLog() { return trace.slice(); }
   const short = u => String(u).replace(/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i, '$1');
   const props = p => ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(k => p[k]).join(',');
@@ -49,7 +51,7 @@ const OBD = (() => {
 
   async function connect() {
     if (!supported()) throw new Error('NO_BT');
-    trace.length = 0;
+    trace.length = 0; t0 = Date.now();
     writer = notifier = null;
     device = null;
     let lastReqErr = null;
@@ -205,39 +207,45 @@ const OBD = (() => {
     for (const c of ['ATD', ...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} }
     let r = '';
     for (let i = 0; i < 2; i++) {   // la primera a veces solo despierta al coche
-      try { r = await send('0100', 8000); } catch (e) { r = '(' + e.message + ')'; }
+      try { r = await send('0100', i ? 5000 : 8000); } catch (e) { r = '(' + e.message + ')'; }
       if (answered(r)) break;
     }
     const ok = answered(r);
     log('Directo ' + t.label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
     return ok;
   }
+  // Pista de tus datos guardados (por si el iPad olvidó lo de la última vez)
+  let hint = null;
+  function setHint(h) { hint = h || null; }
+  async function found(t) {
+    ecuOk = true; raw._forma = t.id;
+    let proto = ''; try { proto = (await send('ATDPN')).replace(/\s+/g, '').toUpperCase(); } catch {}
+    try { localStorage.setItem(SAVED, t.id); if (/^A?[1-9A-C]$/.test(proto)) localStorage.setItem(SAVED + 'Dpn', proto); } catch {}
+    log('Protocolo final: ' + (proto || '?') + ' (forma ' + t.id + ')');
+    emit('protocol', proto);
+    emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10 });
+  }
   async function init() {
     ecuOk = false;
     let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
-    const first = TRIES.find(t => t.id === saved && /^kwp/.test(t.id)) || TRIES[0];
-    const second = TRIES.find(t => t.id === (first.id.startsWith('kwp4') ? 'kwp5' : 'kwp4'));
-    for (const t of [first, second]) {
+    // La forma que funcionó la última vez (del iPad o de tus datos guardados), tal cual, aunque fuera la
+    // «automática»: en ese caso se usa el número de protocolo que el adaptador dijo que encontró (ATDPN).
+    if (!saved && hint && hint.id) saved = hint.id;
+    let dpn = null; try { dpn = localStorage.getItem(SAVED + 'Dpn'); } catch {}
+    if (!dpn && hint && hint.dpn) dpn = hint.dpn;
+    const num = dpn && (dpn.match(/^A?([1-9A-C])$/i) || [])[1];
+    const learned = num ? { id: saved || 'auto', label: 'el de la última vez (' + num + ')', cmds: ['ATSP' + num, ...(/^[345]$/.test(num) ? ['ATKW0'] : [])].concat((TRIES.find(t => t.id === saved) || { cmds: [] }).cmds.filter(c => /^ATSH/.test(c))) } : TRIES.find(t => t.id === saved);
+    const fast = [learned, TRIES[0], TRIES.find(t => t.id === 'kwp4')].filter((t, i, a) => t && a.findIndex(x => x && x.cmds.join() === t.cmds.join()) === i);
+    for (const t of fast) {
       emit('status', 'Conectando con el coche…');
-      if (await quick(t)) {
-        ecuOk = true; raw._forma = t.id;
-        try { localStorage.setItem(SAVED, t.id); } catch {}
-        let proto = ''; try { proto = await send('ATDPN'); } catch {}
-        log('Protocolo final: ' + (proto || '?'));
-        emit('protocol', proto);
-        return;
-      }
+      if (await quick(t)) { await found(t); return; }
     }
     log('El camino rápido no ha contestado: búsqueda completa');
     try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
     const order = TRIES.slice().sort((x, y) => (y.id === saved) - (x.id === saved));
     for (const t of order) {
       emit('status', 'Buscando cómo habla el coche (' + t.label + ')…');
-      if (await tryProto(t)) {
-        ecuOk = true; raw._forma = t.id;
-        try { localStorage.setItem(SAVED, t.id); } catch {}
-        break;
-      }
+      if (await tryProto(t)) { await found(t); return; }
     }
     let proto = '';
     try { proto = await send('ATDPN'); } catch {}
@@ -457,5 +465,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, clearDtcs, readReadiness, PIDS };
+  return { supported, setHint, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, clearDtcs, readReadiness, PIDS };
 })();
