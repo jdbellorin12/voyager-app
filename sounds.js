@@ -89,7 +89,7 @@
   const cos = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
   function tick() {
-    if (!$('#dash') || $('#dash').hidden) return;
+    if ((!$('#dash') || $('#dash').hidden) && !Teach.on) return;   // fuera del salpicadero solo durante la clase
     const an = analyser(); if (!an) return;
     an.getFloatFrequencyData(A.buf); if (!isFinite(A.buf[5])) return;
     const b = bands();
@@ -244,6 +244,7 @@
   }
   function teachEnd() {
     clearTimeout(Teach.timer); Teach.on = false;
+    if (!Teach.earWas && T() && ($('#dash') || {}).hidden !== false) T().earStop();   // el micro se apaga si lo encendió la clase
     const P = prints() || {}, ks = Object.keys(P).filter(k => KINDS[k]);
     // Qué tal se distinguen ahora: el par que más se parece
     let worst = null;
@@ -257,10 +258,11 @@
   async function teachStart() {
     if (kmhNow() > 3) { alert('Esto se hace con el coche parado y el motor en marcha.'); return; }
     const T0 = T(); if (!T0) return;
-    if (!T0.ear().on && !await T0.earStart(true)) { alert((T0.ear().err || 'Sin micrófono') + '.'); return; }
+    Teach.earWas = T0.ear().on;
+    if (!T0.ear().on && !await T0.earStart(false)) { alert((T0.ear().err || 'Sin micrófono') + '.'); return; }
     if (!analyser()) { alert('No llega el sonido del micrófono.'); return; }
     Teach.on = true; Teach.i = 0; Teach.done = [];
-    teachShow('Clase de sonidos', 'Coche parado, motor en marcha y freno de mano puesto. Te iré diciendo qué hacer.', [['Empezar', teachStep], ['Cancelar', () => { Teach.on = false; $('#soundTeach').hidden = true; }]]);
+    teachShow('Clase de sonidos', 'Coche parado, motor en marcha y freno de mano puesto. Te iré diciendo qué hacer.', [['Empezar', teachStep], ['Cancelar', () => { teachEnd(); $('#soundTeach').hidden = true; }]]);
   }
   document.addEventListener('click', e => { if (e.target && e.target.id === 'dashTeach') teachStart(); });
   // Si el coche se mueve en plena clase, se para
