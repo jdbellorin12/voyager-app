@@ -258,3 +258,38 @@ body.dash-on { overflow: hidden; }
 
 /* Sonido del coche reconocido (volante, embrague, cambio, freno) */
 .dtop .dsound { white-space: nowrap; color: #7cc4ff; font-weight: 600; }
+
+/* Ajustar el salpicadero (dashedit.js): tamaño del 3D, números y recuadros a gusto, guardado por aparato */
+#dash.custom .dspeed { min-height: 0; }
+#dash.custom .dstat.ipad-only { display: block; }
+#dash.custom .dstat.off { display: none; }
+#dash.custom .dgrid { align-self: stretch; overflow-y: auto; min-height: 0; align-content: start; align-content: safe center; }
+#dash .dtop .dehide { display: none !important; }
+@media (orientation: portrait) { #dash.custom .dmain { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--a) var(--b); } }
+@media (orientation: landscape) { #dash.custom .dmain { grid-template-columns: var(--a) var(--b); grid-template-rows: minmax(0, 1fr); } }
+#dash .dstat span, #dash .dstat small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dash.editing .dtop { display: none; }
+#dash.editing .dgrid { align-content: start; }
+#dash.editing .dstat { display: block; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; outline: 2px dashed #3d6fb8; outline-offset: -2px; position: relative; }
+#dash.editing .dstat.off { display: block; opacity: .3; outline-color: #555; }
+#dash.editing .dstat.off::after { content: 'oculto'; position: absolute; top: 4px; right: 8px; font-size: 11px; color: #ccc; }
+#dash.editing .dstat.drag { opacity: .9; z-index: 5; pointer-events: none; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+#dash.editing .dbottom { display: none; }
+#dash.editing { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#dash .dgrid > * { min-width: 0; }
+.dedit { background: #11161e; border: 1px solid #2b3442; border-radius: 12px; padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; flex: none; }
+.dedit[hidden] { display: none !important; }
+.dedit .derow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#dash .dedit button { min-height: 36px; padding: 4px 10px; font-size: 15px; }
+#dash .dedit button.desmall { font-size: 13px; color: #9aa4b2; }
+.desliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 16px; }
+.desliders label { font-size: 14px; color: #c9d1db; display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.desliders label span { flex: 0 0 74px; }
+.desliders label b { flex: 0 0 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.desliders input { flex: 1; min-width: 0; min-height: 0; padding: 0; margin: 0; accent-color: #1f6feb; }
+.deseg { display: inline-flex; gap: 4px; }
+#dash .deseg button { min-width: 38px; }
+#dash .deseg button.on { background: #1f6feb; }
+.dechk { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; margin-left: auto; }
+.dechk input { width: 20px; height: 20px; min-height: 0; margin: 0; }
+.dedit .dehint { margin: 0; font-size: 12px; }
