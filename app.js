@@ -254,6 +254,12 @@
     // Lo que se "gasta" del precio de compra: se reparte entre los km que se piensa hacer con ella
     const buyPrice = db.car.purchasePrice || 0, years = db.car.keepYears || 4, resale = db.car.resaleValue || 0;
     const loss = buyPrice > 0 ? Math.max(0, buyPrice - resale) / (kmYear() * years) : 0;
+    // Si hay cuentas reales (Money Lover): lo que cuesta usarlo sin el gasoil, por km, desde la compra
+    const ref = db.car.costRef;
+    if (ref && ref.km > 1000 && ref.nonFuel > 0) {
+      const real = ref.nonFuel / ref.km;
+      return { perKm: real + loss, shop: real, yearly: 0, loss, driven: ref.km, spent: ref.nonFuel, km0, src: 'Money Lover ' + ref.date };
+    }
     return { perKm: shop + yearly + loss, shop, yearly, loss, driven, spent, km0 };
   }
   function fuelStep() {
