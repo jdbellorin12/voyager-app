@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=30">
+<link rel="stylesheet" href="styles.css?v=31">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 30;
+window.APP_V = 31;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -247,20 +247,34 @@ window.APP_V = 30;
     <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
     <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
+    <button id="dashEdit" title="Cambiar el tamaño del coche y qué datos se ven">✏️</button>
     <button id="dashObd">OBD</button>
+  </div>
+  <div id="dEdit" class="dedit" hidden>
+    <div class="derow"><button id="deReset" class="desmall">↺ Como venía</button><span class="dspacer"></span>
+      <button id="deCancel">Cancelar</button><button id="deDone" class="primary">Guardar</button></div>
+    <div class="desliders">
+      <label><span>Coche 3D</span><input type="range" id="deD3" min="15" max="90" step="1"><b id="deD3v"></b></label>
+      <label><span>Velocidad</span><input type="range" id="deSp" min="30" max="220" step="2"><b id="deSpv"></b></label>
+      <label><span>Números</span><input type="range" id="deFs" min="14" max="80" step="1"><b id="deFsv"></b></label>
+    </div>
+    <div class="derow"><span class="dsmall">Columnas</span><span id="deCols" class="deseg"><button data-c="1">1</button><button data-c="2">2</button><button data-c="3">3</button><button data-c="4">4</button></span>
+      <label class="dechk"><input type="checkbox" id="deDest"> Destinos</label></div>
+    <div class="derow"><span class="dsmall">Arriba</span><span id="deTop" class="deseg"><button data-b="dashSaw">🔶</button><button data-b="dashMark">📌</button><button data-b="dashNight">🌙</button><button data-b="dashMic">🎧</button><button data-b="dashObd">OBD</button><button data-b="dGps">GPS</button></span></div>
+    <p class="dsmall dehint">Arrastra un recuadro para moverlo. Tócalo para ocultarlo.</p>
   </div>
   <div class="dmain">
     <div class="dspeed"><div id="d3d" class="d3d"></div><span id="dLimit" class="dlimit" hidden></span><span id="dSpeed">—</span><small id="dSpeedSrc">km/h</small></div>
     <div class="dgrid">
-      <div class="dstat"><span id="dRpm">—</span><small>rpm</small></div>
-      <div class="dstat"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
-      <div class="dstat ipad-only"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
-      <div class="dstat"><span id="dFuelAvg">—</span><small>L/100 media</small></div>
-      <div class="dstat"><span id="dEurNow">—</span><small>cént/km ahora (todo)</small></div>
-      <div class="dstat"><span id="dPush">—</span><small id="dPushU">€ último acelerón</small></div>
-      <div class="dstat ipad-only"><span id="dTripKm">—</span><small>km recorrido</small></div>
-      <div class="dstat ipad-only"><span id="dTripMin">—</span><small>min</small></div>
-      <div class="dstat"><span id="dTripEur">—</span><small id="dTripEurU">€ recorrido</small></div>
+      <div class="dstat" data-k="rpm"><span id="dRpm">—</span><small>rpm</small></div>
+      <div class="dstat" data-k="gear"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
+      <div class="dstat ipad-only" data-k="fuelNow"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
+      <div class="dstat" data-k="fuelAvg"><span id="dFuelAvg">—</span><small>L/100 media</small></div>
+      <div class="dstat" data-k="eurNow"><span id="dEurNow">—</span><small>cént/km ahora (todo)</small></div>
+      <div class="dstat" data-k="push"><span id="dPush">—</span><small id="dPushU">€ último acelerón</small></div>
+      <div class="dstat ipad-only" data-k="tripKm"><span id="dTripKm">—</span><small>km recorrido</small></div>
+      <div class="dstat ipad-only" data-k="tripMin"><span id="dTripMin">—</span><small>min</small></div>
+      <div class="dstat" data-k="tripEur"><span id="dTripEur">—</span><small id="dTripEurU">€ recorrido</small></div>
     </div>
   </div>
   <div class="dbottom">
@@ -283,16 +297,17 @@ window.APP_V = 30;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=30"></script>
-<script src="obd.js?v=30"></script>
-<script src="guia.js?v=30"></script>
-<script src="vlog.js?v=30"></script>
-<script src="app.js?v=30"></script>
-<script src="turn.js?v=30"></script>
-<script src="extras.js?v=30"></script>
-<script src="sounds.js?v=30"></script>
-<script src="trends.js?v=30"></script>
+<script src="dtc.js?v=31"></script>
+<script src="obd.js?v=31"></script>
+<script src="guia.js?v=31"></script>
+<script src="vlog.js?v=31"></script>
+<script src="app.js?v=31"></script>
+<script src="turn.js?v=31"></script>
+<script src="extras.js?v=31"></script>
+<script src="sounds.js?v=31"></script>
+<script src="trends.js?v=31"></script>
+<script src="dashedit.js?v=31"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=30"></script>
+<script type="module" src="car3d.js?v=31"></script>
 </body>
 </html>
