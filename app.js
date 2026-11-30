@@ -97,12 +97,15 @@
   const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.style.whiteSpace = 'pre-line'; s.textContent = msg || ''; };
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
-    if (ev === 'connected') { status(OBD.ecuOk() ? '' : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
+    // Lo que funcionó se guarda también en tus datos (por si el iPad borra lo suyo) con lo que tardó
+    if (ev === 'learned') { db.car.obdProto = { id: data.id, dpn: data.dpn, t: Date.now() }; db.car.obdLog = [{ t: Date.now(), secs: data.secs, log: OBD.getLog() }, ...(db.car.obdLog || [])].slice(0, 5); save(); }
+    if (ev === 'connected') { const secs = (OBD.getLog().slice(-1)[0] || '').split(' s')[0]; status(OBD.ecuOk() ? `Conectado en ${String(secs).replace('.', ',')} s.\n\nDetalles para Claude:\n${OBD.getLog().join('\n')}` : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
     if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); if (bat.run) batteryClose(); status('Adaptador desconectado.'); }
   });
   $('#btConnect').addEventListener('click', async () => {
     if (OBD.isConnected()) { if (confirm('¿Desconectar el adaptador?')) OBD.disconnect(); return; }
     if (!OBD.supported()) { $('#btHelp').showModal(); return; }
+    OBD.setHint(db.car.obdProto);
     try { await OBD.connect(); }
     catch (e) {
       if (e && e.name === 'NotFoundError') { status(''); return; } // canceló la ventana
@@ -139,19 +142,19 @@
     renderDash();
   }
   async function startLive() {
-    if (liveOn) return; liveOn = true; unsupported = new Set(); vigReset();
+    if (liveOn) return; liveOn = true; unsupported = new Set(deadPids()); vigReset();
     const misses = {};
     let tick = 0;
     while (liveOn && OBD.isConnected()) {
       // Rápidos siempre; lentos cada 5 vueltas
       const slow = tick % 5 === 0;
-      if (tick % 60 === 59) unsupported = new Set();   // volver a probar lo que no contestó
+      if (tick % 600 === 599) unsupported = new Set();   // de vez en cuando, volver a probar lo que no contestó
       const keys = slow ? LIVE : ['rpm'];
       for (const k of keys) {
         if (unsupported.has(k)) continue;
         const v = await OBD.readPid(k);
-        if (v == null) { if (k === 'rpm') live.rpm = null; misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3 && k !== 'rpm') unsupported.add(k); }   // las rpm siempre: sin ellas no se sabe si el motor arranca
-        else { misses[k] = 0; live[k] = v; }
+        if (v == null) { if (k === 'rpm') live.rpm = null; misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3 && k !== 'rpm') { unsupported.add(k); deadPids(k, true); } }   // las rpm siempre: sin ellas no se sabe si el motor arranca
+        else { misses[k] = 0; live[k] = v; deadPids(k, false); }
       }
       // Batería: con el motor parado se lee en cada vuelta para pillar la bajada al arrancar
       const engineOn = live.rpm != null && live.rpm > 500;
@@ -165,6 +168,14 @@
       await new Promise(r => setTimeout(r, 300));
     }
     liveOn = false;
+  }
+  // Datos que este coche no da (se recuerdan para no perder segundos preguntándolos en cada conexión)
+  function deadPids(k, dead) {
+    let s = []; try { s = JSON.parse(localStorage.getItem('voyager.obdDead')) || []; } catch {}
+    if (k == null) return s;
+    const n = dead ? [...new Set([...s, k])] : s.filter(x => x !== k);
+    if (n.length !== s.length) try { localStorage.setItem('voyager.obdDead', JSON.stringify(n)); } catch {}
+    return n;
   }
   function stopLive() { liveOn = false; vig.on = false; renderGauges(); renderVig(); }
 
@@ -473,7 +484,7 @@
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
-      marks: trip.marks && trip.marks.length ? trip.marks : undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined,
+      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined,
     });
     if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [] });
     diaryAdd(db.trips[0]);
@@ -727,6 +738,8 @@
 
   $('#dashOpen').addEventListener('click', openDash);
   $('#dashClose').addEventListener('click', closeDash);
+  // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
+  window.addEventListener('voyager-sound', e => { const s = e.detail; if (!trip || !s) return; const c = trip.snd || (trip.snd = {}); c[s.k] = (c[s.k] || 0) + 1; }); 
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dash').hidden) closeDash(); });
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());

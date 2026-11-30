@@ -172,15 +172,33 @@
     }
     return out;
   }
+  // La línea de la ruta (un punto cada ~25 m) para saber si sigues por ella
+  function lineFromOsrm(j) {
+    const c = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates; if (!c) return null;
+    const out = []; let last = null;
+    for (const [lon, lat] of c) if (!last || distM(lat, lon, last[0], last[1]) > 25) { last = [+lat.toFixed(5), +lon.toFixed(5)]; out.push(last); }
+    return out;
+  }
+  // Distancia (m) de tu posición a la línea de la ruta
+  function offLine(g, line) {
+    if (!line || line.length < 2) return 0;
+    const kx = 111320 * Math.cos(g.lat * Math.PI / 180), ky = 110540; let best = Infinity;
+    for (let i = 1; i < line.length; i++) {
+      const ax = (line[i - 1][1] - g.lon) * kx, ay = (line[i - 1][0] - g.lat) * ky, bx = (line[i][1] - g.lon) * kx, by = (line[i][0] - g.lat) * ky;
+      const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+    return best;
+  }
   async function routeFetch(g) {
     const R = Route.r; if (!R || Route.busy || NOW() - Route.lastTry < 60000) return;
     Route.busy = true; Route.lastTry = NOW();
     try {
       if (!R.to) R.to = await geocode(R.dest.q);
       if (!R.to) { Route.r = null; lsSet('voyager.route', null); return; }
-      const url = `https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(5)},${g.lat.toFixed(5)};${R.to.lon.toFixed(5)},${R.to.lat.toFixed(5)}?steps=true&overview=false`;
-      const st = stepsFromOsrm(await (await fetch(url)).json());
-      if (st) { R.steps = st; R.i = 0; R.got = NOW(); Route.off = 0; lsSet('voyager.route', R); }
+      const url = `https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(5)},${g.lat.toFixed(5)};${R.to.lon.toFixed(5)},${R.to.lat.toFixed(5)}?steps=true&overview=full&geometries=geojson`;
+      const j = await (await fetch(url)).json(), st = stepsFromOsrm(j);
+      if (st) { R.steps = st; R.line = lineFromOsrm(j); R.i = 0; R.got = NOW(); Route.off = 0; lsSet('voyager.route', R); }
     } catch {} finally { Route.busy = false; }
   }
   // Próxima maniobra que queda por delante
@@ -513,9 +531,12 @@
     gyroStart();
     if (Route.r && !Route.r.steps) routeFetch(g);
     if (Route.r && Route.r.t && NOW() - Route.r.t > 4 * 3600000) { Route.r = null; lsSet('voyager.route', null); }
-    info.next = routeNext(g);
-    // fuera de la ruta un rato: se recalcula
-    if (Route.r && Route.r.steps && info.next && info.next.dist > 1500 && NOW() - Route.r.got > 60000) { Route.off++; if (Route.off > 5) { Route.r.steps = null; Route.lastTry = 0; } } else Route.off = 0;
+    // ¿Sigues por la ruta? Si te sales (más de 50 m de la línea), deja de usarla enseguida (ni nombres de
+    // calles ni lado del intermitente) y la recalcula desde donde estás, como hace Waze.
+    const R = Route.r, dOff = R && R.steps ? (R.line ? offLine(g, R.line) : (info.next ? info.next.dist : 0)) : 0;
+    const far = R && R.steps && (R.line ? dOff > 50 + Math.min(40, g.acc || 0) : dOff > 1500);
+    if (far) { Route.off++; if (Route.off >= 3 && NOW() - R.got > 15000) { R.steps = null; R.line = null; Route.lastTry = 0; } } else Route.off = 0;
+    info.next = Route.off ? null : routeNext(g);
     mapFetch(g);
     info.ahead = mapAhead(g);
     info.habit = habitAhead(g);
@@ -575,6 +596,8 @@
     return { T, places: L.length, often: L.filter(r => r.n >= 3).length, period: s.car().blinkPeriod || null };
   }
 
+  // Al terminar el recorrido se olvida la ruta: si no, el próximo viaje usaba la de antes (otras calles)
+  window.addEventListener('voyager-trip-end', () => { Route.r = null; Route.off = 0; lsSet('voyager.route', null); info.next = null; });
   window.VoyagerTurn = {
     audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
     limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },

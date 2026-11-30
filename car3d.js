@@ -141,6 +141,12 @@ window.addEventListener('voyager-obd', e => {
   const dec = Brake.ms * ((p.rpm - d.rpm) / dt) / p.rpm;
   if (dec > 1.6) brakeHit(900);
 });
+// Sonido del freno reconocido por el micro (sounds.js): enciende las luces si el GPS no ve que aceleres
+window.addEventListener('voyager-sound', e => {
+  const s = e.detail; if (!s || s.k !== 'freno' || !s.heard || Brake.ms < 1) return;
+  if (Date.now() - Brake.gpsAccT < 2000 && Brake.gpsAcc > 0.2) return;
+  brakeHit(900);
+});
 function onMotion(e) {
   const a = e.acceleration; if (!a || a.x == null) return;
   const ts = e.timeStamp || performance.now(), dtm = Brake.mT ? Math.min(0.5, Math.max(0.001, (ts - Brake.mT) / 1000)) : 0.016; Brake.mT = ts;
