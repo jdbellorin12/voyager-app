@@ -1299,7 +1299,7 @@
     (data.bumps || []).forEach(x => { const m = bm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) bm.set(x.id, x); });
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
-    db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code');
+    db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code').filter(x => !gone.has('dtc:' + x.code));   // códigos falsos borrados
     db.dtcEvents = byId(db.dtcEvents, data.dtcEvents).filter(x => !gone.has(x.id)).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 200);
     db.battery = byId(db.battery, data.battery).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 120);
     db.itvChecks = newer ? Object.assign({}, db.itvChecks, data.itvChecks) : Object.assign({}, data.itvChecks, db.itvChecks);
