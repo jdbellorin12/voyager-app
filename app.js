@@ -1540,4 +1540,8 @@
   renderSync();
   syncNow('al abrir');
   try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
+  // La app se abre directamente en el salpicadero (Jesús, 30/11/2026). Con «Salir» se ve el resto.
+  openDash();
+  // Y si el navegador recuerda el adaptador, se conecta solo, sin tocar nada
+  if (OBD.supported()) { OBD.setHint(db.car.obdProto); OBD.connect({ silent: true }).catch(() => status('')); }
 })();

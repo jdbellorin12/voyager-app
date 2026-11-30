@@ -49,14 +49,25 @@ const OBD = (() => {
     return e;
   }
 
-  async function connect() {
+  // ¿El navegador recuerda el adaptador de otras veces? Así se conecta sin enseñar la lista
+  async function remembered() {
+    try {
+      if (!navigator.bluetooth.getDevices) return null;
+      const list = await navigator.bluetooth.getDevices();
+      return list.find(d => /^OBD/i.test(d.name || '')) || list[0] || null;
+    } catch { return null; }
+  }
+  async function connect(opts = {}) {
     if (!supported()) throw new Error('NO_BT');
     trace.length = 0; t0 = Date.now();
     writer = notifier = null;
     device = null;
     let lastReqErr = null;
+    const known = opts.noRemember ? null : await remembered();
+    if (known) { device = known; log('Adaptador recordado, sin lista: ' + (known.name || '?')); }
+    else if (opts.silent) { const e = new Error('NO_REMEMBERED'); e.name = 'NotFoundError'; throw e; }
     // Primero una lista que solo enseña el adaptador conocido; si no sale (o la cierras), la lista completa
-    try {
+    if (!device) try {
       device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'OBD' }, { services: [KNOWN.service] }], optionalServices: SERVICES });
       log('Lista corta (solo el adaptador conocido)');
     } catch (err) { log('Lista corta: ' + ((err && (err.name + ' ' + err.message)) || err)); }
@@ -76,10 +87,11 @@ const OBD = (() => {
     emit('status', 'Conectando con ' + (device.name || 'el adaptador') + '…');
 
     let server = null, lastErr = null;
-    for (let i = 0; i < 3 && !server; i++) {
-      try { server = await device.gatt.connect(); }
+    for (let i = 0; i < (opts.silent ? 2 : 3) && !server; i++) {
+      try { server = await Promise.race([device.gatt.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error('tarda demasiado')), 8000))]); }
       catch (err) { lastErr = err; log('Intento ' + (i + 1) + ' de conexión falló: ' + (err.message || err)); await new Promise(r => setTimeout(r, 800)); }
     }
+    if (!server && known && !opts.silent) { log('El recordado no contesta: abro la lista'); return connect({ noRemember: true }); }
     if (!server) throw fail('Conectar por Bluetooth', lastErr);
     log('Conectado por Bluetooth');
 
@@ -234,7 +246,10 @@ const OBD = (() => {
     let dpn = null; try { dpn = localStorage.getItem(SAVED + 'Dpn'); } catch {}
     if (!dpn && hint && hint.dpn) dpn = hint.dpn;
     const num = dpn && (dpn.match(/^A?([1-9A-C])$/i) || [])[1];
-    const learned = num ? { id: saved || 'auto', label: 'el de la última vez (' + num + ')', cmds: ['ATSP' + num, ...(/^[345]$/.test(num) ? ['ATKW0'] : [])].concat((TRIES.find(t => t.id === saved) || { cmds: [] }).cmds.filter(c => /^ATSH/.test(c))) } : TRIES.find(t => t.id === saved);
+    // Si lo que funcionó fue una forma concreta (p. ej. KWP lento), se repite tal cual: el número que dice
+    // el adaptador después (ATDPN) no siempre coincide (30/11/2026: funcionó KWP lento y dijo «3»).
+    const form = saved && saved !== 'auto' ? TRIES.find(t => t.id === saved) : null;
+    const learned = form ? form : num ? { id: saved || 'auto', label: 'el de la última vez (' + num + ')', cmds: ['ATSP' + num, ...(/^[345]$/.test(num) ? ['ATKW0'] : [])].concat((TRIES.find(t => t.id === saved) || { cmds: [] }).cmds.filter(c => /^ATSH/.test(c))) } : TRIES.find(t => t.id === saved);
     const fast = [learned, TRIES[0], TRIES.find(t => t.id === 'kwp4')].filter((t, i, a) => t && a.findIndex(x => x && x.cmds.join() === t.cmds.join()) === i);
     for (const t of fast) {
       emit('status', 'Conectando con el coche…');
