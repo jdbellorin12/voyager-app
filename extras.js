@@ -259,7 +259,7 @@
     // (volante, embrague, la carretera). Solo si el tiempo no se sabe, y entonces con mucha exigencia.
     const dry = !!(w && !w.old && !wet);
     // ruidos del coche reconocidos (sounds.js) en los últimos 20 s: lo que se repite es eso, no el limpia
-    const S = window.VoyagerSounds, carNoise = S ? S.count(['volante', 'embrague', 'cambio', 'freno'], 20000) : 0;
+    const S = window.VoyagerSounds, carNoise = S ? S.count(['volante', 'embrague', 'cambio', 'freno', 'rotula'], 20000) : 0;
     const ok = r && !blink && !dry && carNoise < 2 && (turnShare < 0.2 || (W.on && turnShare < 0.6));
     // mismo ritmo (±20 %) que la vez anterior: una más seguida
     W.hits = ok ? (W.lastR && Math.abs(r - W.lastR) / W.lastR < 0.2 ? W.hits + 1 : 1) : 0; W.lastR = ok ? r : 0;
@@ -323,6 +323,13 @@
       bi.innerHTML = (s ? `<div class="warn">⚠ ${esc(s)}</div>` : '') +
         (B.length ? `<div>🕳️ ${B.length} baches apuntados (${big} de ellos los pisas a menudo). <button type="button" id="bumpShow">Ver en el mapa</button></div>` : '<div>🕳️ Aún no hay baches apuntados.</div>');
       const btn = $('#bumpShow'); if (btn) btn.onclick = showBumps;
+    }
+    // Rótula delantera derecha (sounds.js): golpes por semana, para ver si va a más
+    const ki = $('#bumpInfo'), S = window.VoyagerSounds;
+    if (ki && S && S.knocksByWeek) {
+      const w = S.knocksByWeek(), now4 = w.slice(4).reduce((a, b) => a + b, 0), before4 = w.slice(0, 4).reduce((a, b) => a + b, 0);
+      const trend = before4 >= 5 && now4 > before4 * 1.5 ? ' <b>Va a más</b>: díselo a Javi.' : '';
+      ki.insertAdjacentHTML('beforeend', `<div>🔩 Golpe de la rótula (rueda delantera derecha): ${w[7]} esta semana, ${now4} en las últimas 4 (${before4} en las 4 anteriores).${trend}</div>`);
     }
   }
   function showBumps() {
