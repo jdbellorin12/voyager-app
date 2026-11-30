@@ -147,7 +147,18 @@
     let tick = 0;
     while (liveOn && OBD.isConnected()) {
       // Rápidos siempre; lentos cada 5 vueltas
-      const slow = tick % 5 === 0;
+      // Motor parado: se lee la batería muy seguido (unas 10 veces por segundo) durante 2,5 s
+      // y solo luego las rpm, para pillar la bajada de tensión justo al arrancar.
+      const off = !(live.rpm > 500) && !(live.volt >= 13.3);
+      if (off) {
+        const t0 = Date.now();
+        while (liveOn && OBD.isConnected() && Date.now() - t0 < 2500) {
+          const vv = await OBD.readVoltage(); if (vv == null) break;
+          live.volt = vv; batteryTrack(vv);
+          if (vv >= 13.3) break;                     // ya carga el alternador: ha arrancado
+        }
+      }
+      const slow = !off && tick % 5 === 0;
       if (tick % 600 === 599) unsupported = new Set();   // de vez en cuando, volver a probar lo que no contestó
       const keys = slow ? LIVE : ['rpm'];
       for (const k of keys) {
@@ -158,14 +169,15 @@
       }
       // Batería: con el motor parado se lee en cada vuelta para pillar la bajada al arrancar
       const engineOn = live.rpm != null && live.rpm > 500;
-      if (slow || !engineOn) { const vv = await OBD.readVoltage(); if (vv != null) live.volt = vv; batteryTrack(vv); }
+      if (slow || (!engineOn && !off)) { const vv = await OBD.readVoltage(); if (vv != null) live.volt = vv; batteryTrack(vv); }
+      else if (off) batteryTrack(null);
       if (live.rpm != null) window.dispatchEvent(new CustomEvent('voyager-obd', { detail: { rpm: live.rpm } }));
       tripTick();
       vigRing();
       if (!slow) await vigTick();   // en las vueltas rápidas, para no alargar las lentas
       renderGauges();
       tick++;
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, off ? 20 : 300));
     }
     liveOn = false;
   }
@@ -223,7 +235,17 @@
     const since = buy ? buy.date : null;
     const kms = db.log.map(l => l.km).filter(k => k > 0);
     const kmNow = Math.max(estimatedKm() || 0, ...kms);
-    const km0 = buy && buy.km ? buy.km : Math.min(...kms);
+    // Km el día de la compra: si no se apuntó, se calcula hacia atrás desde la primera lectura posterior
+    let km0 = buy && buy.km ? buy.km : null;
+    if (km0 == null && buy) {
+      const after = db.log.filter(l => l.km > 0 && l.date >= buy.date).sort((x, y) => x.date < y.date ? -1 : 1)[0];
+      if (after) {
+        let back = 0; const d = new Date(buy.date + 'T12:00:00'), end = new Date(after.date + 'T12:00:00');
+        while (d < end) { back += monthKm(d.getMonth()) / 30.4; d.setDate(d.getDate() + 1); }
+        km0 = after.km - back;
+      }
+    }
+    if (km0 == null) km0 = Math.min(...kms);
     const driven = kmNow - km0;
     const spent = db.log.filter(l => l.cost > 0 && l.type !== 'repostaje' && l.type !== 'compra' && (!since || l.date >= since))
       .reduce((s, l) => s + l.cost, 0);
@@ -232,7 +254,7 @@
     // Lo que se "gasta" del precio de compra: se reparte entre los km que se piensa hacer con ella
     const buyPrice = db.car.purchasePrice || 0, years = db.car.keepYears || 4, resale = db.car.resaleValue || 0;
     const loss = buyPrice > 0 ? Math.max(0, buyPrice - resale) / (kmYear() * years) : 0;
-    return { perKm: shop + yearly + loss, shop, yearly, loss, driven, spent };
+    return { perKm: shop + yearly + loss, shop, yearly, loss, driven, spent, km0 };
   }
   function fuelStep() {
     if (!gps || gps.ms == null) return;
@@ -299,7 +321,8 @@
   // Reposo (motor parado), bajada al arrancar y carga en marcha. Una entrada por arranque en db.battery.
   const bat = { off: [], run: null, startT: null };
   function batteryTrack(v) {
-    const now = Date.now(), on = live.rpm != null && live.rpm > 500;
+    // En marcha si hay rpm o si el alternador ya carga (más de 13,3 V)
+    const now = Date.now(), on = (live.rpm != null && live.rpm > 500) || (v != null && v >= 13.3) || (v == null && live.volt >= 13.3);
     bat.offN = on ? 0 : (bat.offN || 0) + 1;
     if (!on) {
       if (bat.run && bat.offN < 4) return;          // una lectura mala de rpm no es que se haya parado
@@ -312,7 +335,9 @@
       const before = bat.off.filter(x => now - x[0] >= 4000);
       bat.run = {
         id: 'b' + now, date: today(), t: now,
-        rest: before.length ? before[before.length - 1][1] : null,
+        // Reposo: la mejor lectura antes de arrancar (los calentadores y la luz bajan la tensión un rato)
+        rest: before.length ? Math.max(...before.map(x => x[1])) : null,
+        samples: recent.length,
         crank: recent.length ? Math.min(...recent.map(x => x[1])) : null,
         sum: 0, n: 0, min: null, max: null,
       };
@@ -335,6 +360,35 @@
     if (trip) trip.bat = e;
     if (final) save();
   }
+  // Prueba guiada: con el contacto puesto y el motor parado, se pulsa y se arranca
+  let batTest = null;
+  function batTestVerdict(e, charge) {
+    const L = [], fv = x => x.toFixed(1).replace('.', ',') + ' V';
+    let worst = 'ok';
+    const mark = c => { if (c === 'bad' || (c === 'warn' && worst === 'ok')) worst = c; };
+    if (e.rest != null) { const c = e.rest >= 12.4 ? 'ok' : e.rest >= 12.0 ? 'warn' : 'bad'; mark(c); L.push(`Parado: ${fv(e.rest)} ${c === 'ok' ? '(bien cargada)' : c === 'warn' ? '(algo descargada)' : '(descargada)'}`); }
+    if (e.crank != null) { const c = e.crank >= 10.0 ? 'ok' : e.crank >= 9.6 ? 'warn' : 'bad'; mark(c); L.push(`Al arrancar bajó a ${fv(e.crank)} ${c === 'ok' ? '(bien)' : c === 'warn' ? '(justa: vigilar)' : '(floja: cambiarla pronto)'}`); }
+    else L.push('No pude medir la bajada al arrancar: prueba otra vez.');
+    if (charge != null) { const c = charge >= 13.5 && charge <= 14.8 ? 'ok' : 'warn'; mark(c); L.push(`En marcha carga ${fv(charge)} ${c === 'ok' ? '(alternador bien)' : '(que miren el alternador)'}`); }
+    const head = worst === 'ok' ? '✅ Batería bien' : worst === 'warn' ? '⚠️ Batería justa' : '❌ Batería floja';
+    return `<p class="${worst === 'ok' ? '' : worst}"><b>${head}</b></p><ul>${L.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  }
+  $('#batTest') && $('#batTest').addEventListener('click', () => {
+    const out = $('#batTestResult');
+    if (!OBD.isConnected()) { out.innerHTML = '<p class="warn">Primero conecta el OBD con la llave en contacto.</p>'; return; }
+    if (live.rpm > 500 || live.volt >= 13.3) { out.innerHTML = '<p class="warn">El motor ya está en marcha. Apágalo, deja la llave en contacto unos segundos y vuelve a pulsar.</p>'; return; }
+    batTest = { t0: Date.now() };
+    out.innerHTML = '<p><b>Arranca ahora</b> (espera a que se apague el testigo de los calentadores). Tienes 30 segundos.</p>';
+    const poll = setInterval(() => {
+      if (!batTest) { clearInterval(poll); return; }
+      const r = bat.run;
+      if (r && r.t > batTest.t0 && Date.now() - r.t > 12000) {
+        const charge = live.volt; clearInterval(poll); batTest = null;
+        out.innerHTML = batTestVerdict(r, charge);
+      } else if (!r && Date.now() - batTest.t0 > 30000) { clearInterval(poll); batTest = null; out.innerHTML = '<p class="warn">No he visto arrancar el motor. Vuelve a probar.</p>'; }
+      else if (r && r.t > batTest.t0) out.innerHTML = '<p>Arrancado. Midiendo la carga unos segundos…</p>';
+    }, 500);
+  });
   function batteryClose() { batterySave(true); bat.run = null; }
 
   // ---------- Marcha, ralentí, embrague y conducción ----------
