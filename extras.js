@@ -226,6 +226,7 @@
     PK.drove = false; save(); render();
   }
   window.addEventListener('voyager-trip-end', parkHere);
+  window.addEventListener('voyager-handbrake', () => { PK.drove = true; parkHere(); });   // freno de mano oído con el coche parado: aparcado aquí
   window.addEventListener('voyager-dash-close', () => { parkHere(); suspClose(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && !$('#dash').hidden) { parkHere(); suspClose(); } else fuelAsk(); });
 

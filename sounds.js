@@ -12,7 +12,7 @@
   const NOW = () => Date.now();
   const T = () => window.VoyagerTurn;
   const DB = () => window.VoyagerDB;
-  const KINDS = { rotula: '🔊 golpe de rótula', volante: '🔊 volante', embrague: '🔊 embrague', cambio: '🔊 cambio de marcha', freno: '🔊 freno' };
+  const KINDS = { mano: '🅿️ freno de mano', rotula: '🔊 golpe de rótula', volante: '🔊 volante', embrague: '🔊 embrague', cambio: '🔊 cambio de marcha', freno: '🔊 freno' };
   const NB = 24, BANDS = Array.from({ length: NB + 1 }, (_, i) => 60 * Math.pow(200, i / NB));
 
   // ---------------------------------------------------------------- Lo que dicen los otros sensores
@@ -159,6 +159,42 @@
     setTimeout(() => { if (NOW() - labelT >= 1900) el.hidden = true; }, 2000);
   }
   setInterval(tick, 50);
+
+  // ---------------------------------------------------------------- Freno de mano
+  // Al subirlo hace «ra-ca-ca-ca»: chasquidos secos muy seguidos (cada 30–130 ms) durante medio segundo o
+  // más, con el coche parado. Se buscan esos chasquidos en la onda del sonido (no en el espectro).
+  const HB = { buf: null, lastT: 0, clicks: [], bgE: 0, firedT: 0 };
+  function hbTick() {
+    if (!$('#dash') || $('#dash').hidden || !A.an || !A.ctx) return;
+    if (kmhNow() > 2) { HB.clicks = []; return; }
+    const an = A.an, n = an.fftSize; if (!HB.buf || HB.buf.length !== n) HB.buf = new Float32Array(n);
+    an.getFloatTimeDomainData(HB.buf);
+    const sr = A.ctx.sampleRate, tEnd = A.ctx.currentTime, tStart = tEnd - n / sr, B = Math.round(sr * 0.002);
+    const E = [];
+    for (let i = B; i + B <= n; i += B) { let e = 0; for (let j = i; j < i + B; j++) { const d = HB.buf[j] - HB.buf[j - 1]; e += d * d; } E.push(e / B); }
+    const sorted = E.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1] || 0;
+    HB.bgE = HB.bgE ? HB.bgE * 0.95 + med * 0.05 : med;
+    for (let k = 0; k < E.length; k++) {
+      const t = tStart + (k + 1) * B / sr;
+      if (t <= HB.lastT) continue;                       // ya mirado en la vuelta anterior
+      const last = HB.clicks[HB.clicks.length - 1];
+      if (E[k] > 12 * Math.max(HB.bgE, med) && E[k] > 1e-6 && (!last || t - last > 0.025)) HB.clicks.push(t);
+    }
+    HB.lastT = tEnd;
+    HB.clicks = HB.clicks.filter(t => tEnd - t < 1.6);
+    const C = HB.clicks; if (C.length < 5) return;
+    const gaps = C.slice(1).map((t, i) => t - C[i]).filter(g => g < 0.2), ok = gaps.filter(g => g >= 0.03 && g <= 0.13);
+    if (gaps.length < 4 || ok.length < gaps.length * 0.8) return;
+    const m = ok.reduce((s, x) => s + x, 0) / ok.length, sd = Math.sqrt(ok.reduce((s, x) => s + (x - m) * (x - m), 0) / ok.length);
+    if (sd > m * 0.45 || NOW() - HB.firedT < 8000) return;   // ritmo de carraca: bastante regular
+    HB.firedT = NOW(); HB.clicks = [];
+    const e = { t: NOW(), k: 'mano', heard: true };
+    A.recent.push(e);
+    window.dispatchEvent(new CustomEvent('voyager-sound', { detail: e }));
+    window.dispatchEvent(new CustomEvent('voyager-handbrake', { detail: { t: NOW() } }));
+    showLabel('mano');
+  }
+  setInterval(hbTick, 30);
 
   window.VoyagerSounds = {
     // cuántos sonidos de estas clases en los últimos ms
