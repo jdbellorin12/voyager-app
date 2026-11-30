@@ -17,7 +17,7 @@
 
   // ---------------------------------------------------------------- Lo que dicen los otros sensores
   const ctx = { rpm: [], gps: null, gpsT: 0, stopT: 0, movedT: 0, bumpT: 0, loud: [] };
-  window.addEventListener('voyager-bump', () => { ctx.bumpT = NOW(); });
+  window.addEventListener('voyager-bump', e => { ctx.bumpT = NOW(); ctx.bumpPeak = e.detail && e.detail.peak != null ? e.detail.peak : null; });
   window.addEventListener('voyager-obd', e => {
     const d = e.detail; if (!d || d.rpm == null) return;
     ctx.rpm.push({ t: NOW(), rpm: d.rpm }); if (ctx.rpm.length > 40) ctx.rpm.shift();
@@ -47,8 +47,15 @@
   }
   function context(t, ev) {
     const tr = T() && T().turnRate ? T().turnRate() : null, turning = tr != null && Math.abs(tr) > 8;
-    // La rótula: golpe fuerte al caer en un bache o al girar el volante
-    if (ev && loudKnock(ev) && (Math.abs(NOW() - ctx.bumpT) < 1500 || turning)) return 'rotula';
+    // La rótula. Cualquier bache normal ya da un golpe fuerte y grave en todos los coches, así que un
+    // golpe en un bache NO es la rótula. Solo cuenta: un «clonc» fuerte al girar sin bache, o uno
+    // fuerte en un bache pequeño (el bache casi no se nota en el iPhone pero suena mucho).
+    if (ev && loudKnock(ev)) {
+      const bump = Math.abs(NOW() - ctx.bumpT) < 1500;
+      if (!bump && turning) return 'rotula';
+      if (bump && ctx.bumpPeak != null && ctx.bumpPeak < 3) return 'rotula';
+      if (bump) return 'bache';                                // el golpe del propio bache: ni se aprende ni se cuenta
+    }
     if (turning && kmhNow() < 30) return 'volante';
     const gc = gearChangeNear(t);
     if (gc === null) return undefined;                        // esperar a ver las vueltas de después
@@ -100,7 +107,17 @@
     const k = A.ev ? 0.005 : 0.03;
     A.bg = A.bg.map((x, i) => x + (b[i] - x) * k);
   }
-  function prints() { const d = DB() && DB().db(); if (!d) return null; d.car.soundPrints = d.car.soundPrints || {}; return d.car.soundPrints; }
+  function prints() {
+    const d = DB() && DB().db(); if (!d) return null;
+    d.car.soundPrints = d.car.soundPrints || {};
+    // v2 (30/11/2026): la huella de la rótula y sus golpes se aprendieron de baches normales: se borran
+    if ((d.car.soundPrintsV || 1) < 2) {
+      delete d.car.soundPrints.rotula;
+      if (d.car.knocks) d.car.knocks = d.car.knocks.filter(k => k.why !== 'bache');
+      d.car.soundPrintsV = 2; DB().save();
+    }
+    return d.car.soundPrints;
+  }
   function classify(v) {
     const P = prints(); if (!P) return null;
     let best = null, second = 0;
@@ -125,9 +142,13 @@
       if (tries === 0 && loudKnock(ev)) return setTimeout(() => decide(1), 1200);   // el bache lo notan los sensores un poco después
       const c = context(ev.t, ev);
       if (c === undefined && tries < 4) return setTimeout(() => decide(tries + 1), 1000);   // esperar a las vueltas del motor
+      if (c === 'bache') return;
       const guess = classify(v);
+      // Un mismo frenazo o cambio da varios golpes de sonido seguidos: se cuenta (y se aprende) una vez
+      const k0 = c || guess, dup = k0 && A.recent.some(x => x.k === k0 && ev.t - x.t < 2500 && ev.t >= x.t);
+      if (dup) return;
       if (c) learn(c, v);
-      let kind = c || guess;
+      let kind = k0;
       if (kind === 'rotula' && !c && !loudKnock(ev)) kind = null;   // por la huella sola, solo si además es fuerte
       if (!kind) return;
       if (kind === 'rotula') knockLog(ev, !c);
