@@ -847,6 +847,10 @@
     if (urgent || soon.length) cards.push(`
       <div class="card"><div class="label">Mantenimiento</div><div class="big ${urgent ? 'bad' : 'warn'}">${urgent ? urgent + ' pasado' + (urgent > 1 ? 's' : '') : 'Pronto'}</div>
         <div class="hint">${ms.filter(x => x.s.cls === 'bad' || (x.s.cls === 'warn' && x.m.last)).map(x => esc(x.m.name)).join(' · ')}</div></div>`);
+    const tw = window.VoyagerTyre ? window.VoyagerTyre.warnings() : [];
+    if (tw.length) cards.push(`
+      <div class="card"><div class="label">Rueda delantera derecha</div><div class="big warn">Mirar</div>
+        <div class="hint">${tw.map(esc).join(' · ')}</div></div>`);
     if (cards.length === 1) cards.push(`<div class="card"><div class="label">Avisos</div><div class="big">Todo en orden</div><div class="hint">ITV, seguro y mantenimiento sin nada pendiente</div></div>`);
     $('#summary').innerHTML = cards.join('');
   }
@@ -1461,7 +1465,7 @@
     el.innerHTML = L.map(x => `<div>${x}</div>`).join('');
   }
   function render() {
-    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderVig(); renderLibro();
+    renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); if (window.VoyagerTyre) window.VoyagerTyre.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderVig(); renderLibro();
   }
   render();
   renderSync();

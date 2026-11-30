@@ -1,4 +1,5 @@
-// Sonidos de la conducción con el micrófono: volante, embrague, cambio de marcha y freno.
+// Sonidos de la conducción con el micrófono: volante, embrague, cambio de marcha, freno y el golpe de la
+// rótula delantera derecha (medio suelta; Javi dice que no merece arreglarla: se cuenta para ver si va a más).
 // Es un coche viejo y cada cosa suena. La app aprende cómo suena cada una en TU coche:
 //  1) Oye un golpe de sonido corto (algo que sobresale del ruido de fondo).
 //  2) Mira qué estaba pasando en ese momento con los otros sensores: girando (giroscopio),
@@ -11,11 +12,12 @@
   const NOW = () => Date.now();
   const T = () => window.VoyagerTurn;
   const DB = () => window.VoyagerDB;
-  const KINDS = { volante: '🔊 volante', embrague: '🔊 embrague', cambio: '🔊 cambio de marcha', freno: '🔊 freno' };
+  const KINDS = { mano: '🅿️ freno de mano', rotula: '🔊 golpe de rótula', volante: '🔊 volante', embrague: '🔊 embrague', cambio: '🔊 cambio de marcha', freno: '🔊 freno' };
   const NB = 24, BANDS = Array.from({ length: NB + 1 }, (_, i) => 60 * Math.pow(200, i / NB));
 
   // ---------------------------------------------------------------- Lo que dicen los otros sensores
-  const ctx = { rpm: [], gps: null, gpsT: 0, stopT: 0, movedT: 0 };
+  const ctx = { rpm: [], gps: null, gpsT: 0, stopT: 0, movedT: 0, bumpT: 0, loud: [] };
+  window.addEventListener('voyager-bump', () => { ctx.bumpT = NOW(); });
   window.addEventListener('voyager-obd', e => {
     const d = e.detail; if (!d || d.rpm == null) return;
     ctx.rpm.push({ t: NOW(), rpm: d.rpm }); if (ctx.rpm.length > 40) ctx.rpm.shift();
@@ -37,9 +39,17 @@
     return !!(g0 && g1 && g0 !== g1);
   }
   // Qué está pasando ahora según los otros sensores (null = no se sabe)
-  function context(t) {
-    const tr = T() && T().turnRate ? T().turnRate() : null;
-    if (tr != null && Math.abs(tr) > 8 && kmhNow() < 30) return 'volante';
+  // Golpe fuerte: mucho más fuerte que los golpes normales de este coche y sobre todo en graves (un «clonc»)
+  function loudKnock(ev) {
+    const L = ctx.loud.slice().sort((a, b) => a - b), med = L.length >= 10 ? L[L.length >> 1] : 60;
+    const low = ev.peak.slice(0, 10).reduce((s, x) => s + x, 0), high = ev.peak.slice(14).reduce((s, x) => s + x, 0);
+    return ev.total > Math.max(90, med * 2) && low > high;
+  }
+  function context(t, ev) {
+    const tr = T() && T().turnRate ? T().turnRate() : null, turning = tr != null && Math.abs(tr) > 8;
+    // La rótula: golpe fuerte al caer en un bache o al girar el volante
+    if (ev && loudKnock(ev) && (Math.abs(NOW() - ctx.bumpT) < 1500 || turning)) return 'rotula';
+    if (turning && kmhNow() < 30) return 'volante';
     const gc = gearChangeNear(t);
     if (gc === null) return undefined;                        // esperar a ver las vueltas de después
     if (gc) return 'cambio';
@@ -81,10 +91,10 @@
     const strong = ex.filter(x => x > 6).length, total = ex.reduce((s, x) => s + x, 0);
     const blink = T() && T().ear().hearing;                   // el tic-tac del intermitente no cuenta
     if (A.ev) {
-      A.ev.n++; A.ev.sum = A.ev.sum.map((s, i) => s + ex[i]);
+      A.ev.n++; A.ev.sum = A.ev.sum.map((s, i) => s + ex[i]); A.ev.peak = A.ev.peak.map((x, i) => Math.max(x, ex[i])); A.ev.total = Math.max(A.ev.total, total);
       if (A.ev.n >= 6 || strong < 2) { finish(A.ev); A.ev = null; }
     } else if (!blink && strong >= 4 && total > 45) {
-      A.ev = { t: NOW(), n: 1, sum: ex.slice() };
+      A.ev = { t: NOW(), n: 1, sum: ex.slice(), peak: ex.slice(), total };
     }
     // el fondo se adapta despacio (≈ 3 s) y no se deja arrastrar por los golpes
     const k = A.ev ? 0.005 : 0.03;
@@ -110,19 +120,37 @@
   }
   function finish(ev) {
     const v = norm(ev.sum.map(x => x / ev.n));
+    ctx.loud.push(ev.total); if (ctx.loud.length > 60) ctx.loud.shift();
     const decide = (tries) => {
-      const c = context(ev.t);
+      if (tries === 0 && loudKnock(ev)) return setTimeout(() => decide(1), 1200);   // el bache lo notan los sensores un poco después
+      const c = context(ev.t, ev);
       if (c === undefined && tries < 4) return setTimeout(() => decide(tries + 1), 1000);   // esperar a las vueltas del motor
       const guess = classify(v);
       if (c) learn(c, v);
-      const kind = c || guess;
+      let kind = c || guess;
+      if (kind === 'rotula' && !c && !loudKnock(ev)) kind = null;   // por la huella sola, solo si además es fuerte
       if (!kind) return;
+      if (kind === 'rotula') knockLog(ev, !c);
       const e = { t: ev.t, k: kind, heard: !c };             // heard = lo ha reconocido solo por el sonido
       A.recent.push(e); A.recent = A.recent.filter(x => NOW() - x.t < 60000);
       window.dispatchEvent(new CustomEvent('voyager-sound', { detail: e }));
       showLabel(kind);
     };
     decide(0);
+  }
+  // Registro de los golpes de rótula (privado): para ver si van a más con los meses
+  function knockLog(ev, heard) {
+    const d = DB() && DB().db(); if (!d) return;
+    const g = ctx.gps && NOW() - ctx.gpsT < 5000 ? ctx.gps : null;
+    const why = Math.abs(NOW() - ctx.bumpT) < 1500 ? 'bache' : heard ? 'oído' : 'volante';
+    d.car.knocks = [...(d.car.knocks || []), { t: ev.t, why, loud: Math.round(ev.total), kmh: g ? g.speed : null,
+      lat: g ? +g.lat.toFixed(5) : null, lon: g ? +g.lon.toFixed(5) : null }].slice(-1000);
+    DB().save();
+  }
+  // Golpes por semana (las últimas 8), para la pantalla de tendencias o para Javi
+  function knocksByWeek() {
+    const d = DB() && DB().db(), K = (d && d.car.knocks) || [], W = 7 * 864e5, now = NOW();
+    return Array.from({ length: 8 }, (_, i) => K.filter(k => now - k.t >= (7 - i) * W && now - k.t < (8 - i) * W).length);
   }
   let labelT = 0;
   function showLabel(kind) {
@@ -132,10 +160,47 @@
   }
   setInterval(tick, 50);
 
+  // ---------------------------------------------------------------- Freno de mano
+  // Al subirlo hace «ra-ca-ca-ca»: chasquidos secos muy seguidos (cada 30–130 ms) durante medio segundo o
+  // más, con el coche parado. Se buscan esos chasquidos en la onda del sonido (no en el espectro).
+  const HB = { buf: null, lastT: 0, clicks: [], bgE: 0, firedT: 0 };
+  function hbTick() {
+    if (!$('#dash') || $('#dash').hidden || !A.an || !A.ctx) return;
+    if (kmhNow() > 2) { HB.clicks = []; return; }
+    const an = A.an, n = an.fftSize; if (!HB.buf || HB.buf.length !== n) HB.buf = new Float32Array(n);
+    an.getFloatTimeDomainData(HB.buf);
+    const sr = A.ctx.sampleRate, tEnd = A.ctx.currentTime, tStart = tEnd - n / sr, B = Math.round(sr * 0.002);
+    const E = [];
+    for (let i = B; i + B <= n; i += B) { let e = 0; for (let j = i; j < i + B; j++) { const d = HB.buf[j] - HB.buf[j - 1]; e += d * d; } E.push(e / B); }
+    const sorted = E.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1] || 0;
+    HB.bgE = HB.bgE ? HB.bgE * 0.95 + med * 0.05 : med;
+    for (let k = 0; k < E.length; k++) {
+      const t = tStart + (k + 1) * B / sr;
+      if (t <= HB.lastT) continue;                       // ya mirado en la vuelta anterior
+      const last = HB.clicks[HB.clicks.length - 1];
+      if (E[k] > 12 * Math.max(HB.bgE, med) && E[k] > 1e-6 && (!last || t - last > 0.025)) HB.clicks.push(t);
+    }
+    HB.lastT = tEnd;
+    HB.clicks = HB.clicks.filter(t => tEnd - t < 1.6);
+    const C = HB.clicks; if (C.length < 5) return;
+    const gaps = C.slice(1).map((t, i) => t - C[i]).filter(g => g < 0.2), ok = gaps.filter(g => g >= 0.03 && g <= 0.13);
+    if (gaps.length < 4 || ok.length < gaps.length * 0.8) return;
+    const m = ok.reduce((s, x) => s + x, 0) / ok.length, sd = Math.sqrt(ok.reduce((s, x) => s + (x - m) * (x - m), 0) / ok.length);
+    if (sd > m * 0.45 || NOW() - HB.firedT < 8000) return;   // ritmo de carraca: bastante regular
+    HB.firedT = NOW(); HB.clicks = [];
+    const e = { t: NOW(), k: 'mano', heard: true };
+    A.recent.push(e);
+    window.dispatchEvent(new CustomEvent('voyager-sound', { detail: e }));
+    window.dispatchEvent(new CustomEvent('voyager-handbrake', { detail: { t: NOW() } }));
+    showLabel('mano');
+  }
+  setInterval(hbTick, 30);
+
   window.VoyagerSounds = {
     // cuántos sonidos de estas clases en los últimos ms
     count: (kinds, ms) => A.recent.filter(x => NOW() - x.t < ms && kinds.includes(x.k)).length,
     last: () => A.recent[A.recent.length - 1] || null,
+    knocksByWeek,
     learnedOf: () => { const P = prints() || {}; const o = {}; for (const k of Object.keys(KINDS)) o[k] = P[k] ? P[k].n : 0; return o; },
     _t: { norm, cos, classify, KINDS },
   };

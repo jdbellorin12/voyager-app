@@ -606,6 +606,7 @@
     active: () => ({ left: !!(Blink.on && (Blink.hazard || Blink.side === 'left')), right: !!(Blink.on && (Blink.hazard || Blink.side === 'right')), hazard: !!(Blink.on && Blink.hazard) }),
     // grados por segundo que gira el coche ahora (null si el giroscopio no está activo)
     turnRate: () => gyroLive() ? Gyro.rate : null,
+    inRoundabout: () => RO.in,
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
     _t: { Ear, onsetAt, rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },
