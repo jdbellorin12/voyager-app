@@ -75,20 +75,32 @@ export async function detectRoad(lat, lon, extra = {}) {
     + `${a(40, 'nwr')}[amenity=parking][parking~"underground|multi-storey"];out count;`
     + `(${a(70, 'node')}[highway~"^(traffic_signals|crossing)$"];${a(90, 'node')}[railway=level_crossing];${a(160, 'nwr')}[barrier=toll_booth];`
     + `${a(150, 'nwr')}[amenity=school];${a(90, 'way')}[highway=construction];${a(120, 'nwr')}[highway~"^(rest_area|services)$"];`
-    + `${a(4000, 'node')}[mountain_pass=yes];);out tags center 30;`;
+    + `${a(4000, 'node')}[mountain_pass=yes];);out tags center 30;`
+    + `way${a(80, '')}[amenity=parking];out tags geom 6;`;
   const r = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
   if (!r.ok) throw new Error('osm ' + r.status);
   const d = await r.json();
   return interpret(d.elements || [], lat, lon, extra);
 }
 
+function insidePoly(lat, lon, g) {
+  let inside = false;
+  for (let i = 0, j = g.length - 1; i < g.length; j = i++) {
+    const a = g[i], b = g[j];
+    if ((a.lat > lat) !== (b.lat > lat) && lon < (b.lon - a.lon) * (lat - a.lat) / (b.lat - a.lat) + a.lon) inside = !inside;
+  }
+  return inside;
+}
 // Interpreta la respuesta del mapa (separado para poder probarlo con datos guardados)
 export function interpret(els, lat, lon, extra = {}) {
-  const ways = els.filter(e => e.type === 'way' && e.geometry).map(e => ({ tags: e.tags, d: distToWay(lat, lon, e.geometry) })).sort((a, b) => a.d - b.d);
+  const ways = els.filter(e => e.type === 'way' && e.geometry && e.tags && e.tags.highway).map(e => ({ tags: e.tags, d: distToWay(lat, lon, e.geometry) })).sort((a, b) => a.d - b.d);
   const counts = els.filter(e => e.type === 'count').map(e => +(e.tags && e.tags.total) || 0);
   const kx = 111320 * Math.cos(lat * Math.PI / 180);
   const places = els.filter(e => e.type === 'node' && e.tags && e.tags.place).map(e => ({ type: e.tags.place, name: e.tags.name, d: Math.hypot((e.lon - lon) * kx, (e.lat - lat) * 110540) }));
   const tagsAll = els.filter(e => e.tags && !e.geometry && e.type !== 'count').map(e => e.tags);
+  // ¿Estás dentro del dibujo de un aparcamiento? (muchos parkings de súper no tienen sus pasillos en el mapa)
+  const lots = els.filter(e => e.type === 'way' && e.geometry && e.tags && e.tags.amenity === 'parking');
+  const inLot = lots.find(e => insidePoly(lat, lon, e.geometry));
   const land = landOf(tagsAll.filter(t => t.landuse || t.natural || t.waterway));
   let setting = settingOf(counts[3] || 0, places);
   // Polígono: suelo industrial cerca y nada residencial ni comercial alrededor
@@ -110,6 +122,11 @@ export function interpret(els, lat, lon, extra = {}) {
   let kind = classify(ways, Math.max(counts[0] || 0, setting === 'campo' ? 0 : 6), (counts[1] || 0) > 0, (counts[2] || 0) > 0);
   const w0 = (ways[0] && ways[0].tags) || {};
   const svc = !w0.highway || /^(service|rest_area|services|unclassified)$/.test(w0.highway);
+  // Dentro de un parking, despacio y sin una calle de verdad pegada: escenario de parking
+  const slow = extra.ms == null || extra.ms < 25 / 3.6;
+  const realRoadClose = ways[0] && ways[0].d < 6 && !/^(service|unclassified)$/.test(w0.highway || '');
+  if (inLot && slow && !realRoadClose) kind = /underground|multi-storey/.test(inLot.tags.parking || '') ? 'garaje' : 'parking';
+  else if (!inLot && (counts[1] || 0) > 0 && slow && (!ways[0] || ways[0].d > 12) && kind !== 'gasolinera') kind = 'parking';
   if ((counts[4] || 0) > 0 && svc) kind = 'garaje';
   else if (svc && tagsAll.some(t => /^(rest_area|services)$/.test(t.highway || ''))) kind = 'descanso';
   else if (kind === 'calle' && /^(sett|cobblestone|unhewn_cobblestone|paving_stones)$/.test(w0.surface || '')) kind = 'casco';

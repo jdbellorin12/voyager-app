@@ -231,7 +231,15 @@
 
   // ---------------------------------------------------------------- 6. Limpiaparabrisas
   // El ruido del limpia (barrido de ida y vuelta) se repite con un ritmo fijo entre 0,8 y 10 segundos.
-  const W = { env: [], on: false, period: 0, offT: 0, lastCalc: 0 };
+  // Ojo: el volante al girar también hace un ruido que se repite (maniobrando, de un lado a otro).
+  // Por eso: mientras giras no cuenta, y para encenderlo el ritmo tiene que salir igual varias veces
+  // seguidas (más veces si el tiempo dice que no llueve).
+  const W = { env: [], turn: [], on: false, period: 0, offT: 0, lastCalc: 0, hits: 0, lastR: 0 };
+  function turningNow() {
+    const tr = T() && T().turnRate ? T().turnRate() : null;
+    if (tr != null && Math.abs(tr) > 6) return true;                 // girando más de 6° por segundo
+    return !!(gps && gps.speed != null && gps.speed < 8 && tr == null && NOW() - gps.t < 5000 && W.slowTurn);
+  }
   function wiperTick() {
     const an = A.an;
     if (!an) { W.env = []; W.on = false; return; }
@@ -239,11 +247,18 @@
     const hz = A.sr / 2 / A.buf.length; let p = 0;
     for (let i = Math.floor(300 / hz); i < 3000 / hz; i++) p += Math.pow(10, A.buf[i] / 10);
     W.env.push(Math.log10(p + 1e-12)); if (W.env.length > 400) W.env.shift();
+    W.turn.push(turningNow() ? 1 : 0); if (W.turn.length > 400) W.turn.shift();
     if (NOW() - W.lastCalc < 2000 || W.env.length < 200) return;
     W.lastCalc = NOW();
     const r = wiperRhythm(W.env, 0.05);
     const blink = T() && T().ear().hearing;
-    if (r && !blink) { W.on = true; W.period = r; W.offT = 0; }
+    const turnShare = W.turn.reduce((s, x) => s + x, 0) / W.turn.length;
+    const w = window.Car3D && window.Car3D.weather && window.Car3D.weather();
+    const wet = !!(w && /lluvia|tormenta|nieve|niebla/.test(w.kind));
+    const ok = r && !blink && (turnShare < 0.2 || (W.on && turnShare < 0.6));
+    // mismo ritmo (±20 %) que la vez anterior: una más seguida
+    W.hits = ok ? (W.lastR && Math.abs(r - W.lastR) / W.lastR < 0.2 ? W.hits + 1 : 1) : 0; W.lastR = ok ? r : 0;
+    if (ok && (W.on || W.hits >= (wet ? 2 : 4))) { W.on = true; W.period = r; W.offT = 0; }
     else if (W.on) { if (!W.offT) W.offT = NOW(); if (NOW() - W.offT > Math.max(6000, W.period * 2500)) W.on = false; }
   }
   function wiperRhythm(env, dt) {
@@ -275,7 +290,12 @@
   setInterval(() => { if (!$('#dash').hidden && A.an) { A.an.getFloatFrequencyData(A.buf); wiperTick(); } }, 50);
   setInterval(limitTick, 500);
   setInterval(() => { if (BP.dirty || BP.ratios.length >= 20) suspClose(); }, 5 * 60000);
-  window.addEventListener('voyager-gps', e => { gps = e.detail; if (!gps) return; fuelTick(gps); parkTick(gps); });
+  window.addEventListener('voyager-gps', e => {
+    const prev = gps; gps = e.detail; if (!gps) return;
+    // sin giroscopio: despacio y cambiando de rumbo = maniobrando con el volante
+    W.slowTurn = !!(prev && prev.heading != null && gps.heading != null && Math.abs(((gps.heading - prev.heading) % 360 + 540) % 360 - 180) > 10);
+    fuelTick(gps); parkTick(gps);
+  });
 
   // ---------------------------------------------------------------- Panel
   let bumpMap = null;

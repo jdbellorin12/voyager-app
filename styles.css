@@ -99,7 +99,9 @@ body.dash-on { overflow: hidden; }
 #dash button.danger { background: #8b1d1d; color: #fff; }
 #dash button.on { background: #1a7f37; }
 #dash .dest a.button { background: #1b222d; border-color: #2b3442; color: #f2f5f9; }
-.dtop { display: flex; align-items: center; gap: 10px; }
+.dtop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; row-gap: 6px; }
+/* Salir siempre a la vista, a la izquierda (antes se salía por la derecha de la pantalla) */
+#dash .dexit { flex: none; min-height: 44px; font-weight: 700; }
 .dtop #dClock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .dsmall { color: #9aa4b2; font-size: 14px; }
 .dspacer { flex: 1; }

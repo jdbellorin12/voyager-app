@@ -19,6 +19,9 @@ const OBD = (() => {
     null,
   ];
 
+  // El adaptador de la Voyager (Allstric, se anuncia como «OBDII»): servicio FFF0, escribir FFF2, leer FFF1
+  const KNOWN = { service: full(0xfff0), write: full(0xfff2), read: full(0xfff1) };
+
   let device = null, writer = null, notifier = null;
   let buffer = '', pending = null;
   const queue = [];
@@ -50,6 +53,11 @@ const OBD = (() => {
     writer = notifier = null;
     device = null;
     let lastReqErr = null;
+    // Primero una lista que solo enseña el adaptador conocido; si no sale (o la cierras), la lista completa
+    try {
+      device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'OBD' }, { services: [KNOWN.service] }], optionalServices: SERVICES });
+      log('Lista corta (solo el adaptador conocido)');
+    } catch (err) { log('Lista corta: ' + ((err && (err.name + ' ' + err.message)) || err)); }
     for (let i = 0; i < SERVICE_LISTS.length && !device; i++) {
       const list = SERVICE_LISTS[i];
       const opts = list ? { acceptAllDevices: true, optionalServices: list } : { acceptAllDevices: true };
@@ -73,6 +81,24 @@ const OBD = (() => {
     if (!server) throw fail('Conectar por Bluetooth', lastErr);
     log('Conectado por Bluetooth');
 
+    // Camino rápido: ir directo al servicio y las partes conocidas, sin repasar todo el aparato
+    try {
+      const s = await server.getPrimaryService(KNOWN.service);
+      writer = await s.getCharacteristic(KNOWN.write);
+      notifier = await s.getCharacteristic(KNOWN.read);
+      log('Adaptador conocido: escribir FFF2, leer FFF1');
+    } catch (err) { writer = notifier = null; log('No es el adaptador conocido, busco sus partes…'); }
+    if (!writer || !notifier) await discover(server);
+
+    try { await notifier.startNotifications(); }
+    catch (err) { throw fail('Activar avisos del adaptador', err); }
+    notifier.addEventListener('characteristicvaluechanged', onData);
+    emit('status', 'Preparando el adaptador…');
+    await init();
+    emit('connected', device.name || 'Adaptador OBD');
+  }
+
+  async function discover(server) {
     // Buscar servicios: primero todos de golpe, y si no, uno a uno
     let services = [];
     try { services = await server.getPrimaryServices(); }
@@ -101,13 +127,6 @@ const OBD = (() => {
     writer = both ? both.w : (found.find(f => f.w) || {}).w;
     if (!writer || !notifier) throw fail('NO_CHAR');
     log('Uso: escribir ' + short(writer.uuid) + ', leer ' + short(notifier.uuid));
-
-    try { await notifier.startNotifications(); }
-    catch (err) { throw fail('Activar avisos del adaptador', err); }
-    notifier.addEventListener('characteristicvaluechanged', onData);
-    emit('status', 'Preparando el adaptador…');
-    await init();
-    emit('connected', device.name || 'Adaptador OBD');
   }
 
   function disconnect() {
@@ -180,10 +199,37 @@ const OBD = (() => {
     log('Protocolo ' + t.label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
     return ok;
   }
+  // Camino rápido: la Voyager habla ISO 14230-4 KWP (comprobado). Se va directo, sin reiniciar el
+  // adaptador ni probar otras formas. Solo si no contesta se hace la búsqueda completa de antes.
+  async function quick(t) {
+    for (const c of ['ATD', ...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} }
+    let r = '';
+    for (let i = 0; i < 2; i++) {   // la primera a veces solo despierta al coche
+      try { r = await send('0100', 8000); } catch (e) { r = '(' + e.message + ')'; }
+      if (answered(r)) break;
+    }
+    const ok = answered(r);
+    log('Directo ' + t.label + ': ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 120)));
+    return ok;
+  }
   async function init() {
-    try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
     ecuOk = false;
     let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
+    const first = TRIES.find(t => t.id === saved && /^kwp/.test(t.id)) || TRIES[0];
+    const second = TRIES.find(t => t.id === (first.id.startsWith('kwp4') ? 'kwp5' : 'kwp4'));
+    for (const t of [first, second]) {
+      emit('status', 'Conectando con el coche…');
+      if (await quick(t)) {
+        ecuOk = true; raw._forma = t.id;
+        try { localStorage.setItem(SAVED, t.id); } catch {}
+        let proto = ''; try { proto = await send('ATDPN'); } catch {}
+        log('Protocolo final: ' + (proto || '?'));
+        emit('protocol', proto);
+        return;
+      }
+    }
+    log('El camino rápido no ha contestado: búsqueda completa');
+    try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
     const order = TRIES.slice().sort((x, y) => (y.id === saved) - (x.id === saved));
     for (const t of order) {
       emit('status', 'Buscando cómo habla el coche (' + t.label + ')…');
