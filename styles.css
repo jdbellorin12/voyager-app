@@ -255,3 +255,6 @@ body.dash-on { overflow: hidden; }
 .tabs button.alert span { animation: vigblink 1s steps(2) infinite; }
 @keyframes vigblink { 50% { opacity: .2; } }
 .vigev .link { margin-top: 4px; }
+
+/* Sonido del coche reconocido (volante, embrague, cambio, freno) */
+.dtop .dsound { white-space: nowrap; color: #7cc4ff; font-weight: 600; }

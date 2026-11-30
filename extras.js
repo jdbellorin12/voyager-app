@@ -255,10 +255,16 @@
     const turnShare = W.turn.reduce((s, x) => s + x, 0) / W.turn.length;
     const w = window.Car3D && window.Car3D.weather && window.Car3D.weather();
     const wet = !!(w && /lluvia|tormenta|nieve|niebla/.test(w.kind));
-    const ok = r && !blink && (turnShare < 0.2 || (W.on && turnShare < 0.6));
+    // Con el tiempo seco (sol, nubes) no se encienden por el micro: saltaban con ruidos que se repiten
+    // (volante, embrague, la carretera). Solo si el tiempo no se sabe, y entonces con mucha exigencia.
+    const dry = !!(w && !w.old && !wet);
+    // ruidos del coche reconocidos (sounds.js) en los últimos 20 s: lo que se repite es eso, no el limpia
+    const S = window.VoyagerSounds, carNoise = S ? S.count(['volante', 'embrague', 'cambio', 'freno'], 20000) : 0;
+    const ok = r && !blink && !dry && carNoise < 2 && (turnShare < 0.2 || (W.on && turnShare < 0.6));
     // mismo ritmo (±20 %) que la vez anterior: una más seguida
     W.hits = ok ? (W.lastR && Math.abs(r - W.lastR) / W.lastR < 0.2 ? W.hits + 1 : 1) : 0; W.lastR = ok ? r : 0;
-    if (ok && (W.on || W.hits >= (wet ? 2 : 4))) { W.on = true; W.period = r; W.offT = 0; }
+    if (ok && (W.on || W.hits >= (wet ? 2 : 6))) { W.on = true; W.period = r; W.offT = 0; }
+    if (dry && W.on) W.on = false;
     else if (W.on) { if (!W.offT) W.offT = NOW(); if (NOW() - W.offT > Math.max(6000, W.period * 2500)) W.on = false; }
   }
   function wiperRhythm(env, dt) {
