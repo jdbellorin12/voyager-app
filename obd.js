@@ -414,9 +414,10 @@ const OBD = (() => {
     for (let line of lines) {
       if (/NODATA|ERROR|UNABLE|SEARCHING/.test(line)) continue;
       line = line.replace(/^\d:/, '');           // líneas numeradas (CAN multitrama)
-      let i = line.indexOf(header);
-      if (i < 0) continue;
-      let hex = line.slice(i + 2);
+      // La respuesta tiene que EMPEZAR por la cabecera (43/47); si aparece en medio
+      // es otra respuesta mezclada o ruido, y salen códigos inventados
+      if (!line.startsWith(header) || !/^[0-9A-F]+$/.test(line)) continue;
+      let hex = line.slice(2);
       // En CAN viene un byte con el nº de códigos; si sobra un byte impar, lo quitamos
       if ((hex.length / 2) % 2 === 1) hex = hex.slice(2);
       for (let j = 0; j + 3 < hex.length; j += 4) {

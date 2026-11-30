@@ -1067,6 +1067,15 @@
     let codes;
     try { codes = await OBD.readDtcs(); vig.checks++; vig.lastErr = ''; }
     catch { vig.lastErr = 'El coche no contestó a la última comprobación.'; return; }
+    // Un código nuevo solo cuenta si sale también en una segunda lectura: al arrancar o con
+    // la conexión a medias llegan respuestas basura que parecen averías
+    const all = [...codes.stored, ...codes.pending];
+    if (all.some(c => !vig.seen.has(c))) {
+      let again;
+      try { await new Promise(r => setTimeout(r, 1500)); again = await OBD.readDtcs(); } catch { return; }
+      const ok = new Set([...again.stored, ...again.pending]);
+      codes = { stored: codes.stored.filter(c => ok.has(c)), pending: codes.pending.filter(c => ok.has(c)) };
+    }
     found([...codes.stored, ...codes.pending], 'normal', null, codes);
   }
   async function found(list, how, deepInfo, codes) {
