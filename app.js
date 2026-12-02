@@ -1208,6 +1208,59 @@
   });
   setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
 
+  // ---------- Centralita y botones del volante (solo lectura) ----------
+  const ecuLog = [];
+  let restShot = null;
+  function ecuShow(html, line) { if (line) ecuLog.push(line); $('#ecuResult').insertAdjacentHTML('afterbegin', html); }
+  async function ecuBusy(fn) {
+    if (!(await needObd())) return null;
+    const wait = Date.now() + 8000;
+    while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
+    vig.busy = true;
+    try { return await fn(); } finally { vig.busy = false; }
+  }
+  $('#ecuId').addEventListener('click', async () => {
+    ecuShow('<p class="hint">Leyendo la ficha… (unos segundos)</p>');
+    const d = await ecuBusy(() => OBD.readEcuId());
+    if (!d) return;
+    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, 'Ficha: ' + d.why);
+    ecuShow('<p class="ok"><b>Ficha de la centralita</b></p>' + d.items.map(i => `<p>${esc(i.name)}: <b>${esc(i.text || '—')}</b> <span class="hint">${esc(i.hex)}</span></p>`).join(''),
+      'Ficha (dir ' + d.addr + '):\n' + d.items.map(i => `  ${i.id} ${i.name}: ${i.text} [${i.hex}]`).join('\n'));
+  });
+  $('#btnRest').addEventListener('click', async () => {
+    ecuShow('<p class="hint">Foto en reposo… no toques nada (hasta medio minuto)</p>');
+    const d = await ecuBusy(() => OBD.snapshotBlocks());
+    if (!d) return;
+    if (!d.ok) { restShot = null; return ecuShow(`<p class="warn">${esc(d.why)} Esta centralita no enseña sus datos internos así.</p>`, 'Reposo: ' + d.why); }
+    restShot = d.blocks;
+    ecuShow(`<p class="ok">Foto en reposo hecha: ${Object.keys(d.blocks).length} bloques. Ahora elige qué vas a pulsar.</p>`,
+      'Reposo: bloques ' + Object.keys(d.blocks).join(','));
+  });
+  $('#btnPress').addEventListener('click', async () => {
+    if (!restShot) return ecuShow('<p class="warn">Primero haz la «Foto en reposo».</p>');
+    const what = $('#btnWhat').value;
+    ecuShow(`<p class="hint">Mantén pulsado: ${esc(what)}…</p>`);
+    const d = await ecuBusy(() => OBD.snapshotBlocks());
+    if (!d) return;
+    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, what + ': ' + d.why);
+    const diffs = [];
+    for (const [blk, b] of Object.entries(d.blocks)) {
+      const a = restShot[blk]; if (!a) continue;
+      b.forEach((v, i) => { if (a[i] !== v) diffs.push({ blk, i, from: a[i], to: v }); });
+    }
+    const h = v => v == null ? '--' : v.toString(16).padStart(2, '0').toUpperCase();
+    const list = diffs.map(x => `bloque ${x.blk} dato ${x.i}: ${h(x.from)}→${h(x.to)}`);
+    ecuShow(diffs.length
+      ? `<p class="ok"><b>${esc(what)}:</b> han cambiado ${diffs.length} datos.</p><p class="hint">${esc(list.slice(0, 12).join(' · '))}${list.length > 12 ? ' …' : ''}</p><p class="hint">Ojo: con el motor en marcha cambian datos solos (vueltas, temperaturas). Repite la prueba un par de veces.</p>`
+      : `<p class="warn"><b>${esc(what)}:</b> no ha cambiado nada. La centralita no se entera (o no lo enseña).</p>`,
+      what + ': ' + (list.join('; ') || 'sin cambios'));
+  });
+  $('#ecuCopy').addEventListener('click', async () => {
+    const txt = 'Voyager · centralita y botones\n' + (ecuLog.join('\n') || '(sin pruebas todavía)');
+    try { await navigator.clipboard.writeText(txt); ecuShow('<p class="ok">Copiado: pégalo en el chat con Claude.</p>'); }
+    catch { ecuShow(`<pre style="white-space:pre-wrap">${esc(txt)}</pre>`); }
+  });
+
   // ---------- Libro ----------
   const TYPE_LABEL = { compra: 'Compra', repostaje: 'Repostaje', km: 'Km', mantenimiento: 'Mantenimiento', reparacion: 'Reparación', recorrido: 'Recorrido', otro: 'Otro' };
   const form = $('#entryForm');

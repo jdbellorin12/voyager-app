@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=35">
+<link rel="stylesheet" href="styles.css?v=36">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
 window.APP_V = 35;
@@ -136,6 +136,25 @@ window.APP_V = 35;
       <p class="hint">Con el OBD conectado, la llave en contacto y el motor parado: pulsa y arranca. Mide la batería parada, cuánto baja al arrancar y si el alternador carga. Además, la app lo mide sola cada vez que arrancas con el OBD conectado y avisa semanas antes si va a menos.</p>
       <div class="row"><button id="batTest" class="primary">Hacer la prueba</button></div>
       <div id="batTestResult"></div>
+    </div>
+    <div class="card">
+      <h3>🎛 Centralita y botones del volante</h3>
+      <p class="hint">Solo lee, no cambia nada del coche. Con la llave en contacto (motor parado vale).<br>
+      <b>1. Ficha:</b> saca el número de pieza de la centralita del motor. Con él se sabe si es de las que llevan control de crucero.<br>
+      <b>2. Prueba de botones:</b> pulsa «Foto en reposo» sin tocar nada. Luego elige qué vas a pulsar, mantenlo pulsado y toca «Foto pulsando». La app dice si la centralita se ha enterado. Empieza por el freno: si con el freno sí cambia algo, la prueba funciona en tu coche.</p>
+      <div class="row"><button id="ecuId" class="primary">1. Leer ficha de la centralita</button></div>
+      <div class="row">
+        <button id="btnRest">2. Foto en reposo</button>
+        <select id="btnWhat">
+          <option>Pedal de freno</option><option>Pedal de embrague</option>
+          <option>Botón volante izquierda arriba</option><option>Botón volante izquierda abajo</option>
+          <option>Botón volante derecha arriba</option><option>Botón volante derecha abajo</option>
+          <option>Botón volante (otro)</option>
+        </select>
+        <button id="btnPress">Foto pulsando</button>
+      </div>
+      <div id="ecuResult"></div>
+      <div class="row"><button id="ecuCopy">Copiar resultados para Claude</button></div>
     </div>
     <div class="card">
       <h3>🎙 Clase de sonidos</h3>
@@ -312,18 +331,18 @@ window.APP_V = 35;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=35"></script>
-<script src="obd.js?v=35"></script>
-<script src="guia.js?v=35"></script>
-<script src="vlog.js?v=35"></script>
-<script src="app.js?v=35"></script>
-<script src="turn.js?v=35"></script>
-<script src="extras.js?v=35"></script>
-<script src="sounds.js?v=35"></script>
-<script src="tyre.js?v=35"></script>
-<script src="trends.js?v=35"></script>
-<script src="dashedit.js?v=35"></script>
+<script src="dtc.js?v=36"></script>
+<script src="obd.js?v=36"></script>
+<script src="guia.js?v=36"></script>
+<script src="vlog.js?v=36"></script>
+<script src="app.js?v=36"></script>
+<script src="turn.js?v=36"></script>
+<script src="extras.js?v=36"></script>
+<script src="sounds.js?v=36"></script>
+<script src="tyre.js?v=36"></script>
+<script src="trends.js?v=36"></script>
+<script src="dashedit.js?v=36"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=35"></script>
+<script type="module" src="car3d.js?v=36"></script>
 </body>
 </html>
