@@ -44,8 +44,8 @@
 
   // Lo que se ve ahora mismo, para empezar a editar desde ahí
   function measure() {
-    const sr = dash.querySelector('.dspeed').getBoundingClientRect(), gr = grid.getBoundingClientRect();
-    const d3 = portrait() ? sr.height / (sr.height + gr.height || 1) : sr.width / (sr.width + gr.width || 1);
+    // v37: el 3D ya va a pantalla completa en su propia página; el tamaño del 3D no se ajusta aquí
+    const d3 = 55;
     const vis = tiles().filter(t => getComputedStyle(t).display !== 'none');
     const fs = vis.length ? parseFloat(getComputedStyle(vis[0].querySelector('span')).fontSize) : 28;
     const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 2;

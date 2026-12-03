@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES } from './roads.js?v=29';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=37';
 import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
@@ -86,6 +86,7 @@ window.addEventListener('voyager-gps', e => {
   target = g.speed != null ? g.speed : 0; lastGpsT = Date.now();
   brakeFromGps(g);
   revFromGps(g);
+  fastFromGps(e.detail);
   roadFromGps(g);
   updateWeather(lastPos);
 });
@@ -258,10 +259,11 @@ function onOrientation(e) {
 }
 function startMotion() {
   if (Brake.motionAsked || typeof DeviceMotionEvent === 'undefined') return; Brake.motionAsked = true;
-  const go = () => window.addEventListener('devicemotion', onMotion);
+  Brake.motionPending = typeof DeviceMotionEvent.requestPermission === 'function';
+  const go = () => { Brake.motionPending = false; Brake.motionOk = true; window.addEventListener('devicemotion', onMotion); };
   const goO = () => { window.addEventListener('deviceorientation', onOrientation); window.addEventListener('deviceorientationabsolute', onOrientation); };
   if (typeof DeviceMotionEvent.requestPermission === 'function')   // iOS: hay que pedirlo al tocar
-    DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') go(); }).catch(() => {});
+    DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') go(); else Brake.motionPending = false; }).catch(() => { Brake.motionPending = false; Brake.motionAsked = false; });
   else go();
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
     DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') goO(); }).catch(() => {});
@@ -283,8 +285,56 @@ function setRoad(kind, name, env, town) {
   Road.kind = kind; Road.env = env; Road.name = name || ''; Road.town = town || '';
   if (changed) views.forEach(v => v.setBiome && v.setBiome(kind));
   const where = Road.town ? Road.town : env.setting === 'campo' ? 'campo' + (env.land ? ' (' + LAND_NAMES[env.land] + ')' : '') : env.setting;
-  document.querySelectorAll('.road-chip').forEach(el => { el.textContent = [ROAD_NAMES[kind], Road.name, where].filter(Boolean).join(' · '); el.hidden = false; });
+  document.querySelectorAll('.road-chip').forEach(el => { el.textContent = [ROAD_NAMES[kind], where].filter(Boolean).join(' · '); el.hidden = false; });
+  showStreet();
 }
+// Arriba a la derecha del salpicadero: SOLO el nombre de la calle (sin «Calle ·» ni el tipo de vía).
+// Sin nombre: el de la gasolinera o el parking, o el pueblo.
+function showStreet() {
+  const el = document.getElementById('dStreet'); if (!el) return;
+  const t = Fast.label || Road.name || Road.town || '';
+  if (el.textContent !== t) el.textContent = t;
+}
+
+// ---------------------------------------------------------------- Escenario rápido (v37)
+// Con el mapa de los alrededores ya cargado (turn.js lo baja por delante del coche), en cada posición del GPS
+// se mira en el propio aparato: la calle que lleva tu dirección (nombre al momento), si estás dentro del
+// dibujo de un aparcamiento y si hay una gasolinera pegada. Así se ENTRA y se SALE del parking, la
+// gasolinera y el casco histórico en 1-2 segundos, sin esperar a otra consulta (antes se quedaban pegados).
+const Fast = { cand: null, n: 0, nameCand: '', nameN: 0, label: '', t: 0 };
+const COBBLE = /^(sett|cobblestone|unhewn_cobblestone|paving_stones)$/;
+function fastKind(g) {
+  const T = window.VoyagerTurn; if (!T || !T.street || !T.mapReady()) return null;
+  const kmh = g.speed != null ? g.speed : (Brake.ms || 0) * 3.6;
+  const st = T.street(g), lot = T.lot(g.lat, g.lon), fuel = T.fuelNear(g.lat, g.lon, 40);
+  const realRoad = st && st.d < 7 && !/^(service|unclassified)$/.test(st.hw);
+  let kind = null, label = st ? st.name : '';
+  if (fuel && kmh < 20 && !(realRoad && kmh > 8)) { kind = 'gasolinera'; label = fuel.name; }
+  else if (lot && kmh < 25 && !realRoad) { kind = /underground|multi-storey/.test(lot.parking || '') ? 'garaje' : 'parking'; label = lot.name || (st && st.d < 10 ? st.name : '') || 'Parking'; }
+  else if (st) {
+    const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0;
+    kind = classify([{ tags: st.tags }], urban, false, false);
+    if (kind === 'calle' && COBBLE.test(st.tags.surface || '')) kind = 'casco';
+    // lo que solo sabe la consulta grande (área de descanso, puerto de montaña) se respeta en carretera
+    if (/^(descanso|puerto)$/.test(Road.heavy || '') && /^(carretera|autovia|tierra)$/.test(kind || '') && Date.now() - Road.heavyT < 60000) kind = Road.heavy;
+  }
+  return { kind, label };
+}
+function fastFromGps(g) {
+  if (Road.lost) return;                                   // en un túnel sin GPS manda el túnel
+  const r = fastKind(g); if (!r) return;
+  Fast.t = Date.now();
+  // nombre: cambia en cuanto dos posiciones seguidas coinciden (o una, si vas pegado a esa calle)
+  if (r.label !== Fast.label) {
+    if (r.label === Fast.nameCand) Fast.nameN++; else { Fast.nameCand = r.label; Fast.nameN = 1; }
+    if (Fast.nameN >= 2 || (r.label && r.kind && r.kind !== 'parking' && r.kind !== 'gasolinera' && Fast.nameN >= 1 && g.speed > 15)) { Fast.label = r.label; showStreet(); }
+  } else Fast.nameN = 0;
+  if (!r.kind) return;
+  if (r.kind === Fast.cand) Fast.n++; else { Fast.cand = r.kind; Fast.n = 1; }
+  const need = /^(parking|garaje|gasolinera)$/.test(r.kind) || /^(parking|garaje|gasolinera|casco)$/.test(Road.kind) ? 2 : 3;
+  if (Fast.n >= need && r.kind !== Road.kind) setRoad(r.kind, Fast.label, Road.env, Road.town);
+}
+window.addEventListener('voyager-trip-end', () => { Fast.label = ''; Fast.cand = null; showStreet(); });
 // Cosas puntuales (semáforo, paso de cebra, colegio, obras, paso a nivel, peaje): aparecen delante y pasan
 function spawnFeatures(list) {
   const now = Date.now();
@@ -300,6 +350,12 @@ async function roadFromGps(g) {
     const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow(), ms: Brake.ms });
     const kind = r.kind || (Brake.ms > 26 ? 'autovia' : null), env = { setting: r.setting, land: r.land };
     spawnFeatures(r.features);
+    Road.heavy = kind; Road.heavyT = Date.now();
+    if (Date.now() - Fast.t < 15000 && Fast.cand) {
+      const k2 = keyOf(Road.kind, env);
+      if (k2 !== keyOf(Road.kind, Road.env) || r.town !== Road.town) setRoad(Road.kind, Road.name, env, r.town);
+      Road.first = false; Road.pending = null; return;
+    }
     const k = kind && keyOf(kind, env);
     // La primera respuesta (al arrancar) se pone ya: parado en un parking no hay una segunda posición que la confirme
     if (kind && (k === Road.pending || Road.first)) { Road.first = false; setRoad(kind, r.name, env, r.town); }
@@ -443,6 +499,7 @@ class View {
     c.target.copy(this.look); c.enableDamping = true; c.enablePan = false;
     c.minDistance = 4; c.maxDistance = mode === 'drive' ? 14 : 11; c.maxPolarAngle = Math.PI * 0.49;
     c.autoRotate = mode === 'show'; c.autoRotateSpeed = 0.6;
+    if (mode === 'drive') { c.enabled = false; r.domElement.style.touchAction = 'pan-x pan-y'; }
     c.addEventListener('start', () => { this.lastUser = Date.now(); c.autoRotate = false; });
     c.addEventListener('end', () => { this.lastUser = Date.now(); });
     r.domElement.addEventListener('dblclick', () => { this.lastUser = 0; });
@@ -694,7 +751,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {

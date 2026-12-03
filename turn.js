@@ -49,13 +49,17 @@
     return m || null;
   }
   function onsetAt(tSec) {
+    const gap = tSec - (Ear.lastOn || 0), P = Ear.period || 0.7;
+    if (Blink.on && Blink.src === 'sonido' && Ear.lastOn && gap > P * 0.95 && gap < P * 2.2) Blink.gapT = NOW();
     Ear.onsets.push(tSec); if (Ear.onsets.length > 16) Ear.onsets.shift();
     Ear.lastOn = tSec;
     const s = store(), learned = s && s.car().blinkPeriod || null;
     const m = rhythm(Ear.onsets, learned);
     if (m) {
       const was = blinking();
-      Ear.period = m; Ear.rhythmUntil = tSec + m * 1.6; Ear.beatT = NOW();
+      Ear.period = m; Ear.rhythmUntil = tSec + m * 1.6;
+      const ph = Ear.beatT ? ((NOW() - Ear.beatT) % (m * 1000)) / (m * 1000) : 0;
+      if (!was || !Ear.beatT || ph < 0.25 || ph > 0.75) Ear.beatT = NOW();   // el «tac» (a media vuelta) no mueve la fase
       if (!was) blinkStart('sonido');
       // aprende el ritmo de TU intermitente para no confundirse con otras cosas
       if (s) { const c = s.car(); if (!c.blinkPeriod) Ear.newPeriod = m; else Ear.newPeriod = c.blinkPeriod * 0.9 + m * 0.1; }
@@ -133,8 +137,12 @@
     Gyro.yaw += Gyro.rate * dt;
     Gyro.calYaw = (Gyro.calYaw || 0) + w * dt;
   }
-  function gyroStart() {
-    if (Gyro.asked || typeof DeviceMotionEvent === 'undefined') return; Gyro.asked = true;
+  // En iPhone/iPad el permiso de movimiento solo se puede pedir al tocar la pantalla: sin toque no se
+  // gasta el intento (antes se pedía con el GPS, fallaba siempre y el giroscopio nunca se encendía).
+  function gyroStart(byTouch) {
+    if (Gyro.asked || typeof DeviceMotionEvent === 'undefined') return;
+    if (typeof DeviceMotionEvent.requestPermission === 'function' && !byTouch) return;
+    Gyro.asked = true;
     const go = () => window.addEventListener('devicemotion', onMotion);
     if (typeof DeviceMotionEvent.requestPermission === 'function') DeviceMotionEvent.requestPermission().then(p => p === 'granted' && go()).catch(() => {});
     else go();
@@ -241,31 +249,42 @@
   // ============================================================ 2. Mapa (OpenStreetMap): ¿hacia dónde se puede girar?
   const Map = { ways: [], nodes: {}, adj: {}, at: null, busy: false, lastT: 0 };
   const HW = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
+  // v37: se pide un poco por delante (según rumbo y velocidad) para que el nombre de la calle no llegue tarde,
+  // y trae también los aparcamientos (para entrar y salir del escenario de parking al momento).
   async function mapFetch(g) {
-    if (Map.busy || NOW() - Map.lastT < 20000) return;
-    if (Map.at && distM(g.lat, g.lon, Map.at.lat, Map.at.lon) < 250) return;
+    if (Map.busy || NOW() - Map.lastT < 12000) return;
+    const v = g.speed || 0, ahead = g.heading != null && v > 25 ? Math.min(250, v / 3.6 * 12) : 0;
+    const c = ahead ? move(g.lat, g.lon, g.heading, ahead) : { lat: g.lat, lon: g.lon };
+    if (Map.at && distM(g.lat, g.lon, Map.at.lat, Map.at.lon) < (ahead ? 180 : 220)) return;
     Map.busy = true; Map.lastT = NOW();
     try {
-      const q = `[out:json][timeout:15];way(around:450,${g.lat.toFixed(5)},${g.lon.toFixed(5)})[highway~"^(${HW})$"];(._;>;);out body;nwr(around:450,${g.lat.toFixed(5)},${g.lon.toFixed(5)})[amenity=fuel];out center tags;`;
+      const at = `around:500,${c.lat.toFixed(5)},${c.lon.toFixed(5)}`;
+      const q = `[out:json][timeout:15];(way(${at})[highway~"^(${HW})$"];way(${at})[amenity=parking];);(._;>;);out body;nwr(${at})[amenity=fuel];out center tags;`;
       const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      mapLoad(await res.json()); Map.at = { lat: g.lat, lon: g.lon };
-    } catch {} finally { Map.busy = false; }
+      if (!res.ok) throw new Error('osm ' + res.status);
+      mapLoad(await res.json()); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW();
+    } catch { Map.lastT = NOW() - 8000; } finally { Map.busy = false; }
+  }
+  function move(lat, lon, head, m) {
+    const r = rad(head);
+    return { lat: lat + Math.cos(r) * m / 110540, lon: lon + Math.sin(r) * m / (111320 * Math.cos(rad(lat))) };
   }
   function mapLoad(j) {
-    const nodes = {}, ways = [], adj = {};
+    const nodes = {}, ways = [], adj = {}, lots = [];
     for (const e of j.elements || []) if (e.type === 'node') nodes[e.id] = [e.lat, e.lon];
     for (const e of j.elements || []) if (e.type === 'way' && e.nodes) {
       const t = e.tags || {}, hw = t.highway || '';
+      if (t.amenity === 'parking') { const g = e.nodes.map(id => nodes[id]).filter(Boolean); if (g.length > 2) lots.push({ g, tags: t }); continue; }
       const ro = t.junction === 'roundabout' || t.junction === 'circular';
       let one = t.oneway === 'yes' || t.oneway === '1' ? 1 : t.oneway === '-1' ? -1 : 0;
       if (!one && (ro || hw === 'motorway' || hw === 'motorway_link')) one = t.oneway === 'no' ? 0 : 1;
       if (!hw) continue;
-      const w = { id: e.id, n: e.nodes.filter(id => nodes[id]), hw, one, ro,
+      const w = { id: e.id, n: e.nodes.filter(id => nodes[id]), hw, one, ro, t, name: t.name || t.ref || '',
         ms: speedOf(t.maxspeed, hw), msF: speedOf(t['maxspeed:forward']), msB: speedOf(t['maxspeed:backward']) };
       ways.push(w);
       w.n.forEach((id, i) => (adj[id] = adj[id] || []).push([w, i]));
     }
-    Map.nodes = nodes; Map.ways = ways; Map.adj = adj;
+    Map.nodes = nodes; Map.ways = ways; Map.adj = adj; Map.lots = lots;
     Map.fuel = (j.elements || []).filter(e => e.tags && e.tags.amenity === 'fuel').map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon),
       name: [e.tags.brand, e.tags.name].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') || 'Gasolinera' })).filter(f => f.lat != null);
   }
@@ -283,6 +302,33 @@
       if (!best || d < best.d) best = { w, i, d, dir: fwd ? 1 : -1 };
     }
     return best;
+  }
+  // Para el nombre de la calle y el escenario: con rumbo, el tramo que lleva tu dirección; sin rumbo
+  // (parado o muy despacio), el más cercano si está muy pegado.
+  function streetAt(g) {
+    if (!Map.ways.length) return null;
+    let w = g.heading != null && (g.speed == null || g.speed >= 4) ? mapWhere(g) : null;
+    if (!w) {
+      let best = null;
+      for (const x of Map.ways) for (let i = 0; i + 1 < x.n.length; i++) {
+        const d = segDist(g.lat, g.lon, Map.nodes[x.n[i]], Map.nodes[x.n[i + 1]]);
+        if (d < 14 && (!best || d < best.d)) best = { w: x, i, d };
+      }
+      w = best;
+    }
+    if (!w || w.d > 25) return null;
+    return { name: w.w.name, hw: w.w.hw, ro: w.w.ro, tags: w.w.t || {}, d: w.d };
+  }
+  function lotAt(lat, lon) {
+    for (const L of Map.lots || []) {
+      let inside = false; const g = L.g;
+      for (let i = 0, k = g.length - 1; i < g.length; k = i++) {
+        const a = g[i], b = g[k];
+        if ((a[0] > lat) !== (b[0] > lat) && lon < (b[1] - a[1]) * (lat - a[0]) / (b[0] - a[0]) + a[1]) inside = !inside;
+      }
+      if (inside) return L.tags;
+    }
+    return null;
   }
   function segDist(la, lo, a, b) {
     const k = Math.cos(rad(la)) * 111320, m = 110540;
@@ -466,19 +512,28 @@
   // ============================================================ Decidir el lado
   let lastGps = null, info = { next: null, ahead: null, habit: null };
   function decideSide() {
+    if (Blink.on && RO.in && Blink.side === 'left' && !Blink.hazard) {
+      const s = info.next, rs = routeSide(s);
+      const target = rs && rs.ro && rs.exit ? 90 - (rs.exit - 1) * 90 : null;
+      if ((Blink.gapT && Blink.gapT > Blink.t0 + 800 && NOW() - Blink.gapT < 3000) || (s && /^exit/.test(s.type) && s.dist < 40)
+        || (target != null && RO.turned - target < 40)) { Blink.side = 'right'; Blink.why = 'rotonda'; return; }
+    }
     if (!Blink.on || Blink.side || Blink.hazard) return;
     const g = lastGps, el = (NOW() - Blink.t0) / 1000;
     const s = info.next, rs = routeSide(s), h = info.habit, ah = info.ahead;
     if (RO.in) {
       // Dentro de la rotonda el coche siempre gira a la izquierda: el giro no sirve.
+      // Regla (Jesús, 2/12/2026): dentro de la rotonda el intermitente es para SALIR, a la derecha.
+      // Solo si lo pusiste antes de entrar (o nada más entrar) puede ser el izquierdo de «no salgo por la primera».
       if (rs && rs.ro && /^exit/.test(s.type)) return setSide('right', 'rotonda');
-      const early = !Blink.ro || Blink.ro.phase > 20;   // lo puso antes de entrar o justo al entrar
-      if (early) {
+      const atEntry = Blink.t0 < RO.t0 + 1500;
+      if (atEntry) {
         if (rs && rs.ro && rs.exit) return setSide(rs.exit > 1 ? 'left' : 'right', 'rotonda');
         if (h && h.ro && h.h.hn >= 2) return setSide((h.h.roL || 0) / h.h.hn > 0.5 ? 'left' : 'right', 'rotonda');
-        return;                                    // no se sabe: siguen los dos
+        if (Blink.gapT && Blink.gapT > Blink.t0 + 800) return setSide('right', 'rotonda');   // cambiaste la palanca dentro: es para salir
+        return;
       }
-      if (el > 0.6) return setSide('right', 'rotonda');   // ya dentro: es para salir
+      if (el > 0.4) return setSide('right', 'rotonda');   // puesto ya dentro: es para salir
       return;
     }
     // Llegando a una rotonda: el giro de entrada es a la derecha aunque vayas a la 3.ª, así que tampoco sirve
@@ -606,7 +661,10 @@
     active: () => ({ left: !!(Blink.on && (Blink.hazard || Blink.side === 'left')), right: !!(Blink.on && (Blink.hazard || Blink.side === 'right')), hazard: !!(Blink.on && Blink.hazard) }),
     // grados por segundo que gira el coche ahora (null si el giroscopio no está activo)
     turnRate: () => gyroLive() ? Gyro.rate : null,
-    inRoundabout: () => RO.in,
+    inRoundabout: () => RO.in, gyroStart, gyroOn: () => gyroLive(),
+    // v37: calle en la que estás (nombre, tipo y etiquetas del mapa), aparcamiento en el que estás y si el mapa está cargado
+    street: g => streetAt(g), lot: (lat, lon) => lotAt(lat, lon), mapReady: () => !!(Map.gotT && NOW() - Map.gotT < 15 * 60000),
+    geocode: q => geocode(q),
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
     _t: { Ear, onsetAt, rhythm, stepsFromOsrm, routeSide, mapLoad, mapAhead, mapSide, cellKey, angDiff, learn, habitAt },

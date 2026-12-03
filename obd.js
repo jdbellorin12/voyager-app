@@ -57,7 +57,15 @@ const OBD = (() => {
       return list.find(d => /^OBD/i.test(d.name || '')) || list[0] || null;
     } catch { return null; }
   }
-  async function connect(opts = {}) {
+  // Una sola conexión a la vez: si la app pide conectar dos veces seguidas (al abrir y al tocar el
+  // botón, 2/12/2026), las dos preguntas se mezclaban en el adaptador y tardaba el triple.
+  let connecting = null;
+  function connect(opts = {}) {
+    if (connecting) { log('Ya estaba conectando: espero a esa conexión'); return connecting; }
+    connecting = connectOnce(opts).finally(() => { connecting = null; });
+    return connecting;
+  }
+  async function connectOnce(opts = {}) {
     if (!supported()) throw new Error('NO_BT');
     trace.length = 0; t0 = Date.now();
     writer = notifier = null;
@@ -83,7 +91,7 @@ const OBD = (() => {
     }
     if (!device) throw fail('Elegir aparato', lastReqErr);
     log('Aparato elegido: ' + (device.name || '(sin nombre)'));
-    device.addEventListener('gattserverdisconnected', () => { writer = notifier = null; emit('disconnected'); });
+    if (!device._voyagerListen) { device._voyagerListen = true; device.addEventListener('gattserverdisconnected', () => { writer = notifier = null; ecuOk = false; log('✗ El adaptador se ha desconectado'); emit('disconnected'); }); }
     emit('status', 'Conectando con ' + (device.name || 'el adaptador') + '…');
 
     let server = null, lastErr = null;
@@ -91,7 +99,7 @@ const OBD = (() => {
       try { server = await Promise.race([device.gatt.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error('tarda demasiado')), 8000))]); }
       catch (err) { lastErr = err; log('Intento ' + (i + 1) + ' de conexión falló: ' + (err.message || err)); await new Promise(r => setTimeout(r, 800)); }
     }
-    if (!server && known && !opts.silent) { log('El recordado no contesta: abro la lista'); return connect({ noRemember: true }); }
+    if (!server && known && !opts.silent) { log('El recordado no contesta: abro la lista'); return connectOnce({ noRemember: true }); }
     if (!server) throw fail('Conectar por Bluetooth', lastErr);
     log('Conectado por Bluetooth');
 
@@ -106,7 +114,7 @@ const OBD = (() => {
 
     try { await notifier.startNotifications(); }
     catch (err) { throw fail('Activar avisos del adaptador', err); }
-    notifier.addEventListener('characteristicvaluechanged', onData);
+    if (!notifier._voyagerListen) { notifier.addEventListener('characteristicvaluechanged', onData); notifier._voyagerListen = true; }   // una sola vez: si no, cada letra llegaba repetida
     emit('status', 'Preparando el adaptador…');
     await init();
     emit('connected', device.name || 'Adaptador OBD');
@@ -149,18 +157,40 @@ const OBD = (() => {
 
   function isConnected() { return !!(device && device.gatt && device.gatt.connected && writer); }
 
+  // Si una respuesta tarda más de la cuenta, el adaptador sigue trabajando en ella. Antes se le mandaba
+  // la siguiente pregunta encima: el adaptador cortaba («STOPPED») y las respuestas llegaban
+  // desplazadas (la de una pregunta se tomaba por la de la siguiente), y las rpm desaparecían un rato
+  // (2/12/2026 15:40: 42 s sin rpm a 50 km/h). Ahora, tras un «no contesta», se espera a que el
+  // adaptador acabe (su «>») antes de preguntar otra cosa, y esa respuesta tardía se tira.
+  let late = null;   // { done, t } mientras se espera una respuesta tardía
   function onData(e) {
     buffer += new TextDecoder().decode(e.target.value);
     if (buffer.includes('>')) {
       const text = buffer.replace(/>/g, '').trim();
       buffer = '';
       if (pending) { const p = pending; pending = null; clearTimeout(p.t); p.resolve(text); }
+      else if (late) { const l = late; late = null; clearTimeout(l.t); l.done(); }
     }
   }
+  function waitLate() {
+    if (!late) return null;
+    return new Promise(res => {
+      const prev = late.done;
+      late.done = () => { prev(); res(); };
+    });
+  }
 
-  function rawSend(cmd, timeout = 4000) {
+  let timeouts = 0;
+  async function rawSend(cmd, timeout = 4000) {
+    const w = waitLate(); if (w) await w;
     return new Promise((resolve, reject) => {
-      pending = { resolve, t: setTimeout(() => { pending = null; buffer = ''; reject(new Error('TIMEOUT')); }, timeout) };
+      pending = { resolve, t: setTimeout(() => {
+        pending = null; buffer = ''; timeouts++;
+        // Esperar como mucho 3 s a que el adaptador termine lo que estaba haciendo
+        late = { done: () => {}, t: null };
+        late.t = setTimeout(() => { if (late) { const l = late; late = null; l.done(); } }, 3000);
+        reject(new Error('TIMEOUT'));
+      }, timeout) };
       const data = new TextEncoder().encode(cmd + '\r');
       const p = writer.properties.writeWithoutResponse && writer.writeValueWithoutResponse
         ? writer.writeValueWithoutResponse(data) : writer.writeValue(data);
@@ -186,7 +216,10 @@ const OBD = (() => {
   }
 
   let ecuOk = false;
-  const answered = r => /41\s*00/i.test(r.replace(/\s/g, ' ')) || /4100/i.test(r.replace(/\s/g, ''));
+  // «Sí, te entiendo» del coche: una línea que EMPIECE por 41 00 y siga con 4 bytes. Antes valía con que
+  // apareciera «4100» en cualquier sitio, y una respuesta basura con otra forma de hablar (automático el
+  // 30/11, J1850 el 1/12) se daba por buena: ese viaje entero se quedó sin rpm.
+  const answered = r => String(r || '').toUpperCase().split(/[\r\n]+/).map(l => l.replace(/\s/g, '')).some(l => /^4100[0-9A-F]{8}$/.test(l));
   const BASE = ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1'];
   // Formas de hablar a probar. La primera que conteste se recuerda para la próxima vez.
   const TRIES = [
@@ -232,10 +265,12 @@ const OBD = (() => {
   async function found(t) {
     ecuOk = true; raw._forma = t.id;
     let proto = ''; try { proto = (await send('ATDPN')).replace(/\s+/g, '').toUpperCase(); } catch {}
-    try { localStorage.setItem(SAVED, t.id); if (/^A?[1-9A-C]$/.test(proto)) localStorage.setItem(SAVED + 'Dpn', proto); } catch {}
+    // Solo se recuerda para la próxima vez una forma KWP (la que habla esta Voyager). Si contestó otra,
+    // se usa ahora pero no se guarda: el 1/12 se quedó guardada «J1850» y la siguiente conexión fue más lenta.
+    if (t.id.startsWith('kwp')) try { localStorage.setItem(SAVED, t.id); if (/^A?[1-9A-C]$/.test(proto)) localStorage.setItem(SAVED + 'Dpn', proto); } catch {}
     log('Protocolo final: ' + (proto || '?') + ' (forma ' + t.id + ')');
     emit('protocol', proto);
-    emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10, keep: t.id.startsWith('kwp') });
   }
   async function init() {
     ecuOk = false;
@@ -266,6 +301,23 @@ const OBD = (() => {
     try { proto = await send('ATDPN'); } catch {}
     log('Protocolo final: ' + (proto || '?'));
     emit('protocol', proto);
+  }
+
+  // El coche ha dejado de contestar con el Bluetooth aún conectado: volver a saludarle con la forma
+  // que funcionó, sin cortar el Bluetooth (tarda unos 3-6 s en KWP lento)
+  let reviving = null;
+  function revive() {
+    if (reviving) return reviving;
+    reviving = (async () => {
+      const id = raw._forma || 'kwp4';
+      const t = TRIES.find(x => x.id === id && x.id.startsWith('kwp')) || TRIES.find(x => x.id === 'kwp4');
+      log('El coche no contesta: vuelvo a saludarle (' + t.label + ')');
+      let ok = await quick(t);
+      if (!ok && t.id !== 'kwp4') { const k = TRIES.find(x => x.id === 'kwp4'); ok = await quick(k); if (ok) raw._forma = k.id; }
+      ecuOk = ok;
+      return ok;
+    })().finally(() => { reviving = null; });
+    return reviving;
   }
 
   // Devuelve los bytes de la respuesta a un "modo 01 PID"
@@ -399,6 +451,73 @@ const OBD = (() => {
     return { ok: true, addr: used, codes: result };
   }
 
+  // ---- Solo lectura: ficha de la centralita y «fotos» de sus datos internos ----
+  // Ninguna de estas preguntas cambia nada en el coche: 1A = «dime quién eres», 21 = «enséñame un bloque de datos».
+  async function withEcu(fn) {
+    const forma = raw._forma || '';
+    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.' };
+    const base = headerOf(forma);
+    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
+    const addrs = mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS;
+    try {
+      for (const a of addrs) {
+        try { await send('ATSH81' + a + 'F1'); } catch { continue; }
+        const r = await fn(a);
+        if (r) return Object.assign({ ok: true, addr: a }, r);
+      }
+      return { ok: false, why: 'La centralita no contestó.' };
+    } finally {
+      try { await send('ATSH' + base); } catch {}
+      let back = '';
+      try { back = await send('0100', 6000); } catch {}
+      if (!answered(back)) {
+        const t = TRIES.find(x => x.id === forma);
+        if (t) { log('Tras leer la centralita el coche no contestaba: reconectando'); await tryProto(t); }
+      }
+    }
+  }
+  function replyBytes(text, prefix) {
+    const clean = text.replace(/\s/g, '').toUpperCase();
+    if (/NODATA|ERROR|UNABLE|STOPPED|\?/.test(clean)) return null;
+    const i = clean.indexOf(prefix);
+    if (i < 0) return null;
+    const hex = clean.slice(i + prefix.length), out = [];
+    for (let j = 0; j + 1 < hex.length; j += 2) { const v = parseInt(hex.substr(j, 2), 16); if (!isNaN(v)) out.push(v); }
+    return out;
+  }
+  const asText = b => b.map(x => (x >= 32 && x < 127) ? String.fromCharCode(x) : ' ').join('').replace(/\s+/g, ' ').trim();
+  const asHex = b => b.map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+  const ID_NAMES = { '80': 'Todo junto', '86': 'Fabricante de la centralita', '87': 'Número de pieza de Chrysler', '88': 'Número de pieza (otro)', '8A': 'Proveedor', '8C': 'Número de serie', '90': 'Bastidor (VIN)', '91': 'Pieza física', '92': 'Pieza del fabricante', '94': 'Programa', '97': 'Nombre del sistema', '99': 'Fecha de programación', '9A': 'Calibración', '9B': 'Versión' };
+  async function readEcuId() {
+    return withEcu(async () => {
+      const items = [];
+      for (const id of Object.keys(ID_NAMES)) {
+        let r = '';
+        try { r = await send('1A' + id, 4000); } catch { r = ''; }
+        const b = replyBytes(r, '5A' + id);
+        log('Ficha ' + id + ': ' + (r.replace(/\s+/g, ' ').slice(0, 80) || 'sin respuesta'));
+        if (b && b.length) items.push({ id, name: ID_NAMES[id], text: asText(b), hex: asHex(b) });
+      }
+      return items.length ? { items } : null;
+    });
+  }
+  // Una «foto» de los bloques de datos internos (21 01 … 21 1F). Comparando una foto en reposo con otra
+  // pisando el freno o pulsando un botón del volante se ve si la centralita se entera.
+  async function snapshotBlocks() {
+    return withEcu(async () => {
+      const blocks = {};
+      for (let n = 1; n <= 0x1F; n++) {
+        const id = n.toString(16).padStart(2, '0').toUpperCase();
+        let r = '';
+        try { r = await send('21' + id, 3000); } catch { r = ''; }
+        const b = replyBytes(r, '61' + id);
+        if (b && b.length) blocks[id] = b;
+      }
+      log('Foto de bloques: ' + (Object.keys(blocks).join(',') || 'ninguno'));
+      return Object.keys(blocks).length ? { blocks } : null;
+    });
+  }
+
   async function readVoltage() {
     try {
       const r = await send('ATRV');
@@ -481,5 +600,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, setHint, getLog, getRaw, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, clearDtcs, readReadiness, PIDS };
+  return { supported, setHint, getLog, getRaw, revive, timeouts: () => timeouts, connecting: () => !!connecting, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, readEcuId, snapshotBlocks, clearDtcs, readReadiness, PIDS };
 })();

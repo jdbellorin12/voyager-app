@@ -83,13 +83,36 @@
     return l.km + tripsSinceKm().km;
   }
 
-  // ---------- Pestañas ----------
-  $$('.tabs button').forEach(b => b.addEventListener('click', () => {
-    $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-    $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
-    try { localStorage.setItem('voyager.tab', b.dataset.tab); } catch {}
-    if (b.dataset.tab === 'dtc') b.classList.remove('alert');
-    window.scrollTo(0, 0);
+  // ---------- Pestañas (v37): Conducir · Viajes · Colección · Coche ----------
+  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…) como iconos.
+  const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe'];
+  let curTab = null;
+  function showSub(k) {
+    if (!SUBS.includes(k)) k = 'panel';
+    $$('#tab-coche > .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
+    $$('#tab-coche .icons button[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === k));
+    if (k === 'dtc') { $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.remove('alert')); }
+    try { localStorage.setItem('voyager.sub', k); } catch {}
+    if (k === 'tendencias' && window.VoyagerTrends) window.VoyagerTrends.render();
+  }
+  function showTab(t, opts = {}) {
+    if (SUBS.includes(t)) { showSub(t); t = 'coche'; }
+    if (!['conducir', 'viajes', 'coleccion', 'coche'].includes(t)) t = 'conducir';
+    const was = curTab; curTab = t;
+    $$('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+    $$('main > .tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + t));
+    document.body.dataset.tab = t;
+    try { localStorage.setItem('voyager.tab', t); } catch {}
+    if (t === 'conducir') { if (was !== 'conducir') openDash(); }
+    else if (!$('#dash').hidden) closeDash();
+    if (!opts.keepScroll) window.scrollTo(0, 0);
+    render();
+    window.dispatchEvent(new CustomEvent('voyager-tab', { detail: t }));
+  }
+  $$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $$('#tab-coche .icons button[data-sub]').forEach(b => b.addEventListener('click', () => {
+    showSub(b.dataset.sub);
+    const el = $('#tab-' + b.dataset.sub); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     render();
   }));
 
@@ -98,12 +121,34 @@
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
     // Lo que funcionó se guarda también en tus datos (por si el iPad borra lo suyo) con lo que tardó
-    if (ev === 'learned') { db.car.obdProto = { id: data.id, dpn: data.dpn, t: Date.now() }; db.car.obdLog = [{ t: Date.now(), secs: data.secs, log: OBD.getLog() }, ...(db.car.obdLog || [])].slice(0, 5); save(); }
+    if (ev === 'learned' && data.keep !== false) { db.car.obdProto = { id: data.id, dpn: data.dpn, t: Date.now() }; db.car.obdLog = [{ t: Date.now(), secs: data.secs, log: OBD.getLog() }, ...(db.car.obdLog || [])].slice(0, 5); save(); }
     if (ev === 'connected') { const secs = (OBD.getLog().slice(-1)[0] || '').split(' s')[0]; status(OBD.ecuOk() ? `Conectado en ${String(secs).replace('.', ',')} s.\n\nDetalles para Claude:\n${OBD.getLog().join('\n')}` : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
-    if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); if (bat.run) batteryClose(); status('Adaptador desconectado.'); }
+    if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); if (bat.run) batteryClose(); status('Adaptador desconectado.'); obdEvent('desc'); if (!obdByHand) autoReconnect(); }
   });
+  // Lo que le pasa al OBD durante un viaje (cortes, vueltas, desconexiones, pausas de la app), para
+  // poder ver después por qué se fueron las rpm. Va en el recorrido como obdEv: [segundo, qué, detalle].
+  function obdEvent(k, x) {
+    if (!trip) return;
+    const ev = trip.obdEv || (trip.obdEv = []);
+    if (ev.length < 300) ev.push([Math.round((Date.now() - trip.start) / 100) / 10, k, x ?? null]);
+  }
+  // Si el Bluetooth se cae en marcha, volver a conectar solo (sin lista), cada 5 s durante un minuto
+  let obdByHand = false, reconnecting = false;
+  async function autoReconnect() {
+    if (reconnecting || !OBD.supported() || !(trip || !$('#dash').hidden)) return;
+    reconnecting = true;
+    try {
+      for (let i = 0; i < 12 && !OBD.isConnected(); i++) {
+        await new Promise(r => setTimeout(r, 5000));
+        if (OBD.isConnected() || obdByHand) break;
+        try { status('Reconectando el OBD…'); OBD.setHint(db.car.obdProto); await OBD.connect({ silent: true }); obdEvent('reconecta', i + 1); }
+        catch { obdEvent('reconecta-fallo', i + 1); }
+      }
+    } finally { reconnecting = false; }
+  }
   $('#btConnect').addEventListener('click', async () => {
-    if (OBD.isConnected()) { if (confirm('¿Desconectar el adaptador?')) OBD.disconnect(); return; }
+    if (OBD.isConnected()) { if (confirm('¿Desconectar el adaptador?')) { obdByHand = true; OBD.disconnect(); } return; }
+    obdByHand = false;
     if (!OBD.supported()) { $('#btHelp').showModal(); return; }
     OBD.setHint(db.car.obdProto);
     try { await OBD.connect(); }
@@ -144,7 +189,7 @@
   async function startLive() {
     if (liveOn) return; liveOn = true; unsupported = new Set(deadPids()); vigReset();
     const misses = {};
-    let tick = 0;
+    let tick = 0, rpmGoneAt = 0, lastRevive = 0;
     while (liveOn && OBD.isConnected()) {
       // Rápidos siempre; lentos cada 5 vueltas
       // Motor parado: se lee la batería muy seguido (unas 10 veces por segundo) durante 2,5 s
@@ -164,6 +209,18 @@
       for (const k of keys) {
         if (unsupported.has(k)) continue;
         const v = await OBD.readPid(k);
+        if (k === 'rpm') {
+          // Vigilante de las rpm: si el motor iba en marcha y dejan de llegar, se apunta y se vuelve a
+          // saludar al coche sin esperar (antes se quedaba sin rpm hasta que volvía por casualidad)
+          const running = (live.rpm > 500) || live.volt >= 13.3 || (gps && Date.now() - gps.t < 5000 && gps.speed > 5);
+          if (v == null && running && !rpmGoneAt) { rpmGoneAt = Date.now(); obdEvent('corte', (OBD.getRaw().rpm || '').slice(0, 30)); }
+          if (v != null && rpmGoneAt) { obdEvent('vuelve', Math.round((Date.now() - rpmGoneAt) / 100) / 10); rpmGoneAt = 0; }
+          if (v == null && rpmGoneAt && Date.now() - rpmGoneAt > 2500 && Date.now() - lastRevive > 8000) {
+            lastRevive = Date.now(); obdEvent('saludo');
+            const ok = await OBD.revive(); obdEvent(ok ? 'saludo-ok' : 'saludo-fallo');
+          }
+          if (v != null) live.rpmT = Date.now();
+        }
         if (v == null) { if (k === 'rpm') live.rpm = null; misses[k] = (misses[k] || 0) + 1; if (misses[k] >= 3 && k !== 'rpm') { unsupported.add(k); deadPids(k, true); } }   // las rpm siempre: sin ellas no se sabe si el motor arranca
         else { misses[k] = 0; live[k] = v; deadPids(k, false); }
       }
@@ -544,9 +601,9 @@
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
-      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined,
+      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined,
     });
-    if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [] });
+    if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [], obdEv: trip.obdEv || [] });
     diaryAdd(db.trips[0]);
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();
@@ -689,8 +746,12 @@
     const T = window.VoyagerTurn && window.VoyagerTurn.active ? window.VoyagerTurn.active() : {}, C = window.Car3D;
     const f = (C && C.brakeOn && C.brakeOn() ? 1 : 0) | (T.hazard ? 8 : (T.left ? 2 : 0) | (T.right ? 4 : 0));
     const vl = trip.vl || (trip.vl = []);
+    // Si han pasado más de 5 s desde el último dato, la app estuvo parada (pantalla apagada o el
+    // navegador en segundo plano): se apunta para no echarle la culpa al OBD
+    const lastS = vl.length ? vl[vl.length - 1][0] : null, nowS = (now - trip.start) / 1000;
+    if (lastS != null && nowS - lastS > 5) obdEvent('pausa', Math.round(nowS - lastS));
     vl.push([Math.round((now - trip.start) / 100) / 10, fresh ? +gps.lat.toFixed(5) : null, fresh ? +gps.lon.toFixed(5) : null, fresh ? gps.speed : null,
-      ok ? live.speed ?? null : null, ok ? live.rpm ?? null : null, gearSt.g || null, f]);
+      ok ? live.speed ?? null : null, ok && now - (live.rpmT || 0) < 3000 ? live.rpm ?? null : null, gearSt.g || null, f]);
     if (vl.length > 14400) vl.shift();              // como mucho 4 horas
     if (now - (trip.vlSaved || 0) > 10000) { trip.vlSaved = now; persistTrip(); }
   }, 1000);
@@ -796,11 +857,8 @@
   setInterval(applyNight, 30000);
   window.VoyagerSun = { sunAlt };
 
-  $('#dashOpen').addEventListener('click', openDash);
-  $('#dashClose').addEventListener('click', closeDash);
   // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
   window.addEventListener('voyager-sound', e => { const s = e.detail; if (!trip || !s) return; const c = trip.snd || (trip.snd = {}); c[s.k] = (c[s.k] || 0) + 1; if (s.heard) { const h = trip.sndHeard || (trip.sndHeard = {}); h[s.k] = (h[s.k] || 0) + 1; } }); 
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dash').hidden) closeDash(); });
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   $('#dashMic').addEventListener('click', async () => {
@@ -864,7 +922,13 @@
     if (TT) { const l = TT.label(), el = $('#dTurn'); el.textContent = l; el.hidden = !l;
       const ea = TT.ear(), mb = $('#dashMic'); mb.classList.toggle('on', ea.on); mb.textContent = ea.on ? (ea.hearing ? '🎧 tic-tac' : '🎧 ✓') : '🎧'; mb.title = ea.err || 'Escuchar el intermitente'; }
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
+    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en Viajes</span>';
+    // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
+    $('#dSpeedSrc').textContent = 'km/h';
+    const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
+    $('#dSub').textContent = sub || (ok ? '' : 'OBD sin conectar');
+    $('#dSub').classList.toggle('warn', hint !== 'marcha' && hint !== '');
+    if ($('#dClock2')) $('#dClock2').textContent = $('#dClock').textContent;
   }
   setInterval(renderDash, 5000);
 
@@ -1123,7 +1187,7 @@
       : (ev.kind === 'conectar' ? 'Avería guardada de antes: ' : '¡Avería nueva pillada! ') + ev.codes.join(', ');
     const el = $('#dAlert');
     if (el) { el.textContent = '⚠ ' + txt + ' · ' + hhmmss(ev.t); el.hidden = false; clearTimeout(alertEvent.tm); alertEvent.tm = setTimeout(() => { el.hidden = true; }, 60000); }
-    const tab = $('.tabs button[data-tab="dtc"]'); if (tab) tab.classList.add('alert');
+    $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.add('alert'));
     if (!loud) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext, ctx = alertEvent.ctx || (alertEvent.ctx = new AC());
@@ -1207,6 +1271,59 @@
     renderVig();
   });
   setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
+
+  // ---------- Centralita y botones del volante (solo lectura) ----------
+  const ecuLog = [];
+  let restShot = null;
+  function ecuShow(html, line) { if (line) ecuLog.push(line); $('#ecuResult').insertAdjacentHTML('afterbegin', html); }
+  async function ecuBusy(fn) {
+    if (!(await needObd())) return null;
+    const wait = Date.now() + 8000;
+    while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
+    vig.busy = true;
+    try { return await fn(); } finally { vig.busy = false; }
+  }
+  $('#ecuId').addEventListener('click', async () => {
+    ecuShow('<p class="hint">Leyendo la ficha… (unos segundos)</p>');
+    const d = await ecuBusy(() => OBD.readEcuId());
+    if (!d) return;
+    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, 'Ficha: ' + d.why);
+    ecuShow('<p class="ok"><b>Ficha de la centralita</b></p>' + d.items.map(i => `<p>${esc(i.name)}: <b>${esc(i.text || '—')}</b> <span class="hint">${esc(i.hex)}</span></p>`).join(''),
+      'Ficha (dir ' + d.addr + '):\n' + d.items.map(i => `  ${i.id} ${i.name}: ${i.text} [${i.hex}]`).join('\n'));
+  });
+  $('#btnRest').addEventListener('click', async () => {
+    ecuShow('<p class="hint">Foto en reposo… no toques nada (hasta medio minuto)</p>');
+    const d = await ecuBusy(() => OBD.snapshotBlocks());
+    if (!d) return;
+    if (!d.ok) { restShot = null; return ecuShow(`<p class="warn">${esc(d.why)} Esta centralita no enseña sus datos internos así.</p>`, 'Reposo: ' + d.why); }
+    restShot = d.blocks;
+    ecuShow(`<p class="ok">Foto en reposo hecha: ${Object.keys(d.blocks).length} bloques. Ahora elige qué vas a pulsar.</p>`,
+      'Reposo: bloques ' + Object.keys(d.blocks).join(','));
+  });
+  $('#btnPress').addEventListener('click', async () => {
+    if (!restShot) return ecuShow('<p class="warn">Primero haz la «Foto en reposo».</p>');
+    const what = $('#btnWhat').value;
+    ecuShow(`<p class="hint">Mantén pulsado: ${esc(what)}…</p>`);
+    const d = await ecuBusy(() => OBD.snapshotBlocks());
+    if (!d) return;
+    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, what + ': ' + d.why);
+    const diffs = [];
+    for (const [blk, b] of Object.entries(d.blocks)) {
+      const a = restShot[blk]; if (!a) continue;
+      b.forEach((v, i) => { if (a[i] !== v) diffs.push({ blk, i, from: a[i], to: v }); });
+    }
+    const h = v => v == null ? '--' : v.toString(16).padStart(2, '0').toUpperCase();
+    const list = diffs.map(x => `bloque ${x.blk} dato ${x.i}: ${h(x.from)}→${h(x.to)}`);
+    ecuShow(diffs.length
+      ? `<p class="ok"><b>${esc(what)}:</b> han cambiado ${diffs.length} datos.</p><p class="hint">${esc(list.slice(0, 12).join(' · '))}${list.length > 12 ? ' …' : ''}</p><p class="hint">Ojo: con el motor en marcha cambian datos solos (vueltas, temperaturas). Repite la prueba un par de veces.</p>`
+      : `<p class="warn"><b>${esc(what)}:</b> no ha cambiado nada. La centralita no se entera (o no lo enseña).</p>`,
+      what + ': ' + (list.join('; ') || 'sin cambios'));
+  });
+  $('#ecuCopy').addEventListener('click', async () => {
+    const txt = 'Voyager · centralita y botones\n' + (ecuLog.join('\n') || '(sin pruebas todavía)');
+    try { await navigator.clipboard.writeText(txt); ecuShow('<p class="ok">Copiado: pégalo en el chat con Claude.</p>'); }
+    catch { ecuShow(`<pre style="white-space:pre-wrap">${esc(txt)}</pre>`); }
+  });
 
   // ---------- Libro ----------
   const TYPE_LABEL = { compra: 'Compra', repostaje: 'Repostaje', km: 'Km', mantenimiento: 'Mantenimiento', reparacion: 'Reparación', recorrido: 'Recorrido', otro: 'Otro' };
@@ -1539,9 +1656,12 @@
   render();
   renderSync();
   syncNow('al abrir');
-  try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
-  // La app se abre directamente en el salpicadero (Jesús, 30/11/2026). Con «Salir» se ve el resto.
-  openDash();
+  // La app se abre siempre en «Conducir» (el salpicadero). El resto, en la barra de abajo.
+  try { showSub(localStorage.getItem('voyager.sub') || 'panel'); } catch { showSub('panel'); }
+  window.VoyagerApp = { showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
+    obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
+    live: () => live, trip: () => trip, tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
+  showTab('conducir');
   // Y si el navegador recuerda el adaptador, se conecta solo, sin tocar nada
   if (OBD.supported()) { OBD.setHint(db.car.obdProto); OBD.connect({ silent: true }).catch(() => status('')); }
 })();
