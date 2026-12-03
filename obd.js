@@ -451,6 +451,73 @@ const OBD = (() => {
     return { ok: true, addr: used, codes: result };
   }
 
+  // ---- Solo lectura: ficha de la centralita y «fotos» de sus datos internos ----
+  // Ninguna de estas preguntas cambia nada en el coche: 1A = «dime quién eres», 21 = «enséñame un bloque de datos».
+  async function withEcu(fn) {
+    const forma = raw._forma || '';
+    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.' };
+    const base = headerOf(forma);
+    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
+    const addrs = mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS;
+    try {
+      for (const a of addrs) {
+        try { await send('ATSH81' + a + 'F1'); } catch { continue; }
+        const r = await fn(a);
+        if (r) return Object.assign({ ok: true, addr: a }, r);
+      }
+      return { ok: false, why: 'La centralita no contestó.' };
+    } finally {
+      try { await send('ATSH' + base); } catch {}
+      let back = '';
+      try { back = await send('0100', 6000); } catch {}
+      if (!answered(back)) {
+        const t = TRIES.find(x => x.id === forma);
+        if (t) { log('Tras leer la centralita el coche no contestaba: reconectando'); await tryProto(t); }
+      }
+    }
+  }
+  function replyBytes(text, prefix) {
+    const clean = text.replace(/\s/g, '').toUpperCase();
+    if (/NODATA|ERROR|UNABLE|STOPPED|\?/.test(clean)) return null;
+    const i = clean.indexOf(prefix);
+    if (i < 0) return null;
+    const hex = clean.slice(i + prefix.length), out = [];
+    for (let j = 0; j + 1 < hex.length; j += 2) { const v = parseInt(hex.substr(j, 2), 16); if (!isNaN(v)) out.push(v); }
+    return out;
+  }
+  const asText = b => b.map(x => (x >= 32 && x < 127) ? String.fromCharCode(x) : ' ').join('').replace(/\s+/g, ' ').trim();
+  const asHex = b => b.map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+  const ID_NAMES = { '80': 'Todo junto', '86': 'Fabricante de la centralita', '87': 'Número de pieza de Chrysler', '88': 'Número de pieza (otro)', '8A': 'Proveedor', '8C': 'Número de serie', '90': 'Bastidor (VIN)', '91': 'Pieza física', '92': 'Pieza del fabricante', '94': 'Programa', '97': 'Nombre del sistema', '99': 'Fecha de programación', '9A': 'Calibración', '9B': 'Versión' };
+  async function readEcuId() {
+    return withEcu(async () => {
+      const items = [];
+      for (const id of Object.keys(ID_NAMES)) {
+        let r = '';
+        try { r = await send('1A' + id, 4000); } catch { r = ''; }
+        const b = replyBytes(r, '5A' + id);
+        log('Ficha ' + id + ': ' + (r.replace(/\s+/g, ' ').slice(0, 80) || 'sin respuesta'));
+        if (b && b.length) items.push({ id, name: ID_NAMES[id], text: asText(b), hex: asHex(b) });
+      }
+      return items.length ? { items } : null;
+    });
+  }
+  // Una «foto» de los bloques de datos internos (21 01 … 21 1F). Comparando una foto en reposo con otra
+  // pisando el freno o pulsando un botón del volante se ve si la centralita se entera.
+  async function snapshotBlocks() {
+    return withEcu(async () => {
+      const blocks = {};
+      for (let n = 1; n <= 0x1F; n++) {
+        const id = n.toString(16).padStart(2, '0').toUpperCase();
+        let r = '';
+        try { r = await send('21' + id, 3000); } catch { r = ''; }
+        const b = replyBytes(r, '61' + id);
+        if (b && b.length) blocks[id] = b;
+      }
+      log('Foto de bloques: ' + (Object.keys(blocks).join(',') || 'ninguno'));
+      return Object.keys(blocks).length ? { blocks } : null;
+    });
+  }
+
   async function readVoltage() {
     try {
       const r = await send('ATRV');
@@ -533,5 +600,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, setHint, getLog, getRaw, revive, timeouts: () => timeouts, connecting: () => !!connecting, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, clearDtcs, readReadiness, PIDS };
+  return { supported, setHint, getLog, getRaw, revive, timeouts: () => timeouts, connecting: () => !!connecting, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, readEcuId, snapshotBlocks, clearDtcs, readReadiness, PIDS };
 })();
