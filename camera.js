@@ -147,9 +147,17 @@
   function count(s) {
     const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
     const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] };
-    c.frames++; if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
+    c.frames++; c.v = 2;   // v2: «lights», «cars» y «persons» son veces vistas; «semaforos» y «personas», cosas distintas
+    if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
     c.cars += s.cars; c.persons += s.persons; c.bikes += s.bikes; c.lights += s.lights.length; c.stops += s.stop ? 1 : 0; if (s.luma < 45) c.dark++;
     c.maxCars = Math.max(c.maxCars, s.cars); c.maxPersons = Math.max(c.maxPersons, s.persons);
+    // Cosas distintas (no veces vistas): un semáforo o una persona nuevos si hacía 4 s que no se veía ninguno,
+    // y solo si se ven en 2 imágenes seguidas (para no contar fallos sueltos)
+    const ep = Cam.ep = Cam.ep || { light: { last: 0, run: 0 }, person: { last: 0, run: 0 } };
+    for (const [k, on, key] of [['light', s.lights.length > 0, 'semaforos'], ['person', s.persons > 0, 'personas']]) {
+      const e = ep[k];
+      if (on) { if (NOW() - e.last > 4000) e.run = 0; e.run++; if (e.run === 2) c[key] = (c[key] || 0) + 1; e.last = NOW(); }
+    }
   }
   const evT = {};
   function camEv(k) { if (NOW() - (evT[k] || 0) < 15000) return; evT[k] = NOW(); const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
