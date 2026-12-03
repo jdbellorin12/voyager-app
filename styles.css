@@ -453,3 +453,5 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 /* v39: lo que ve la cámara */
 .cambox .camov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .dov-br .dcamseen { color: #e8f4ff; font-weight: 600; font-size: 13px; }
+/* v42: lo que la app espera que hagas */
+.dov-br .dpred { color: #ffd8a8; font-weight: 600; font-size: 13px; }

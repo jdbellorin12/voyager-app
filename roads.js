@@ -340,7 +340,7 @@ export function buildBiome(kind, roadLen, env = {}) {
     }
     if (p === 'parked') {   // coches aparcados en la acera de la derecha
       const cols = [0x7a8794, 0x9b2d2d, 0xd8dadd, 0x2d3a55, 0x3c3f44];
-      repeat(10, 7, i => { const g = new THREE.Group(); g.userData.near = true; if (i % 3 === 2) return g;
+      repeat(10, 7, i => { const g = new THREE.Group(); g.userData.near = true; g.userData.fakeParked = true; if (i % 3 === 2) return g;
         const c = track(box(1.75, 0.75, 4.1, cols[i % cols.length])); c.position.set(right - 1.05, 0.55, 0);
         const cab = track(box(1.55, 0.6, 2.2, 0x1e2329)); cab.position.set(right - 1.05, 1.2, 0.2); g.add(c, cab); return g; });
     }
