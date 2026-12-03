@@ -197,7 +197,12 @@
     const n = span(4000); if (n < 4) return;
     const day = sunAlt() > 5;
     const dark = seen(x => x.luma < 45, 4000) / n > 0.8, open = seen(x => x.luma > 80, 4000) / n > 0.8;
-    const slowCars = seen(x => x.kmh < 15 && x.cars >= 4, 6000) >= 4, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
+    // Parking por la cámara solo si el mapa no dice que vas por una calle (las calles con coches aparcados
+    // a los dos lados parecían un parking): dentro de un aparcamiento del mapa o sin calle a menos de 12 m.
+    const g = window.VoyagerApp && window.VoyagerApp.gps(), T = window.VoyagerTurn;
+    const st = g && T && T.street && T.mapReady && T.mapReady() ? T.street(g) : null, inLot = g && T && T.lot ? T.lot(g.lat, g.lon) : null;
+    const offStreet = inLot || (T && T.mapReady && T.mapReady() && (!st || st.d > 12 || /^(service)$/.test(st.hw)));
+    const slowCars = offStreet && seen(x => x.kmh < 10 && x.cars >= 5, 8000) >= 8, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
     let hint = null;
     if (day && dark && s.kmh > 20) hint = 'tunel';                       // de día y todo oscuro yendo deprisa: túnel
     else if (day && dark && s.kmh <= 20 && s.kmh > 0) hint = 'garaje';   // de día, oscuro y despacio: aparcamiento cubierto

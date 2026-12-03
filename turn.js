@@ -271,7 +271,11 @@
   }
   function mapLoad(j) {
     const nodes = {}, ways = [], adj = {}, lots = [];
-    for (const e of j.elements || []) if (e.type === 'node') nodes[e.id] = [e.lat, e.lon];
+    const pts = [];
+    for (const e of j.elements || []) if (e.type === 'node') { nodes[e.id] = [e.lat, e.lon];
+      // v40: pasos de peatones, semáforos y minirrotondas del mapa (para que salgan en el 3D justo cuando llegas)
+      const h = e.tags && e.tags.highway, k = h === 'traffic_signals' ? 'semaforo' : h === 'crossing' ? 'paso' : h === 'mini_roundabout' ? 'rotonda' : null;
+      if (k) pts.push({ id: e.id, k, lat: e.lat, lon: e.lon }); }
     for (const e of j.elements || []) if (e.type === 'way' && e.nodes) {
       const t = e.tags || {}, hw = t.highway || '';
       if (t.amenity === 'parking') { const g = e.nodes.map(id => nodes[id]).filter(Boolean); if (g.length > 2) lots.push({ g, tags: t }); continue; }
@@ -284,7 +288,7 @@
       ways.push(w);
       w.n.forEach((id, i) => (adj[id] = adj[id] || []).push([w, i]));
     }
-    Map.nodes = nodes; Map.ways = ways; Map.adj = adj; Map.lots = lots;
+    Map.nodes = nodes; Map.ways = ways; Map.adj = adj; Map.lots = lots; Map.pts = pts;
     Map.fuel = (j.elements || []).filter(e => e.tags && e.tags.amenity === 'fuel').map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon),
       name: [e.tags.brand, e.tags.name].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') || 'Gasolinera' })).filter(f => f.lat != null);
   }
@@ -318,6 +322,17 @@
     }
     if (!w || w.d > 25) return null;
     return { name: w.w.name, hw: w.w.hw, ro: w.w.ro, tags: w.w.t || {}, d: w.d };
+  }
+  // v40: lo que tienes delante en el mapa (pasos, semáforos, rotondas) a menos de maxD metros, en tu dirección
+  function pointsAhead(g, maxD = 90) {
+    if (g.heading == null || !Map.nodes) return [];
+    const out = [], cone = (lat, lon) => { const d = distM(g.lat, g.lon, lat, lon); if (d > maxD || d < 4) return null;
+      const off = Math.abs(angDiff(g.heading, bearing(g.lat, g.lon, lat, lon))); return off < 28 && d * Math.sin(rad(off)) < 14 ? d : null; };
+    for (const p of Map.pts || []) { const d = cone(p.lat, p.lon); if (d != null) out.push({ id: p.id, k: p.k, d }); }
+    let ro = null;
+    for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true }; }
+    if (ro) out.push(ro);
+    return out.sort((a, b) => a.d - b.d);
   }
   function lotAt(lat, lon) {
     for (const L of Map.lots || []) {
@@ -663,7 +678,7 @@
     turnRate: () => gyroLive() ? Gyro.rate : null,
     inRoundabout: () => RO.in, gyroStart, gyroOn: () => gyroLive(),
     // v37: calle en la que estás (nombre, tipo y etiquetas del mapa), aparcamiento en el que estás y si el mapa está cargado
-    street: g => streetAt(g), lot: (lat, lon) => lotAt(lat, lon), mapReady: () => !!(Map.gotT && NOW() - Map.gotT < 15 * 60000),
+    street: g => streetAt(g), ahead: (g, m) => pointsAhead(g, m), lot: (lat, lon) => lotAt(lat, lon), mapReady: () => !!(Map.gotT && NOW() - Map.gotT < 15 * 60000),
     geocode: q => geocode(q),
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
