@@ -25,6 +25,11 @@
   window.addEventListener('voyager-gps', e => {
     const g = e.detail; if (!g) return;
     const kmh = g.speed != null ? g.speed : 0;
+    // v38: cuánto gira el coche según el rumbo del GPS (por si el giroscopio no está encendido)
+    if (g.heading != null && kmh >= 3 && ctx.gps && ctx.gps.heading != null && NOW() - ctx.gpsT < 3000) {
+      const dh = ((g.heading - ctx.gps.heading + 540) % 360) - 180, dt = (NOW() - ctx.gpsT) / 1000;
+      ctx.headRate = dt > 0.3 ? dh / dt : ctx.headRate; ctx.headRateT = NOW();
+    }
     if (kmh < 2) ctx.stopT = NOW(); else if (NOW() - ctx.stopT < 6000 && kmh >= 4) ctx.movedT = NOW();   // sale desde parado
     ctx.gps = g; ctx.gpsT = NOW();
   });
@@ -46,7 +51,9 @@
     return ev.total > Math.max(90, med * 2) && low > high;
   }
   function context(t, ev) {
-    const tr = T() && T().turnRate ? T().turnRate() : null, turning = tr != null && Math.abs(tr) > 8;
+    let tr = T() && T().turnRate ? T().turnRate() : null;
+    if (tr == null && NOW() - (ctx.headRateT || 0) < 3000) tr = ctx.headRate;   // sin giroscopio: el rumbo del GPS
+    const turning = tr != null && Math.abs(tr) > 8;
     // La rótula. Cualquier bache normal ya da un golpe fuerte y grave en todos los coches, así que un
     // golpe en un bache NO es la rótula. Solo cuenta: un «clonc» fuerte al girar sin bache, o uno
     // fuerte en un bache pequeño (el bache casi no se nota en el iPhone pero suena mucho).
@@ -89,17 +96,22 @@
   const cos = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
   function tick() {
-    if ((!$('#dash') || $('#dash').hidden) && !Teach.on) return;   // fuera del salpicadero solo durante la clase
-    const an = analyser(); if (!an) return;
+    if ((!$('#dash') || $('#dash').hidden) && !Teach.on) { A.warm = 0; return; }   // fuera del salpicadero solo durante la clase
+    const an = analyser(); if (!an) { A.warm = 0; return; }
+    if (!A.warm) A.warm = NOW();
     an.getFloatFrequencyData(A.buf); if (!isFinite(A.buf[5])) return;
     const b = bands();
     if (!A.bg) { A.bg = b.slice(); return; }
+    // v38: los primeros 8 s (y otros 8 s tras un cambio fuerte de fondo: aire acondicionado, ventilador,
+    // radio) solo se aprende el ruido de fondo, deprisa, sin contar nada
+    if (!Teach.on && NOW() - A.warm < 8000) { A.ev = null; A.bg = A.bg.map((x, i) => x + (b[i] - x) * 0.15); return; }
     const ex = b.map((x, i) => Math.max(0, x - A.bg[i]));
     const strong = ex.filter(x => x > 6).length, total = ex.reduce((s, x) => s + x, 0);
     const blink = T() && T().ear().hearing;                   // el tic-tac del intermitente no cuenta
     if (A.ev) {
       A.ev.n++; A.ev.sum = A.ev.sum.map((s, i) => s + ex[i]); A.ev.peak = A.ev.peak.map((x, i) => Math.max(x, ex[i])); A.ev.total = Math.max(A.ev.total, total);
-      if (A.ev.n >= 6 || strong < 2) { finish(A.ev); A.ev = null; }
+      if (A.ev.n >= 6 && strong >= 4 && !Teach.on) { A.ev = null; A.bg = b.slice(); A.warm = NOW(); }   // no se acaba: ha cambiado el fondo (aire, ventilador)
+      else if (A.ev.n >= 6 || strong < 2) { finish(A.ev); A.ev = null; }
     } else if (!blink && strong >= 4 && total > 45) {
       A.ev = { t: NOW(), n: 1, sum: ex.slice(), peak: ex.slice(), total };
     }
@@ -126,8 +138,10 @@
       const s = cos(v, p.v);
       if (!best || s > best.s) { second = best ? best.s : second; best = { k, s }; } else second = Math.max(second, s);
     }
-    return best && best.s > 0.9 && best.s - second > 0.04 ? best.k : null;
+    return best && best.s > 0.9 + 0.02 * strict(best.k) && best.s - second > 0.04 ? best.k : null;
   }
+  // Lo que dijiste al terminar el viaje («demasiados») sube la exigencia de ese sonido (0 a 4)
+  function strict(k) { const d = DB() && DB().db(); return Math.min(4, Math.max(0, ((d && d.car.soundStrict) || {})[k] || 0)); }
   function learn(k, v) {
     const P = prints(); if (!P) return;
     const p = P[k] || (P[k] = { n: 0, v: v.map(() => 0) });
@@ -198,7 +212,7 @@
     let el = $('#soundTeach');
     if (!el) {
       el = document.createElement('div'); el.id = 'soundTeach';
-      el.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:50;background:#111c;color:#fff;border:1px solid #ffb43a;border-radius:14px;padding:16px 18px;max-width:min(92vw,520px);font-size:20px;line-height:1.35;text-align:center';
+      el.style.cssText = 'position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:80;background:#16181c;width:min(92vw,520px);box-sizing:border-box;color:#fff;border:1px solid #ffb43a;border-radius:14px;padding:16px 18px;max-width:min(92vw,520px);font-size:20px;line-height:1.35;text-align:center';
       document.body.append(el);
     }
     return el;
@@ -275,6 +289,7 @@
   function hbTick() {
     if (!$('#dash') || $('#dash').hidden || !A.an || !A.ctx) return;
     if (kmhNow() > 2) { HB.clicks = []; return; }
+    if (!A.warm || NOW() - A.warm < 20000) { HB.clicks = []; return; }   // v38: al arrancar (motor, aire, ventilador) daba falsos
     const an = A.an, n = an.fftSize; if (!HB.buf || HB.buf.length !== n) HB.buf = new Float32Array(n);
     an.getFloatTimeDomainData(HB.buf);
     const sr = A.ctx.sampleRate, tEnd = A.ctx.currentTime, tStart = tEnd - n / sr, B = Math.round(sr * 0.002);
@@ -286,7 +301,7 @@
       const t = tStart + (k + 1) * B / sr;
       if (t <= HB.lastT) continue;                       // ya mirado en la vuelta anterior
       const last = HB.clicks[HB.clicks.length - 1];
-      if (E[k] > 12 * Math.max(HB.bgE, med) && E[k] > 1e-6 && (!last || t - last > 0.025)) HB.clicks.push(t);
+      if (E[k] > (12 + 3 * strict('mano')) * Math.max(HB.bgE, med) && E[k] > 1e-6 && (!last || t - last > 0.025)) HB.clicks.push(t);
     }
     HB.lastT = tEnd;
     HB.clicks = HB.clicks.filter(t => tEnd - t < 1.6);
@@ -303,6 +318,32 @@
     showLabel('mano');
   }
   setInterval(hbTick, 30);
+
+  // ---------------------------------------------------------------- Corrección al terminar el viaje
+  // Al acabar un viaje con sonidos contados, la app pregunta por cada uno: «bien» o «demasiados».
+  // «Demasiados» hace más exigente ese sonido para los siguientes viajes; «bien» lo relaja un poco.
+  window.addEventListener('voyager-trip-end', () => setTimeout(() => {
+    const d = DB() && DB().db(), t = d && d.trips && d.trips[0];
+    if (!t || !t.snd || NOW() - (t.start || 0) > 12 * 3600000 || t.sndOk) return;
+    const ks = Object.keys(t.snd).filter(k => KINDS[k] && k !== 'rotula' && t.snd[k] > 0); if (!ks.length) return;
+    const el = teachBox(); el.replaceChildren();
+    const h = document.createElement('div'); h.textContent = 'Sonidos de este viaje: ¿cuadran?'; el.append(h);
+    const sub = document.createElement('div'); sub.style.cssText = 'font-size:15px;opacity:.8;margin:6px 0 4px'; sub.textContent = 'Si alguno salió muchas más veces de las que pasó, toca «Demasiados» y la app será más exigente con él.'; el.append(sub);
+    for (const k of ks) {
+      const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:8px;font-size:17px';
+      const name = document.createElement('span'); name.style.cssText = 'flex:1;text-align:left'; name.textContent = `${KINDS[k].replace(/^\S+ /, '')}: ${t.snd[k]}`; row.append(name);
+      const box = document.createElement('span'); box.style.cssText = 'display:flex;gap:6px';
+      for (const [txt, dv] of [['Bien', -0.5], ['Demasiados', 1]]) {
+        const b = document.createElement('button'); b.textContent = txt; b.style.cssText = 'font-size:15px;padding:6px 10px;border-radius:10px';
+        b.onclick = () => { const S = d.car.soundStrict = d.car.soundStrict || {}; S[k] = Math.min(4, Math.max(0, (S[k] || 0) + dv)); row.style.opacity = '.4'; box.replaceChildren(document.createTextNode(dv > 0 ? 'apuntado ✓' : 'bien ✓')); DB().save(); };
+        box.append(b);
+      }
+      row.append(box); el.append(row);
+    }
+    const end = document.createElement('div'); end.style.cssText = 'margin-top:12px';
+    const c = document.createElement('button'); c.textContent = 'Cerrar'; c.style.cssText = 'font-size:16px;padding:8px 14px;border-radius:10px';
+    c.onclick = () => { el.hidden = true; t.sndOk = 1; DB().save(); }; end.append(c); el.append(end); el.hidden = false;
+  }, 800));
 
   window.VoyagerSounds = {
     // cuántos sonidos de estas clases en los últimos ms

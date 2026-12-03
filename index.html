@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=37">
+<link rel="stylesheet" href="styles.css?v=38">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 37;
+window.APP_V = 38;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 37;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 37</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 38</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -308,8 +308,10 @@ window.APP_V = 37;
         <span id="dTurn" class="dsmall dturn" hidden></span>
         <span id="dSound" class="dsmall dsound" hidden></span>
         <span id="dMark" class="dsmall dmark" hidden></span>
+        <span id="dCamTip" class="dtip dcamtip" hidden></span>
         <span id="dTip" class="dtip" hidden></span>
       </div>
+      <div id="camBox" class="cambox" hidden><video id="camPrev" playsinline muted autoplay></video></div>
       <div id="dPerm" class="dperm" hidden>Toca la pantalla para activar el micrófono y el movimiento</div>
     </div>
     <div class="dpage ddata">
@@ -323,6 +325,7 @@ window.APP_V = 37;
     <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
     <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
+    <button id="dashCam" title="Cámara: apagada → oculta → a la vista">📷</button>
     <button id="dashEdit" title="Cambiar el tamaño del coche y qué datos se ven">✏️</button>
     <button id="dashObd">OBD</button>
   </div>
@@ -376,19 +379,20 @@ window.APP_V = 37;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=37"></script>
-<script src="obd.js?v=37"></script>
-<script src="guia.js?v=37"></script>
-<script src="vlog.js?v=37"></script>
-<script src="app.js?v=37"></script>
-<script src="turn.js?v=37"></script>
-<script src="extras.js?v=37"></script>
-<script src="sounds.js?v=37"></script>
-<script src="tyre.js?v=37"></script>
-<script src="trends.js?v=37"></script>
-<script src="dashedit.js?v=37"></script>
-<script src="ui.js?v=37"></script>
+<script src="dtc.js?v=38"></script>
+<script src="obd.js?v=38"></script>
+<script src="guia.js?v=38"></script>
+<script src="vlog.js?v=38"></script>
+<script src="app.js?v=38"></script>
+<script src="turn.js?v=38"></script>
+<script src="extras.js?v=38"></script>
+<script src="sounds.js?v=38"></script>
+<script src="tyre.js?v=38"></script>
+<script src="trends.js?v=38"></script>
+<script src="dashedit.js?v=38"></script>
+<script src="ui.js?v=38"></script>
+<script src="camera.js?v=38"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=37"></script>
+<script type="module" src="car3d.js?v=38"></script>
 </body>
 </html>

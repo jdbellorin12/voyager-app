@@ -443,3 +443,10 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 @media (max-height: 500px) and (orientation: landscape) { #dSpeed { font-size: 52px; } .dov-bl { bottom: 14px; } .dov-br { bottom: 12px; } #dash .dround { width: 46px; height: 46px; } #dash .dstat span { font-size: 22px; } }
 @media (max-height: 500px) and (orientation: landscape) { :root { --tabh: calc(46px + env(safe-area-inset-bottom)); } .tabs button { min-height: 46px; flex-direction: row; gap: 8px; } .dperm { top: 30%; font-size: 13px; padding: 6px 12px; } }
 @media (max-width: 699px), (max-height: 559px) { #dash .dtop button { min-height: 40px; padding: 6px 12px; font-size: 15px; } #dash .dtop #dClock { font-size: 18px; } .ddata { gap: 8px; } }
+
+/* v38: cámara (oculta por defecto; con 📷 👁 se ve en pequeño) y sus avisos */
+.cambox { position: absolute; z-index: 3; left: 50%; top: 10px; transform: translateX(-50%); width: min(34%, 220px); aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; box-shadow: 0 6px 20px #0008; border: 1px solid #ffffff33; background: #000; }
+.cambox video { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media (orientation: landscape) { .cambox { aspect-ratio: 4 / 3; width: min(30%, 240px); } }
+#dash #dashCam.on { background: #12324a; color: #7cc4ff; border-color: #7cc4ff; }
+.dov-br .dcamtip { color: #fff; font-weight: 600; }

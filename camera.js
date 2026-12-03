@@ -1,0 +1,200 @@
+// Cámara del iPhone mirando a la carretera (fase 2, v38). Todo se analiza en el propio aparato:
+// no se guarda ni se envía ninguna imagen, y no se leen matrículas ni caras.
+// · Botón 📷 del salpicadero: apagada → encendida (oculta) → encendida con la imagen a la vista → apagada.
+// · Ve coches, personas, bicis, motos, semáforos (y su color) y señales de stop con un modelo pequeño
+//   (COCO-SSD, TensorFlow.js) unas 2-3 veces por segundo, y mide la luz y el contraste de la imagen.
+// · Con eso: semáforos y peatones en el 3D y en los avisos; «manda la cámara» para el túnel, el garaje
+//   y el parking (Jesús: si la cámara contradice al mapa, manda la cámara); y aviso de luces
+//   (cruce, largas y antiniebla). Sin cámara, el aviso de luces usa la hora del sol y el tiempo.
+(() => {
+  const $ = s => document.querySelector(s);
+  const NOW = () => Date.now();
+  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const TF = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+  const COCO = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js';
+
+  const Cam = { on: false, show: false, err: '', stream: null, video: null, model: null, loading: null, busy: false, lastT: 0,
+    s: null,            // lo último que ha visto
+    hist: [],           // últimos segundos (para decidir sin saltos)
+  };
+  const want = () => lsGet('voyager.cam', 0);   // 0 apagada · 1 oculta · 2 a la vista
+
+  function loadScript(src) {
+    return new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => ko(new Error('No se pudo cargar ' + src)); document.head.appendChild(s); });
+  }
+  async function loadModel() {
+    if (Cam.model) return Cam.model;
+    if (!Cam.loading) Cam.loading = (async () => {
+      if (!window.tf) await loadScript(TF);
+      if (!window.cocoSsd) await loadScript(COCO);
+      try { await window.tf.setBackend('webgl'); } catch {}
+      Cam.model = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      return Cam.model;
+    })().catch(e => { Cam.loading = null; throw e; });
+    return Cam.loading;
+  }
+
+  // ---------------------------------------------------------------- Encender / apagar
+  async function start() {
+    if (Cam.on) return true;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('nocam');
+      Cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 30 } }, audio: false });
+      const v = Cam.video = $('#camPrev');
+      v.srcObject = Cam.stream; v.muted = true; v.setAttribute('playsinline', ''); await v.play().catch(() => {});
+      Cam.on = true; Cam.err = '';
+      loadModel().catch(e => { Cam.err = 'Sin el reconocimiento (no se pudo descargar). Solo luz y contraste.'; console.warn(e); });
+      paint(); return true;
+    } catch (e) {
+      Cam.err = e && e.name === 'NotAllowedError' ? 'Sin permiso para la cámara' : 'Este navegador no deja usar la cámara (prueba en Safari)';
+      Cam.on = false; paint(); return false;
+    }
+  }
+  function stop() {
+    try { Cam.stream && Cam.stream.getTracks().forEach(t => t.stop()); } catch {}
+    Cam.stream = null; Cam.on = false; Cam.s = null; Cam.hist = [];
+    if (Cam.video) Cam.video.srcObject = null;
+    paint();
+  }
+  async function cycle() {
+    const w = want(), next = (w + 1) % 3;
+    lsSet('voyager.cam', next);
+    if (next === 0) stop();
+    else if (!Cam.on && !await start()) { lsSet('voyager.cam', 0); alert(Cam.err + '.\n\nLa cámara tiene que mirar a la carretera, con el iPhone sujeto y enchufado.'); }
+    paint();
+  }
+  function paint() {
+    const b = $('#dashCam'), box = $('#camBox'), w = want();
+    if (b) { b.textContent = !Cam.on ? '📷' : w === 2 ? '📷 👁' : '📷 ✓'; b.classList.toggle('on', Cam.on); b.title = Cam.err || 'Cámara: apagada → oculta → a la vista'; }
+    if (box) box.hidden = !(Cam.on && w === 2);
+  }
+  // Se vuelve a encender sola al abrir el salpicadero si la dejaste encendida (iOS pide el permiso al tocar)
+  window.addEventListener('voyager-tab', e => { if (e.detail === 'conducir' && want() && !Cam.on) start(); else if (e.detail !== 'conducir' && Cam.on) stop(); });
+  document.addEventListener('pointerdown', () => { if (want() && !Cam.on && !$('#dash').hidden && !Cam.err) start(); }, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Cam.on && Cam.video && Cam.video.paused) Cam.video.play().catch(() => {}); });
+
+  // ---------------------------------------------------------------- Mirar
+  const cv = document.createElement('canvas'), g2 = cv.getContext('2d', { willReadFrequently: true });
+  const small = document.createElement('canvas'), gs = small.getContext('2d', { willReadFrequently: true });
+  small.width = 64; small.height = 48;
+  // Luz y contraste de la imagen (para túnel, noche y niebla) y focos brillantes (coches de frente)
+  function lightOf(v) {
+    gs.drawImage(v, 0, 0, 64, 48);
+    const d = gs.getImageData(0, 0, 64, 48).data; let s = 0, s2 = 0, hot = 0; const n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; s += y; s2 += y * y; if (y > 235) hot++; }
+    const m = s / n; return { luma: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n };
+  }
+  // Color del semáforo: cuenta píxeles rojos, ámbar y verdes encendidos dentro del recuadro
+  function lightColor(v, b) {
+    const [x, y, w, h] = b; if (w < 4 || h < 8) return null;
+    cv.width = 16; cv.height = 32; g2.drawImage(v, x, y, w, h, 0, 0, 16, 32);
+    const d = g2.getImageData(0, 0, 16, 32).data; let r = 0, a = 0, gr = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const R = d[i], G = d[i + 1], B = d[i + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      if (mx < 150 || mx - mn < 60) continue;                 // solo luz encendida y con color
+      if (R === mx && G < R * 0.55) r++; else if (R === mx && G >= R * 0.55 && B < G * 0.6) a++; else if (G === mx || (B === mx && G > R * 1.3)) gr++;
+    }
+    const best = Math.max(r, a, gr); if (best < 3) return null;
+    return best === r ? 'rojo' : best === gr ? 'verde' : 'ámbar';
+  }
+  async function look() {
+    const v = Cam.video; if (!Cam.on || !v || v.readyState < 2 || Cam.busy || document.hidden || $('#dash').hidden) return;
+    const g = window.VoyagerApp && window.VoyagerApp.gps(), kmh = g && NOW() - g.t < 6000 && g.speed != null ? g.speed : 0;
+    if (NOW() - Cam.lastT < (kmh > 3 ? 350 : 1000)) return;   // parado, menos a menudo (batería)
+    Cam.busy = true; Cam.lastT = NOW();
+    try {
+      const W = v.videoWidth || 640, H = v.videoHeight || 480;
+      const s = Object.assign({ t: NOW(), kmh, cars: 0, carsNear: 0, persons: 0, personNear: 0, bikes: 0, lights: [], stop: false, boxes: 0 }, lightOf(v));
+      if (Cam.model) {
+        const found = await Cam.model.detect(v, 20, 0.45);
+        for (const o of found) {
+          const [x, y, w, h] = o.bbox, area = w * h / (W * H), bottom = (y + h) / H;
+          if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++; }
+          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; }
+          else if (/^(bicycle|motorcycle)$/.test(o.class)) s.bikes++;
+          else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
+          else if (o.class === 'stop sign') s.stop = true;
+        }
+        s.boxes = found.length; s.ai = true;
+      }
+      Cam.s = s; Cam.hist.push(s); while (Cam.hist.length && NOW() - Cam.hist[0].t > 12000) Cam.hist.shift();
+      react(s);
+      window.dispatchEvent(new CustomEvent('voyager-cam', { detail: s }));
+    } catch (e) { console.warn(e); } finally { Cam.busy = false; }
+  }
+  setInterval(look, 120);
+
+  // ---------------------------------------------------------------- Qué hacer con lo que ve
+  const seen = (f, ms) => Cam.hist.filter(x => NOW() - x.t < ms).filter(f).length;
+  const span = ms => Cam.hist.filter(x => NOW() - x.t < ms).length;
+  let tipT = 0;
+  function tip(txt, ms = 6000, key) {
+    const el = $('#dCamTip'); if (!el) return;
+    if (key && tip.last === key && NOW() - tipT < ms * 2) return;
+    tip.last = key; tipT = NOW();
+    el.textContent = txt; el.hidden = false; clearTimeout(tip.t); tip.t = setTimeout(() => { el.hidden = true; }, ms);
+  }
+  function react(s) {
+    const C = window.Car3D;
+    // Semáforo y peatones en el 3D (sin etiquetas) y en los avisos
+    const big = s.lights.filter(l => l.size > 0.06);
+    if (big.length && C && C.spawnFeatures) C.spawnFeatures(['semaforo']);
+    const red = big.find(l => l.color === 'rojo');
+    if (red && s.kmh > 15) tip('🔴 Semáforo en rojo', 5000, 'rojo');
+    if (s.personNear && seen(x => x.personNear, 1500) >= 2) { tip('🚶 Peatón cerca', 5000, 'peaton'); if (C && C.spawnFeatures) C.spawnFeatures(['paso']); }
+    if (s.stop && s.kmh > 10) tip('🛑 Stop', 5000, 'stop');
+    camScene(s);
+  }
+  // «Manda la cámara»: si la imagen contradice al mapa, se hace caso a la imagen
+  const sunAlt = () => { const g = window.VoyagerApp && window.VoyagerApp.gps(), S = window.VoyagerSun; return g && S ? S.sunAlt(g.lat, g.lon, NOW()) : 30; };
+  function camScene(s) {
+    const C = window.Car3D; if (!C || !C.camHint) return;
+    const n = span(4000); if (n < 4) return;
+    const day = sunAlt() > 5;
+    const dark = seen(x => x.luma < 45, 4000) / n > 0.8, open = seen(x => x.luma > 80, 4000) / n > 0.8;
+    const slowCars = seen(x => x.kmh < 15 && x.cars >= 4, 6000) >= 4, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
+    let hint = null;
+    if (day && dark && s.kmh > 20) hint = 'tunel';                       // de día y todo oscuro yendo deprisa: túnel
+    else if (day && dark && s.kmh <= 20 && s.kmh > 0) hint = 'garaje';   // de día, oscuro y despacio: aparcamiento cubierto
+    else if (slowCars && !dark) hint = 'parking';                       // muchos coches quietos alrededor y tú despacio
+    else if (empty || (day && open && /^(tunel|garaje)$/.test(C.road()))) hint = 'fuera';   // carretera abierta: no es parking/túnel/garaje
+    C.camHint(hint);
+  }
+
+  // ---------------------------------------------------------------- Aviso de luces
+  // No se sabe si las llevas puestas (el coche no lo dice), así que solo avisa cuando cambia la situación.
+  const Lights = { state: null, highOk: false, highT: 0 };
+  setInterval(() => {
+    if ($('#dash').hidden) return;
+    const g = window.VoyagerApp && window.VoyagerApp.gps(); if (!g || NOW() - g.t > 10000) return;
+    const kmh = g.speed || 0, alt = sunAlt(), wx = window.Car3D && window.Car3D.weather && window.Car3D.weather();
+    const s = Cam.on && Cam.s && NOW() - Cam.s.t < 5000 ? Cam.s : null, n = span(5000);
+    const camDark = s && n >= 3 && seen(x => x.luma < 45, 5000) / n > 0.8;
+    const fogCam = s && n >= 3 && seen(x => x.contrast < 16 && x.luma > 70, 5000) / n > 0.8;
+    const fog = (wx && wx.kind === 'niebla') || fogCam;
+    const dark = alt < -3 || camDark || (window.Car3D && /^(tunel|garaje)$/.test(window.Car3D.road()));
+    const st = fog ? 'niebla' : dark ? 'oscuro' : 'dia';
+    if (st !== Lights.state) {
+      if (Lights.state !== null || st !== 'dia') {
+        if (st === 'niebla') tip('🌫 Niebla: pon las luces de cruce y las antiniebla', 10000, 'niebla');
+        else if (st === 'oscuro') tip('💡 Enciende las luces de cruce', 8000, 'cruce');
+        else if (Lights.state === 'niebla') tip('🌫 Ya no hay niebla: quita las antiniebla', 8000, 'quitaniebla');
+      }
+      Lights.state = st;
+    }
+    // Largas: de noche, fuera del pueblo, deprisa y sin nadie delante. Al aparecer alguien, quitarlas.
+    const town = window.Car3D && window.Car3D.setting && window.Car3D.setting() !== 'campo';
+    if (st === 'oscuro' && alt < -3 && s && s.ai && !town && kmh > 50) {
+      const clear = seen(x => x.cars === 0 && x.hot < 0.002, 8000) >= Math.max(8, n * 1.5);
+      const someone = s.cars > 0 || s.hot > 0.004;
+      if (clear && !Lights.highOk && NOW() - Lights.highT > 60000) { Lights.highOk = true; Lights.highT = NOW(); tip('🔦 Nadie delante: puedes poner las largas', 7000, 'largas'); }
+      if (someone && Lights.highOk) { Lights.highOk = false; tip('🔦 Viene alguien: quita las largas', 6000, 'quitalargas'); }
+    } else Lights.highOk = false;
+  }, 1000);
+
+  // ---------------------------------------------------------------- Botón
+  document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashCam')) cycle(); });
+  paint();
+  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err };
+})();

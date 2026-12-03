@@ -308,21 +308,37 @@ function fastKind(g) {
   const kmh = g.speed != null ? g.speed : (Brake.ms || 0) * 3.6;
   const st = T.street(g), lot = T.lot(g.lat, g.lon), fuel = T.fuelNear(g.lat, g.lon, 40);
   const realRoad = st && st.d < 7 && !/^(service|unclassified)$/.test(st.hw);
-  let kind = null, label = st ? st.name : '';
+  let kind = null, label = st ? st.name : '', road = null;
   if (fuel && kmh < 20 && !(realRoad && kmh > 8)) { kind = 'gasolinera'; label = fuel.name; }
   else if (lot && kmh < 25 && !realRoad) { kind = /underground|multi-storey/.test(lot.parking || '') ? 'garaje' : 'parking'; label = lot.name || (st && st.d < 10 ? st.name : '') || 'Parking'; }
   else if (st) {
     const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0;
     kind = classify([{ tags: st.tags }], urban, false, false);
     if (kind === 'calle' && COBBLE.test(st.tags.surface || '')) kind = 'casco';
+    road = kind;
     // lo que solo sabe la consulta grande (área de descanso, puerto de montaña) se respeta en carretera
     if (/^(descanso|puerto)$/.test(Road.heavy || '') && /^(carretera|autovia|tierra)$/.test(kind || '') && Date.now() - Road.heavyT < 60000) kind = Road.heavy;
   }
-  return { kind, label };
+  if (!road && st) { const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0; road = classify([{ tags: st.tags }], urban, false, false); }
+  return { kind, label, road };
 }
-function fastFromGps(g) {
+// «Manda la cámara» (camera.js): túnel, garaje y parking los decide la imagen si contradice al mapa;
+// «fuera» = carretera abierta, así que no puede ser parking, garaje ni túnel.
+const CamH = { hint: null, t: 0, g: null };
+function camHint(h) {
+  const was = CamH.hint; CamH.hint = h; CamH.t = Date.now();
+  if (h !== was && CamH.g) fastFromGps(CamH.g, true);
+}
+function fastFromGps(g, fromCam) {
   if (Road.lost) return;                                   // en un túnel sin GPS manda el túnel
-  const r = fastKind(g); if (!r) return;
+  CamH.g = g;
+  let r = fastKind(g);
+  const ch = Date.now() - CamH.t < 5000 ? CamH.hint : null;
+  if (!r && ch) r = { kind: null, label: Fast.label, road: null };
+  if (!r) return;
+  if (ch && ch !== 'fuera') r.kind = ch;
+  else if (ch === 'fuera' && /^(parking|garaje|tunel)$/.test(r.kind || Road.kind)) r.kind = r.road || (Road.env.setting === 'campo' ? 'carretera' : 'calle');
+  if (fromCam && r.kind && r.kind !== Road.kind) { Fast.cand = r.kind; Fast.n = 3; setRoad(r.kind, Fast.label, Road.env, Road.town); return; }
   Fast.t = Date.now();
   // nombre: cambia en cuanto dos posiciones seguidas coinciden (o una, si vas pegado a esa calle)
   if (r.label !== Fast.label) {
@@ -750,7 +766,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { camHint, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {
