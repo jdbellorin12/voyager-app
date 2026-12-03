@@ -274,7 +274,7 @@
     const pts = [];
     for (const e of j.elements || []) if (e.type === 'node') { nodes[e.id] = [e.lat, e.lon];
       // v40: pasos de peatones, semáforos y minirrotondas del mapa (para que salgan en el 3D justo cuando llegas)
-      const h = e.tags && e.tags.highway, k = h === 'traffic_signals' ? 'semaforo' : h === 'crossing' ? 'paso' : h === 'mini_roundabout' ? 'rotonda' : null;
+      const h = e.tags && e.tags.highway, k = h === 'traffic_signals' ? 'semaforo' : h === 'crossing' ? 'paso' : h === 'mini_roundabout' ? 'rotonda' : h === 'stop' ? 'stop' : h === 'give_way' ? 'ceda' : null;
       if (k) pts.push({ id: e.id, k, lat: e.lat, lon: e.lon }); }
     for (const e of j.elements || []) if (e.type === 'way' && e.nodes) {
       const t = e.tags || {}, hw = t.highway || '';

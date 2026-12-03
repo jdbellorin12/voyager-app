@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=37';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=40';
 import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)

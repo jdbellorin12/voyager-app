@@ -196,6 +196,7 @@
     if (red && s.kmh > 15) { camEv('rojo'); tip('🔴 Semáforo en rojo', 5000, 'rojo'); }
     if (s.personNear && seen(x => x.personNear, 1500) >= 2) { camEv('peaton'); tip('🚶 Peatón cerca', 5000, 'peaton'); if (C && C.spawnFeatures) C.spawnFeatures(['paso']); }
     if (s.stop && s.kmh > 10) tip('🛑 Stop', 5000, 'stop');
+    if (s.stop && seen(x => x.stop, 2000) >= 2 && C && C.spawnFeatures) { camEv('stop'); C.spawnFeatures(['stop']); }
     camScene(s);
   }
   // «Manda la cámara»: si la imagen contradice al mapa, se hace caso a la imagen
