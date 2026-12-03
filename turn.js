@@ -321,7 +321,8 @@
       w = best;
     }
     if (!w || w.d > 25) return null;
-    return { name: w.w.name, hw: w.w.hw, ro: w.w.ro, tags: w.w.t || {}, d: w.d };
+    const a = Map.nodes[w.w.n[w.i]], b = Map.nodes[w.w.n[w.i + 1]], br = a && b ? bearing(a[0], a[1], b[0], b[1]) : null;
+    return { name: w.w.name, hw: w.w.hw, ro: w.w.ro, tags: w.w.t || {}, d: w.d, bear: br == null ? null : w.dir === -1 ? (br + 180) % 360 : br };
   }
   // v40: lo que tienes delante en el mapa (pasos, semáforos, rotondas) a menos de maxD metros, en tu dirección
   function pointsAhead(g, maxD = 90) {
@@ -332,6 +333,12 @@
     let ro = null;
     for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true }; }
     if (ro) out.push(ro);
+    // v42: cruces (un nudo donde se juntan dos calles o más), para anticipar frenadas
+    const here = mapWhere(g), mine = here && here.w;
+    let cr = null;
+    if (mine) for (const id of mine.n) { const ws = Map.adj[id]; if (!ws || new Set(ws.map(x => x[0].id)).size < 2) continue;
+      const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && d > 8 && (!cr || d < cr.d)) cr = { id: 'x' + id, k: 'cruce', d }; }
+    if (cr) out.push(cr);
     return out.sort((a, b) => a.d - b.d);
   }
   function lotAt(lat, lon) {

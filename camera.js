@@ -116,7 +116,8 @@
           const [x, y, w, h] = o.bbox, area = w * h / (W * H), bottom = (y + h) / H;
           const at = (realW, px) => { const d = realW * f / Math.max(4, px); return { d, x: ((x + w / 2) - W / 2) / f * d }; };
           if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++;
-            const big = o.class !== 'car', p = at(big ? 2.5 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', ...p }); }
+            const big = o.class !== 'car', asp = w / Math.max(1, h), side = asp > 2.1;   // muy alargado: se le ve de lado (en batería o cruzando)
+            const p = at(big ? 2.5 : side ? 4.2 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', asp, ...p }); }
           else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', ...at(1.7 * w / Math.max(1, h), w) }); }
           else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
@@ -125,6 +126,10 @@
         s.boxes = found.length; s.ai = true;
       }
       Cam.s = s; Cam.hist.push(s); while (Cam.hist.length && NOW() - Cam.hist[0].t > 12000) Cam.hist.shift();
+      // Coche de delante (en tu carril): distancia y lo rápido que te acercas (frena = te acercas deprisa)
+      const ahead = objs.filter(o => /^(coche|camion)$/.test(o.k) && Math.abs(o.x) < 1.6 && o.d < 60).sort((a, b) => a.d - b.d)[0];
+      if (ahead) { const L = Cam.lead; if (L && NOW() - L.t < 1500) { const rel = (ahead.d - L.d) / ((NOW() - L.t) / 1000); Cam.lead = { d: ahead.d, t: NOW(), rel: L.rel == null ? rel : L.rel * 0.5 + rel * 0.5 }; } else Cam.lead = { d: ahead.d, t: NOW(), rel: null }; }
+      else if (Cam.lead && NOW() - Cam.lead.t > 1500) Cam.lead = null;
       // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
       const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) C3.camObjects(objs.filter(o => o.d > 3 && o.d < 70).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
       drawBoxes(found, W, H); count(s); live(s);
@@ -254,5 +259,5 @@
   // ---------------------------------------------------------------- Botón
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashCam')) cycle(); });
   paint();
-  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err };
+  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1500 ? Cam.lead : null };
 })();

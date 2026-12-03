@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=40';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=42';
 import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
@@ -535,6 +535,33 @@ function camObj(k) {
   }
   return g;
 }
+// v42: carriles. Tu Voyager va en el carril de la derecha; al cambiar de carril (intermitente + giro suave
+// del giroscopio, o un desvío claro aunque no lo pongas) se mueve la calle para que la veas en el otro carril.
+const LANE_W = 3.6;
+const Lane = { idx: 0, psi: 0, lat: 0, t0: 0, side: null, lastT: 0, headT: 0, head: null };
+function laneCount(kind) { return /^(avenida|autovia)$/.test(kind || '') ? 2 : /^(carretera|puente)$/.test(kind || '') ? 2 : 1; }   // carretera: el 2.º es el de adelantar
+function laneTick(dt) {
+  const T = window.VoyagerTurn, g = lastFixFull; if (!T || !g) return;
+  const kmh = Brake.ms * 3.6, now = Date.now();
+  const n = laneCount(Road.kind); if (Lane.idx >= n) Lane.idx = n - 1;
+  if (kmh < 15 || Road.kind === 'rotonda' || (T.inRoundabout && T.inRoundabout())) { Lane.lat = 0; Lane.psi = 0; return; }
+  // giro: con giroscopio (fino) o, si no, con el rumbo del GPS respecto a la calle
+  const rate = T.turnRate ? T.turnRate() : null;
+  if (rate != null) Lane.psi += rate * dt; else { const st = T.street && T.street(g); if (st && st.bear != null && g.heading != null) { let d = ((g.heading - st.bear + 540) % 360) - 180; Lane.psi = Math.abs(d) < 20 ? d : 0; } }
+  Lane.psi *= Math.exp(-dt / 6);   // el giroscopio se va desviando poco a poco: se olvida despacio
+  if (Math.abs(Lane.psi) > 25) { Lane.lat = 0; Lane.psi = 0; Lane.idx = 0; return; }   // eso es girar en un cruce: vuelves al carril derecho
+  Lane.lat += Brake.ms * Math.sin(Lane.psi * Math.PI / 180) * dt;   // + = hacia la derecha
+  Lane.lat *= Math.exp(-dt / 8);
+  const bl = T.active ? T.active() : {}; if (bl.left && !bl.hazard) { Lane.side = 'left'; Lane.lastT = now; } else if (bl.right && !bl.hazard) { Lane.side = 'right'; Lane.lastT = now; }
+  const withBlink = now - Lane.lastT < 7000, need = withBlink ? 1.8 : 3.0;
+  const cross = T.ahead ? T.ahead(g, 35).some(p => p.k === 'cruce' || p.k === 'rotonda') : false;
+  if (cross && !withBlink) return;
+  if (Lane.lat <= -need && Lane.idx < n - 1 && (!withBlink || Lane.side === 'left')) { Lane.idx++; Lane.lat = 0; Lane.psi = 0; Lane.lastT = 0; }
+  else if (Lane.lat >= need && Lane.idx > 0 && (!withBlink || Lane.side === 'right')) { Lane.idx--; Lane.lat = 0; Lane.psi = 0; Lane.lastT = 0; }
+}
+let lastFixFull = null;
+window.addEventListener('voyager-gps', e => { lastFixFull = e.detail; });
+window.addEventListener('voyager-trip-end', () => { Lane.idx = 0; });
 function camObjects(list) { views.forEach(v => v.objs && v.objs(list || [])); }
 
 class View {
@@ -653,6 +680,7 @@ class View {
     if (this.mode !== 'drive') return;
     if (this.biome) { this.scene.remove(this.biome.group); this.biome.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.biome.mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); }
     (this.shots || []).forEach(o => this.scene.remove(o)); this.shots = [];
+    if (kind !== this.biomeKind) Lane.idx = 0;
     this.biome = buildBiome(kind, ROAD_LEN, Object.assign({ cold: (wxInfo() || {}).temp < 3 || (wxInfo() || {}).kind === 'nieve' }, Road.env)); this.biomeKind = kind;
     this.scene.add(this.biome.group); this.ground.position.y = this.biome.groundY;
     if (this.kind) this.applyWeather(wxInfo());
@@ -664,28 +692,50 @@ class View {
     const now = performance.now(), free = (this.cobj = this.cobj || []).slice();
     for (const o of list) {
       let best = null, bd = 1e9;
-      for (const m of free) if (m.userData.k === o.k) { const d = Math.hypot(m.userData.tx - o.x, m.userData.tz + o.d); if (d < bd) { bd = d; best = m; } }
+      // se empareja por la posición que da la cámara (no la ya colocada en su carril)
+      for (const m of free) if (m.userData.k === o.k) { const U = m.userData;
+        // dónde debería estar ahora según su velocidad (los de frente se acercan mucho entre imagen e imagen)
+        const dp = U.vs == null ? -U.tz : U.d0 + (U.vs - this.speed / 3.6) * (now - U.t0) / 1000;
+        const d = Math.hypot((U.rx ?? U.tx) - o.x, (dp - o.d) * (U.vs == null ? 0.5 : 1)); if (d < bd) { bd = d; best = m; } }
       if (!best || bd > 9) { best = camObj(o.k); best.position.set(o.x, 0, -o.d); Object.assign(best.userData, { k: o.k, d0: o.d, t0: now, vs: null }); this.scene.add(best); this.cobj.push(best); }
       else free.splice(free.indexOf(best), 1);
       const u = best.userData;
       // Su velocidad = la tuya + lo que cambia la distancia. Parado (aparcado), en tu sentido o de frente.
       const dt = (now - u.t0) / 1000;
-      if (dt > 0.9) { const vObj = this.speed / 3.6 + (o.d - u.d0) / dt; u.vs = u.vs == null ? vObj : u.vs * 0.6 + vObj * 0.4; u.d0 = o.d; u.t0 = now; }
-      Object.assign(u, { tx: this.placeX(o, u), tz: -o.d, t: now });
-      if (/^(coche|camion|bici)$/.test(o.k)) best.rotation.y = u.vs != null && u.vs < -2.5 && this.speed > 8 ? Math.PI : 0;
+      if (dt > 0.6) { const vObj = this.speed / 3.6 + (o.d - u.d0) / dt; u.vs = u.vs == null ? vObj : u.vs * 0.5 + vObj * 0.5; u.d0 = o.d; u.t0 = now; }
+      u.rx = o.x; u.asp = u.asp == null ? o.asp : u.asp * 0.7 + (o.asp || u.asp) * 0.3;
+      const x = this.placeX(o, u);
+      Object.assign(u, { tx: x, tz: -o.d + (u.bat ? 0 : 0), t: now });
+      if (/^(coche|camion|bici)$/.test(o.k)) best.rotation.y = u.bat ? (x < (this.laneX || 0) ? Math.PI / 2 : -Math.PI / 2) * (u.diag ? 0.6 : 1) : u.vs != null && u.vs < -2.5 ? Math.PI : 0;
     }
+    this.camLiveT = now;
   }
   // En qué sitio de la calzada va: nunca en la mediana ni fuera de la calle. Aparcados, pegados al bordillo;
   // de frente, en el carril contrario; en tu sentido, en tu carril si está casi delante.
   placeX(o, u) {
-    const b = this.biome, cx = b ? b.cx : -1.75, W = b ? b.width : 7.4, L = cx - W / 2, R = cx + W / 2;
+    const b = this.biome, off = this.laneX || 0, cx = (b ? b.cx : -1.75) + off, W = b ? b.width : 7.4, L = cx - W / 2, R = cx + W / 2;
+    // centros de carril (en tu sentido: el derecho y, si hay, el izquierdo; enfrente, simétricos)
+    const n = laneCount(this.biomeKind), mine = [], theirs = [];
+    for (let k = 0; k < Math.max(1, /^(carretera|puente)$/.test(this.biomeKind || '') ? 1 : n); k++) mine.push(off - k * LANE_W);
+    if (this.biomeKind === 'calle') theirs.push(off - 3.0); else if (/^(carretera|puente)$/.test(this.biomeKind || '')) theirs.push(2 * cx - off); else if (this.biomeKind === 'avenida') mine.forEach(x => theirs.push(2 * cx - x));
+    const snap = (x, arr) => arr.reduce((a, c) => Math.abs(c - x) < Math.abs(a - x) ? c : a, arr[0]);
     if (o.k === 'persona') return o.x < cx ? Math.min(o.x, L - 0.8) : Math.max(o.x, R + 0.8);   // en la acera
-    const moving = this.speed > 8 && u.vs != null, parked = moving && Math.abs(u.vs) < 2, oncoming = moving && u.vs < -2.5;
-    if (parked) return o.x < cx ? L + 1.1 : R - 1.1;
-    if (oncoming) return Math.max(L + 1.1, Math.min(cx - 1.2, o.x));
+    // De frente: se acerca más deprisa de lo que tú avanzas (vale también si tú vas parado)
+    const parked = this.speed > 8 && u.vs != null && Math.abs(u.vs) < 2, oncoming = u.vs != null && u.vs < -2.5;
+    u.bat = false; u.diag = false;
+    if (parked && o.k !== 'bici') {
+      // ¿En batería o en línea? Lo dice el mapa si lo sabe; si no, la forma (de lado = en batería)
+      const left = o.x < cx, st = window.VoyagerTurn && lastFixFull && window.VoyagerTurn.street ? window.VoyagerTurn.street(lastFixFull) : null, tg = (st && st.tags) || {};
+      const side = left ? 'left' : 'right', ori = tg['parking:' + side + ':orientation'] || tg['parking:both:orientation'] || tg['parking:lane:' + side] || tg['parking:lane:both'] || '';
+      u.bat = /perpendicular|diagonal/.test(ori) || (!/parallel/.test(ori) && (u.asp || 0) > 2.1 && o.d < 35);
+      u.diag = /diagonal/.test(ori);
+      if (u.bat) return left ? L - 1.6 : R + 1.6;   // en batería: el coche entra en la acera/aparcamiento, de lado
+      return left ? L + 1.1 : R - 1.1;
+    }
+    if (oncoming) return theirs.length ? snap(o.x, theirs) : Math.max(L + 1.1, Math.min(cx - 1.2, o.x));
     if (Math.abs(o.x) < 1.6) return 0;
-    // En avenida, carretera y autovía los de tu sentido van en tu mitad (nunca en la mediana ni en la de enfrente)
-    if (/^(avenida|carretera|autovia|puente|tunel)$/.test(this.biomeKind || '')) return Math.max(cx + 1.2, Math.min(R - 1.1, o.x));
+    // En su carril: los de tu sentido en uno de tus carriles (nunca en la mediana ni en el de enfrente)
+    if (/^(avenida|carretera|autovia|puente|tunel)$/.test(this.biomeKind || '')) return snap(o.x, mine.length > 1 ? mine : [0, ...theirs].filter(x => Math.abs(x - o.x) < 2.5).concat([0]));
     return Math.max(L + 1.1, Math.min(R - 1.1, o.x));
   }
   // Algo puntual (semáforo, paso de cebra...) que aparece a 70 m y pasa con tu velocidad
@@ -771,10 +821,15 @@ class View {
     if (this.biome) {
       const b = this.biome;
       b.tex.offset.y = ((b.tex.offset.y + ms * dt / b.tile) % 1 + 1) % 1;
-      b.movers.forEach(p => { p.position.z += ms * dt; const per = p.userData.period;
+      const real = performance.now() - (this.camLiveT || -1e9) < 4000;
+      b.movers.forEach(p => { p.position.z += ms * dt; if (p.userData.fakeParked) p.visible = !real; const per = p.userData.period;
         const lim = p.userData.near ? -3 : 12; if (p.position.z > lim) p.position.z -= per; else if (p.position.z < lim - per) p.position.z += per; });
     }
     if (this.biome && this.biome.spin) this.biome.spin.obj.rotation.y -= ms * dt / this.biome.spin.r;   // rotonda
+    if (this.mode === 'drive' && views[0] === this) laneTick(dt);
+    this.laneX = (this.laneX || 0) + ((this.mode === 'drive' ? Lane.idx * LANE_W : 0) - (this.laneX || 0)) * Math.min(1, dt * 1.8);
+    if (this.biome) this.biome.group.position.x = this.laneX;
+    (this.shots || []).forEach(o => { o.position.x = this.laneX; });
     if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
       this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
         if (age > 1800) { this.scene.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); return false; }
@@ -842,7 +897,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { camHint, camObjects, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { camHint, camObjects, lane: () => ({ idx: Lane.idx, lat: Lane.lat, psi: Lane.psi }), _lane: Lane, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {

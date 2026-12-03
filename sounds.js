@@ -138,7 +138,8 @@
       const s = cos(v, p.v);
       if (!best || s > best.s) { second = best ? best.s : second; best = { k, s }; } else second = Math.max(second, s);
     }
-    return best && best.s > 0.9 + 0.02 * strict(best.k) && best.s - second > 0.04 ? best.k : null;
+    const pb = window.VoyagerPredict ? window.VoyagerPredict.boost(best && best.k) : 0;   // v42: si espero ese sonido, un poco más fácil
+    return best && best.s > 0.9 + 0.02 * strict(best.k) - pb && best.s - second > 0.04 ? best.k : null;
   }
   // Lo que dijiste al terminar el viaje («demasiados») sube la exigencia de ese sonido (0 a 4)
   function strict(k) { const d = DB() && DB().db(); return Math.min(4, Math.max(0, ((d && d.car.soundStrict) || {})[k] || 0)); }
