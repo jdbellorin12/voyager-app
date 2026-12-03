@@ -466,6 +466,16 @@ export function makeFeature(f, b) {
       add(new THREE.CircleGeometry(0.11, 12), 0xff3b30, x, 3.62, 0.16); add(new THREE.CircleGeometry(0.11, 12), 0x3a2a10, x, 3.3, 0.16); add(new THREE.CircleGeometry(0.11, 12), 0x103a1a, x, 2.98, 0.16); }
   }
   if (f === 'paso') { zebra(); sign(R + 0.8, 0x2b6cb0); }
+  if (f === 'stop') {   // octógono rojo con borde blanco y línea de detención
+    pole(R + 0.8, 2.6); const o = add(new THREE.CircleGeometry(0.42, 8), 0xffffff, R + 0.8, 2.5, 0.06); o.rotation.z = Math.PI / 8;
+    const i = add(new THREE.CircleGeometry(0.37, 8), 0xc8102e, R + 0.8, 2.5, 0.07); i.rotation.z = Math.PI / 8;
+    const l = add(new THREE.PlaneGeometry(W / 2, 0.4), 0xeef0f2, cx + W / 4, 0.02); l.rotation.x = -Math.PI / 2;
+  }
+  if (f === 'ceda') {   // triángulo hacia abajo, borde rojo, y la línea de dientes en el suelo
+    pole(R + 0.8, 2.6); const o = add(new THREE.CircleGeometry(0.5, 3), 0xc8102e, R + 0.8, 2.5, 0.06); o.rotation.z = -Math.PI / 2;
+    const i = add(new THREE.CircleGeometry(0.32, 3), 0xffffff, R + 0.8, 2.47, 0.07); i.rotation.z = -Math.PI / 2;
+    for (let x = cx + 0.3; x < R - 0.3; x += 0.9) { const t = add(new THREE.CircleGeometry(0.3, 3), 0xeef0f2, x, 0.02); t.rotation.set(-Math.PI / 2, 0, Math.PI / 2); }
+  }
   if (f === 'colegio') { zebra(); sign(R + 0.8, 0xd62d2d, true); const s = sign(L - 0.8, 0xd62d2d, true); s.position.z = 0.06;
     for (let k = 0; k < 3; k++) { const p = add(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 6), 0xf2c94c, R + 1.6 + k * 0.4, 0.55, -3 - k); } }
   if (f === 'obras') {   // conos que cierran el carril de la izquierda y una valla

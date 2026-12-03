@@ -147,9 +147,17 @@
   function count(s) {
     const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
     const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] };
-    c.frames++; if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
+    c.frames++; c.v = 2;   // v2: «lights», «cars» y «persons» son veces vistas; «semaforos» y «personas», cosas distintas
+    if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
     c.cars += s.cars; c.persons += s.persons; c.bikes += s.bikes; c.lights += s.lights.length; c.stops += s.stop ? 1 : 0; if (s.luma < 45) c.dark++;
     c.maxCars = Math.max(c.maxCars, s.cars); c.maxPersons = Math.max(c.maxPersons, s.persons);
+    // Cosas distintas (no veces vistas): un semáforo o una persona nuevos si hacía 4 s que no se veía ninguno,
+    // y solo si se ven en 2 imágenes seguidas (para no contar fallos sueltos)
+    const ep = Cam.ep = Cam.ep || { light: { last: 0, run: 0 }, person: { last: 0, run: 0 } };
+    for (const [k, on, key] of [['light', s.lights.length > 0, 'semaforos'], ['person', s.persons > 0, 'personas']]) {
+      const e = ep[k];
+      if (on) { if (NOW() - e.last > 4000) e.run = 0; e.run++; if (e.run === 2) c[key] = (c[key] || 0) + 1; e.last = NOW(); }
+    }
   }
   const evT = {};
   function camEv(k) { if (NOW() - (evT[k] || 0) < 15000) return; evT[k] = NOW(); const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
@@ -188,6 +196,7 @@
     if (red && s.kmh > 15) { camEv('rojo'); tip('🔴 Semáforo en rojo', 5000, 'rojo'); }
     if (s.personNear && seen(x => x.personNear, 1500) >= 2) { camEv('peaton'); tip('🚶 Peatón cerca', 5000, 'peaton'); if (C && C.spawnFeatures) C.spawnFeatures(['paso']); }
     if (s.stop && s.kmh > 10) tip('🛑 Stop', 5000, 'stop');
+    if (s.stop && seen(x => x.stop, 2000) >= 2 && C && C.spawnFeatures) { camEv('stop'); C.spawnFeatures(['stop']); }
     camScene(s);
   }
   // «Manda la cámara»: si la imagen contradice al mapa, se hace caso a la imagen
@@ -197,7 +206,12 @@
     const n = span(4000); if (n < 4) return;
     const day = sunAlt() > 5;
     const dark = seen(x => x.luma < 45, 4000) / n > 0.8, open = seen(x => x.luma > 80, 4000) / n > 0.8;
-    const slowCars = seen(x => x.kmh < 15 && x.cars >= 4, 6000) >= 4, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
+    // Parking por la cámara solo si el mapa no dice que vas por una calle (las calles con coches aparcados
+    // a los dos lados parecían un parking): dentro de un aparcamiento del mapa o sin calle a menos de 12 m.
+    const g = window.VoyagerApp && window.VoyagerApp.gps(), T = window.VoyagerTurn;
+    const st = g && T && T.street && T.mapReady && T.mapReady() ? T.street(g) : null, inLot = g && T && T.lot ? T.lot(g.lat, g.lon) : null;
+    const offStreet = inLot || (T && T.mapReady && T.mapReady() && (!st || st.d > 12 || /^(service)$/.test(st.hw)));
+    const slowCars = offStreet && seen(x => x.kmh < 10 && x.cars >= 5, 8000) >= 8, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
     let hint = null;
     if (day && dark && s.kmh > 20) hint = 'tunel';                       // de día y todo oscuro yendo deprisa: túnel
     else if (day && dark && s.kmh <= 20 && s.kmh > 0) hint = 'garaje';   // de día, oscuro y despacio: aparcamiento cubierto

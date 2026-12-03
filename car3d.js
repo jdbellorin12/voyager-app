@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildUpper, SHAPE_DEFAULT, SHAPE_SLIDERS } from './carshape.js?v=23';
-import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=37';
+import { buildBiome, detectRoad, makeFeature, ROAD_NAMES, classify } from './roads.js?v=40';
 import { addWipers } from './wipers.js?v=23';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
@@ -87,6 +87,7 @@ window.addEventListener('voyager-gps', e => {
   brakeFromGps(g);
   revFromGps(g);
   fastFromGps(e.detail);
+  mapPoints(g);
   roadFromGps(g);
   updateWeather(lastPos);
 });
@@ -346,11 +347,26 @@ function fastFromGps(g, fromCam) {
     if (Fast.nameN >= 2 || (r.label && r.kind && r.kind !== 'parking' && r.kind !== 'gasolinera' && Fast.nameN >= 1 && g.speed > 15)) { Fast.label = r.label; showStreet(); }
   } else Fast.nameN = 0;
   if (!r.kind) return;
+  if (Date.now() - MapPts.roT < 4000 && r.kind !== 'rotonda' && Road.kind !== 'rotonda' && !/^(parking|garaje|tunel)$/.test(r.kind)) r.kind = 'rotonda';
   if (r.kind === Fast.cand) Fast.n++; else { Fast.cand = r.kind; Fast.n = 1; }
-  const need = /^(parking|garaje|gasolinera)$/.test(r.kind) || /^(parking|garaje|gasolinera|casco)$/.test(Road.kind) ? 2 : 3;
+  const need = r.kind === 'rotonda' ? 1 : /^(parking|garaje|gasolinera)$/.test(r.kind) || /^(parking|garaje|gasolinera|casco|rotonda)$/.test(Road.kind) ? 2 : 3;
   if (Fast.n >= need && r.kind !== Road.kind) setRoad(r.kind, Fast.label, Road.env, Road.town);
 }
 window.addEventListener('voyager-trip-end', () => { Fast.label = ''; Fast.cand = null; showStreet(); });
+// v40: pasos de cebra y semáforos del mapa, puestos a la distancia real a la que están (una vez cada uno);
+// rotonda delante a menos de 30 m: el escenario de rotonda entra ya, sin esperar a estar dentro.
+const MapPts = { done: {}, roT: 0 };
+function mapPoints(g) {
+  const T = window.VoyagerTurn; if (!T || !T.ahead || g.heading == null || (g.speed || 0) < 4) return;
+  const now = Date.now();
+  for (const p of T.ahead(g, 90)) {
+    if (p.k === 'rotonda') { if (p.d < 30) MapPts.roT = now; if (p.way) continue; }
+    if (p.d < 18 || MapPts.done[p.id]) continue;
+    MapPts.done[p.id] = now; Road.seen[p.k] = now;   // que la cámara no ponga otro igual encima
+    views.forEach(v => v.spawn && v.spawn(p.k === 'rotonda' ? 'paso' : p.k, p.d));
+  }
+  for (const id in MapPts.done) if (now - MapPts.done[id] > 10 * 60000) delete MapPts.done[id];
+}
 // Cosas puntuales (semáforo, paso de cebra, colegio, obras, paso a nivel, peaje): aparecen delante y pasan
 function spawnFeatures(list) {
   const now = Date.now();
@@ -649,15 +665,31 @@ class View {
     for (const o of list) {
       let best = null, bd = 1e9;
       for (const m of free) if (m.userData.k === o.k) { const d = Math.hypot(m.userData.tx - o.x, m.userData.tz + o.d); if (d < bd) { bd = d; best = m; } }
-      if (!best || bd > 9) { best = camObj(o.k); best.position.set(o.x, 0, -o.d); best.userData.k = o.k; this.scene.add(best); this.cobj.push(best); }
+      if (!best || bd > 9) { best = camObj(o.k); best.position.set(o.x, 0, -o.d); Object.assign(best.userData, { k: o.k, d0: o.d, t0: now, vs: null }); this.scene.add(best); this.cobj.push(best); }
       else free.splice(free.indexOf(best), 1);
-      Object.assign(best.userData, { tx: o.x, tz: -o.d, t: now });
+      const u = best.userData;
+      // Su velocidad = la tuya + lo que cambia la distancia. Parado (aparcado), en tu sentido o de frente.
+      const dt = (now - u.t0) / 1000;
+      if (dt > 0.9) { const vObj = this.speed / 3.6 + (o.d - u.d0) / dt; u.vs = u.vs == null ? vObj : u.vs * 0.6 + vObj * 0.4; u.d0 = o.d; u.t0 = now; }
+      Object.assign(u, { tx: this.placeX(o, u), tz: -o.d, t: now });
+      if (/^(coche|camion|bici)$/.test(o.k)) best.rotation.y = u.vs != null && u.vs < -2.5 && this.speed > 8 ? Math.PI : 0;
     }
   }
+  // En qué sitio de la calzada va: nunca en la mediana ni fuera de la calle. Aparcados, pegados al bordillo;
+  // de frente, en el carril contrario; en tu sentido, en tu carril si está casi delante.
+  placeX(o, u) {
+    const b = this.biome, cx = b ? b.cx : -1.75, W = b ? b.width : 7.4, L = cx - W / 2, R = cx + W / 2;
+    if (o.k === 'persona') return o.x < cx ? Math.min(o.x, L - 0.8) : Math.max(o.x, R + 0.8);   // en la acera
+    const moving = this.speed > 8 && u.vs != null, parked = moving && Math.abs(u.vs) < 2, oncoming = moving && u.vs < -2.5;
+    if (parked) return o.x < cx ? L + 1.1 : R - 1.1;
+    if (oncoming) return Math.max(L + 1.1, Math.min(cx - 1.2, o.x));
+    if (Math.abs(o.x) < 1.6) return 0;
+    return Math.max(L + 1.1, Math.min(R - 1.1, o.x));
+  }
   // Algo puntual (semáforo, paso de cebra...) que aparece a 70 m y pasa con tu velocidad
-  spawn(f) {
+  spawn(f, d) {
     if (this.mode !== 'drive' || !this.biome || this.biome.spin || this.biome.dark) return;
-    const o = makeFeature(f, this.biome); o.position.z = -70; this.scene.add(o); (this.shots = this.shots || []).push(o);
+    const o = makeFeature(f, this.biome); o.position.z = -(d || 70); this.scene.add(o); (this.shots = this.shots || []).push(o);
   }
   // Techo, parabrisas, portón y barras, según tus ajustes
   applyShape(shape) {
