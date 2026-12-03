@@ -44,18 +44,20 @@
       const v = Cam.video = $('#camPrev');
       v.srcObject = Cam.stream; v.muted = true; v.setAttribute('playsinline', ''); await v.play().catch(() => {});
       Cam.on = true; Cam.err = '';
-      loadModel().catch(e => { Cam.err = 'Sin el reconocimiento (no se pudo descargar). Solo luz y contraste.'; console.warn(e); });
+      camEv('on');
+      loadModel().then(() => camEv('modelo')).catch(e => { Cam.err = 'Sin el reconocimiento (no se pudo descargar). Solo luz y contraste.'; camEv('sin modelo'); console.warn(e); });
       paint(); return true;
     } catch (e) {
       Cam.err = e && e.name === 'NotAllowedError' ? 'Sin permiso para la cámara' : 'Este navegador no deja usar la cámara (prueba en Safari)';
-      Cam.on = false; paint(); return false;
+      Cam.on = false; camEv('error: ' + (e && e.name || e)); paint(); return false;
     }
   }
   function stop() {
     try { Cam.stream && Cam.stream.getTracks().forEach(t => t.stop()); } catch {}
     Cam.stream = null; Cam.on = false; Cam.s = null; Cam.hist = [];
     if (Cam.video) Cam.video.srcObject = null;
-    paint();
+    if (window.Car3D && window.Car3D.camObjects) window.Car3D.camObjects([]);
+    live(null); paint();
   }
   async function cycle() {
     const w = want(), next = (w + 1) % 3;
@@ -106,24 +108,66 @@
     try {
       const W = v.videoWidth || 640, H = v.videoHeight || 480;
       const s = Object.assign({ t: NOW(), kmh, cars: 0, carsNear: 0, persons: 0, personNear: 0, bikes: 0, lights: [], stop: false, boxes: 0 }, lightOf(v));
+      const objs = [], f = Math.max(W, H) * 0.72;   // distancia focal aproximada (en puntos de la imagen)
+      let found = [];
       if (Cam.model) {
-        const found = await Cam.model.detect(v, 20, 0.45);
+        found = await Cam.model.detect(v, 20, 0.45);
         for (const o of found) {
           const [x, y, w, h] = o.bbox, area = w * h / (W * H), bottom = (y + h) / H;
-          if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++; }
-          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; }
-          else if (/^(bicycle|motorcycle)$/.test(o.class)) s.bikes++;
+          const at = (realW, px) => { const d = realW * f / Math.max(4, px); return { d, x: ((x + w / 2) - W / 2) / f * d }; };
+          if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++;
+            const big = o.class !== 'car', p = at(big ? 2.5 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', ...p }); }
+          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', ...at(1.7 * w / Math.max(1, h), w) }); }
+          else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
           else if (o.class === 'stop sign') s.stop = true;
         }
         s.boxes = found.length; s.ai = true;
       }
       Cam.s = s; Cam.hist.push(s); while (Cam.hist.length && NOW() - Cam.hist[0].t > 12000) Cam.hist.shift();
+      // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
+      const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) C3.camObjects(objs.filter(o => o.d > 3 && o.d < 70).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
+      drawBoxes(found, W, H); count(s); live(s);
       react(s);
       window.dispatchEvent(new CustomEvent('voyager-cam', { detail: s }));
     } catch (e) { console.warn(e); } finally { Cam.busy = false; }
   }
   setInterval(look, 120);
+
+  // Recuadros encima de la imagen (cuando está a la vista), sin nombres
+  let ov = null;
+  function drawBoxes(found, W, H) {
+    const box = $('#camBox'); if (!box || box.hidden) return;
+    if (!ov) { ov = document.createElement('canvas'); ov.className = 'camov'; box.appendChild(ov); }
+    if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
+    const c = ov.getContext('2d'); c.clearRect(0, 0, W, H); c.lineWidth = Math.max(2, W / 160);
+    for (const o of found) { c.strokeStyle = /^(car|truck|bus)$/.test(o.class) ? '#4fc3f7' : o.class === 'person' ? '#ffd54f' : o.class === 'traffic light' ? '#ef5350' : '#a5d6a7'; c.strokeRect(...o.bbox); }
+  }
+  // Lo que ve, guardado en el recorrido (solo números: ninguna imagen)
+  function count(s) {
+    const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
+    const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] };
+    c.frames++; if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
+    c.cars += s.cars; c.persons += s.persons; c.bikes += s.bikes; c.lights += s.lights.length; c.stops += s.stop ? 1 : 0; if (s.luma < 45) c.dark++;
+    c.maxCars = Math.max(c.maxCars, s.cars); c.maxPersons = Math.max(c.maxPersons, s.persons);
+  }
+  const evT = {};
+  function camEv(k) { if (NOW() - (evT[k] || 0) < 15000) return; evT[k] = NOW(); const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
+    const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] };
+    if (c.ev.length < 300) c.ev.push([Math.round((NOW() - tr.start) / 100) / 10, k]); }
+  // Chivato en el salpicadero: qué está viendo ahora (o por qué no ve)
+  function live(s) {
+    const el = $('#dCamSeen'); if (!el) return;
+    if (!Cam.on) { el.hidden = true; return; }
+    el.hidden = false;
+    if (!s) { el.textContent = Cam.err ? '📷 ' + Cam.err : '📷 Preparando…'; return; }
+    if (!s.ai) { el.textContent = Cam.err ? '📷 ' + Cam.err : '📷 Cargando el reconocimiento…'; return; }
+    const p = [];
+    if (s.cars) p.push(s.cars + ' 🚗'); if (s.persons) p.push(s.persons + ' 🚶'); if (s.bikes) p.push(s.bikes + ' 🚲');
+    if (s.lights.length) p.push(s.lights.length + ' 🚦'); if (s.stop) p.push('🛑');
+    el.textContent = '👁 ' + (p.length ? p.join(' · ') : 'nada a la vista');
+  }
+  setInterval(() => { if (Cam.on && (!Cam.s || NOW() - Cam.s.t > 3000)) live(null); if (!Cam.on) live(null); }, 1000);
 
   // ---------------------------------------------------------------- Qué hacer con lo que ve
   const seen = (f, ms) => Cam.hist.filter(x => NOW() - x.t < ms).filter(f).length;
@@ -139,10 +183,10 @@
     const C = window.Car3D;
     // Semáforo y peatones en el 3D (sin etiquetas) y en los avisos
     const big = s.lights.filter(l => l.size > 0.06);
-    if (big.length && C && C.spawnFeatures) C.spawnFeatures(['semaforo']);
+    if (big.length && C && C.spawnFeatures) { camEv('semaforo'); C.spawnFeatures(['semaforo']); }
     const red = big.find(l => l.color === 'rojo');
-    if (red && s.kmh > 15) tip('🔴 Semáforo en rojo', 5000, 'rojo');
-    if (s.personNear && seen(x => x.personNear, 1500) >= 2) { tip('🚶 Peatón cerca', 5000, 'peaton'); if (C && C.spawnFeatures) C.spawnFeatures(['paso']); }
+    if (red && s.kmh > 15) { camEv('rojo'); tip('🔴 Semáforo en rojo', 5000, 'rojo'); }
+    if (s.personNear && seen(x => x.personNear, 1500) >= 2) { camEv('peaton'); tip('🚶 Peatón cerca', 5000, 'peaton'); if (C && C.spawnFeatures) C.spawnFeatures(['paso']); }
     if (s.stop && s.kmh > 10) tip('🛑 Stop', 5000, 'stop');
     camScene(s);
   }

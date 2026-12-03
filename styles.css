@@ -450,3 +450,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 @media (orientation: landscape) { .cambox { aspect-ratio: 4 / 3; width: min(30%, 240px); } }
 #dash #dashCam.on { background: #12324a; color: #7cc4ff; border-color: #7cc4ff; }
 .dov-br .dcamtip { color: #fff; font-weight: 600; }
+/* v39: lo que ve la cámara */
+.cambox .camov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.dov-br .dcamseen { color: #e8f4ff; font-weight: 600; font-size: 13px; }
