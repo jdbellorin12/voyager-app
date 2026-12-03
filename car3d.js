@@ -684,6 +684,8 @@ class View {
     if (parked) return o.x < cx ? L + 1.1 : R - 1.1;
     if (oncoming) return Math.max(L + 1.1, Math.min(cx - 1.2, o.x));
     if (Math.abs(o.x) < 1.6) return 0;
+    // En avenida, carretera y autovía los de tu sentido van en tu mitad (nunca en la mediana ni en la de enfrente)
+    if (/^(avenida|carretera|autovia|puente|tunel)$/.test(this.biomeKind || '')) return Math.max(cx + 1.2, Math.min(R - 1.1, o.x));
     return Math.max(L + 1.1, Math.min(R - 1.1, o.x));
   }
   // Algo puntual (semáforo, paso de cebra...) que aparece a 70 m y pasa con tu velocidad
