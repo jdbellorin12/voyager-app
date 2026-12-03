@@ -499,7 +499,6 @@ class View {
     c.target.copy(this.look); c.enableDamping = true; c.enablePan = false;
     c.minDistance = 4; c.maxDistance = mode === 'drive' ? 14 : 11; c.maxPolarAngle = Math.PI * 0.49;
     c.autoRotate = mode === 'show'; c.autoRotateSpeed = 0.6;
-    if (mode === 'drive') { c.enabled = false; r.domElement.style.touchAction = 'pan-x pan-y'; }
     c.addEventListener('start', () => { this.lastUser = Date.now(); c.autoRotate = false; });
     c.addEventListener('end', () => { this.lastUser = Date.now(); });
     r.domElement.addEventListener('dblclick', () => { this.lastUser = 0; });

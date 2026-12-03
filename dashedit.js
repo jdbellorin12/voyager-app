@@ -3,7 +3,7 @@
 // en db.car.dash = { phone: {...}, tablet: {...} } y viaja con tus datos privados al sincronizar.
 (() => {
   const $ = s => document.querySelector(s);
-  const dash = $('#dash'), main = dash && dash.querySelector('.dmain'), grid = dash && dash.querySelector('.dgrid');
+  const dash = $('#dash'), main = dash && dash.querySelector('.dmain'), pages = $('#dPages'), grid = dash && dash.querySelector('.dgrid');
   const speed = $('#dSpeed'), box = $('#dEdit');
   if (!dash || !main || !grid || !box || !window.VoyagerDB) return;
   const TOP = ['dashSaw', 'dashMark', 'dashNight', 'dashMic', 'dashObd', 'dGps'];   // lo que se puede quitar de la barra de arriba
@@ -19,7 +19,7 @@
   function apply(L) {
     L = L || null;
     dash.classList.toggle('custom', !!L);
-    main.style.removeProperty('--a'); main.style.removeProperty('--b');
+    pages.style.removeProperty('--a'); pages.style.removeProperty('--b');
     grid.style.gridTemplateColumns = '';
     speed.style.removeProperty('font-size');
     tiles().forEach(t => { t.classList.remove('off'); t.querySelector('span').style.fontSize = ''; t.querySelector('small').style.fontSize = ''; });
@@ -30,7 +30,7 @@
     [...order.filter(k => byK[k]), ...DEFAULT_ORDER.filter(k => !order.includes(k))].forEach(k => grid.appendChild(byK[k]));
     if (!L) return;
     const a = Math.max(10, Math.min(95, L.d3 || 55));
-    main.style.setProperty('--a', `minmax(0, ${a}fr)`); main.style.setProperty('--b', `minmax(0, ${100 - a}fr)`);
+    pages.style.setProperty('--a', `minmax(0, ${a}fr)`); pages.style.setProperty('--b', `minmax(0, ${100 - a}fr)`);
     if (L.cols) grid.style.gridTemplateColumns = `repeat(${L.cols}, minmax(0, 1fr))`;
     if (L.sp) speed.style.setProperty('font-size', L.sp + 'px', 'important');
     tiles().forEach(t => {
@@ -44,8 +44,8 @@
 
   // Lo que se ve ahora mismo, para empezar a editar desde ahí
   function measure() {
-    // v37: el 3D ya va a pantalla completa en su propia página; el tamaño del 3D no se ajusta aquí
-    const d3 = 55;
+    const sr = dash.querySelector('.dview').getBoundingClientRect(), gr = dash.querySelector('.ddata').getBoundingClientRect();
+    const d3 = portrait() ? sr.height / (sr.height + gr.height || 1) : sr.width / (sr.width + gr.width || 1);
     const vis = tiles().filter(t => getComputedStyle(t).display !== 'none');
     const fs = vis.length ? parseFloat(getComputedStyle(vis[0].querySelector('span')).fontSize) : 28;
     const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 2;

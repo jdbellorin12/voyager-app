@@ -350,10 +350,14 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 /* ---------------- CONDUCIR ---------------- */
 #dash { inset: 0 0 var(--tabh) 0; padding: 0; gap: 0; background: #101114; }
 .dhead { display: none; }
-.dpages { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; scrollbar-width: none; overscroll-behavior-x: contain; }
+/* v38: 3D y datos juntos en la misma pantalla, como antes (Jesús, 3/12). En vertical, arriba y abajo;
+   girando el aparato, a los lados. El reparto se ajusta con ✏️ (deslizador «Coche 3D»). */
+.dpages { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--a, minmax(0, 60fr)) var(--b, minmax(0, 40fr)); overflow: hidden; }
+@media (orientation: landscape) { .dpages { grid-template-columns: var(--a, minmax(0, 58fr)) var(--b, minmax(0, 42fr)); grid-template-rows: minmax(0, 1fr); } }
 .dpages::-webkit-scrollbar { display: none; }
-.dpage { flex: 0 0 100%; width: 100%; scroll-snap-align: start; scroll-snap-stop: always; position: relative; overflow: hidden; }
-.dview .d3d { position: absolute; inset: 0; background: #1a1d22; touch-action: pan-x pan-y; }
+.dpage { position: relative; overflow: hidden; min-width: 0; min-height: 0; }
+.ddots, .dseg { display: none !important; }
+.dview .d3d { position: absolute; inset: 0; background: #1a1d22; touch-action: none; }
 .dov { position: absolute; z-index: 2; pointer-events: none; text-shadow: 0 1px 10px rgba(0,0,0,.75); }
 .dov button, .dov a { pointer-events: auto; }
 .dov-tl { left: 18px; top: calc(12px + env(safe-area-inset-top)); }
@@ -381,7 +385,7 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .ddots i { width: 7px; height: 7px; border-radius: 50%; background: #ffffff55; cursor: pointer; }
 .ddots i.a { background: #fff; }
 /* página de datos */
-.ddata { overflow-y: auto; padding: calc(12px + env(safe-area-inset-top)) 16px 30px; display: flex; flex-direction: column; gap: 12px; }
+.ddata { overflow-y: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 #dash .dmain { display: block !important; flex: none; min-height: 0; }
 #dash .dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #dash .dstat { background: #1c1e23; border: none; border-radius: 16px; }
@@ -402,7 +406,7 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .gasrow span { color: #aab3c7; font-size: 13px; }
 
 /* ---------------- iPad: fondo aurora, «Conducir | Datos» y botones redondos grandes ---------------- */
-@media (min-width: 700px) {
+@media (min-width: 700px) and (min-height: 560px) {
   body { background: radial-gradient(60% 50% at 30% 0%, #1f6f6355 0%, transparent 70%), radial-gradient(60% 60% at 90% 100%, #3b3f8f44 0%, transparent 70%), #15171c; background-attachment: fixed; }
   .top { background: transparent; }
   #dash { background: radial-gradient(60% 70% at 40% 10%, #1f6f63 0%, transparent 70%), radial-gradient(60% 70% at 80% 95%, #3b3f8f 0%, transparent 70%), linear-gradient(135deg, #15303a, #1b2446 60%, #202a55); }
@@ -412,7 +416,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
   .dseg { margin-left: auto; background: #ffffff14; border: 1px solid #6fe3d055; border-radius: 24px; padding: 4px; display: flex; gap: 4px; }
   #dash .dseg button { background: none; border: none; min-height: 38px; padding: 6px 18px; border-radius: 18px; font-weight: 600; color: #7fe6d4; }
   #dash .dseg button.a { background: #2b8f80; color: #fff; }
-  .dpages { overflow-x: hidden; }
   .dview .d3d { left: 22px; right: 22px; bottom: 22px; border-radius: 24px; overflow: hidden; box-shadow: 0 20px 50px #0006; }
   .dov-tl { left: 44px; } .dov-tr { right: 44px; } .dov-br { right: 40px; bottom: 44px; }
   .ddata { padding: 4px 22px 22px; }
@@ -433,3 +436,10 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 :root.night #dash, :root.night .dview { background: #000; }
 :root.night .dov-br > span, :root.night #dash .dround { background: #111; }
 .wide-btn.button { text-decoration: none; color: inherit; }
+
+/* v38: en horizontal los datos a la derecha, con su margen de arriba */
+@media (orientation: landscape) and (max-height: 559px) { .ddata { padding-top: calc(10px + env(safe-area-inset-top)); padding-right: calc(16px + env(safe-area-inset-right)); } .dov-tl { left: calc(18px + env(safe-area-inset-left)); } .dov-bl { left: calc(16px + env(safe-area-inset-left)); } }
+@media (min-width: 700px) and (min-height: 560px) { #dash .dtop #dClock { display: none; } }
+@media (max-height: 500px) and (orientation: landscape) { #dSpeed { font-size: 52px; } .dov-bl { bottom: 14px; } .dov-br { bottom: 12px; } #dash .dround { width: 46px; height: 46px; } #dash .dstat span { font-size: 22px; } }
+@media (max-height: 500px) and (orientation: landscape) { :root { --tabh: calc(46px + env(safe-area-inset-bottom)); } .tabs button { min-height: 46px; flex-direction: row; gap: 8px; } .dperm { top: 30%; font-size: 13px; padding: 6px 12px; } }
+@media (max-width: 699px), (max-height: 559px) { #dash .dtop button { min-height: 40px; padding: 6px 12px; font-size: 15px; } #dash .dtop #dClock { font-size: 18px; } .ddata { gap: 8px; } }
