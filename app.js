@@ -83,13 +83,36 @@
     return l.km + tripsSinceKm().km;
   }
 
-  // ---------- Pestañas ----------
-  $$('.tabs button').forEach(b => b.addEventListener('click', () => {
-    $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-    $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
-    try { localStorage.setItem('voyager.tab', b.dataset.tab); } catch {}
-    if (b.dataset.tab === 'dtc') b.classList.remove('alert');
-    window.scrollTo(0, 0);
+  // ---------- Pestañas (v37): Conducir · Viajes · Colección · Coche ----------
+  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…) como iconos.
+  const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe'];
+  let curTab = null;
+  function showSub(k) {
+    if (!SUBS.includes(k)) k = 'panel';
+    $$('#tab-coche > .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
+    $$('#tab-coche .icons button[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === k));
+    if (k === 'dtc') { $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.remove('alert')); }
+    try { localStorage.setItem('voyager.sub', k); } catch {}
+    if (k === 'tendencias' && window.VoyagerTrends) window.VoyagerTrends.render();
+  }
+  function showTab(t, opts = {}) {
+    if (SUBS.includes(t)) { showSub(t); t = 'coche'; }
+    if (!['conducir', 'viajes', 'coleccion', 'coche'].includes(t)) t = 'conducir';
+    const was = curTab; curTab = t;
+    $$('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+    $$('main > .tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + t));
+    document.body.dataset.tab = t;
+    try { localStorage.setItem('voyager.tab', t); } catch {}
+    if (t === 'conducir') { if (was !== 'conducir') openDash(); }
+    else if (!$('#dash').hidden) closeDash();
+    if (!opts.keepScroll) window.scrollTo(0, 0);
+    render();
+    window.dispatchEvent(new CustomEvent('voyager-tab', { detail: t }));
+  }
+  $$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $$('#tab-coche .icons button[data-sub]').forEach(b => b.addEventListener('click', () => {
+    showSub(b.dataset.sub);
+    const el = $('#tab-' + b.dataset.sub); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     render();
   }));
 
@@ -834,11 +857,8 @@
   setInterval(applyNight, 30000);
   window.VoyagerSun = { sunAlt };
 
-  $('#dashOpen').addEventListener('click', openDash);
-  $('#dashClose').addEventListener('click', closeDash);
   // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
   window.addEventListener('voyager-sound', e => { const s = e.detail; if (!trip || !s) return; const c = trip.snd || (trip.snd = {}); c[s.k] = (c[s.k] || 0) + 1; if (s.heard) { const h = trip.sndHeard || (trip.sndHeard = {}); h[s.k] = (h[s.k] || 0) + 1; } }); 
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dash').hidden) closeDash(); });
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   $('#dashMic').addEventListener('click', async () => {
@@ -902,7 +922,13 @@
     if (TT) { const l = TT.label(), el = $('#dTurn'); el.textContent = l; el.hidden = !l;
       const ea = TT.ear(), mb = $('#dashMic'); mb.classList.toggle('on', ea.on); mb.textContent = ea.on ? (ea.hearing ? '🎧 tic-tac' : '🎧 ✓') : '🎧'; mb.title = ea.err || 'Escuchar el intermitente'; }
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en el Panel</span>';
+    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en Viajes</span>';
+    // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
+    $('#dSpeedSrc').textContent = 'km/h';
+    const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
+    $('#dSub').textContent = sub || (ok ? '' : 'OBD sin conectar');
+    $('#dSub').classList.toggle('warn', hint !== 'marcha' && hint !== '');
+    if ($('#dClock2')) $('#dClock2').textContent = $('#dClock').textContent;
   }
   setInterval(renderDash, 5000);
 
@@ -1161,7 +1187,7 @@
       : (ev.kind === 'conectar' ? 'Avería guardada de antes: ' : '¡Avería nueva pillada! ') + ev.codes.join(', ');
     const el = $('#dAlert');
     if (el) { el.textContent = '⚠ ' + txt + ' · ' + hhmmss(ev.t); el.hidden = false; clearTimeout(alertEvent.tm); alertEvent.tm = setTimeout(() => { el.hidden = true; }, 60000); }
-    const tab = $('.tabs button[data-tab="dtc"]'); if (tab) tab.classList.add('alert');
+    $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.add('alert'));
     if (!loud) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext, ctx = alertEvent.ctx || (alertEvent.ctx = new AC());
@@ -1630,9 +1656,12 @@
   render();
   renderSync();
   syncNow('al abrir');
-  try { const t = localStorage.getItem('voyager.tab'); if (t) $(`.tabs button[data-tab="${t}"]`)?.click(); } catch {}
-  // La app se abre directamente en el salpicadero (Jesús, 30/11/2026). Con «Salir» se ve el resto.
-  openDash();
+  // La app se abre siempre en «Conducir» (el salpicadero). El resto, en la barra de abajo.
+  try { showSub(localStorage.getItem('voyager.sub') || 'panel'); } catch { showSub('panel'); }
+  window.VoyagerApp = { showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
+    obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
+    live: () => live, trip: () => trip, tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
+  showTab('conducir');
   // Y si el navegador recuerda el adaptador, se conecta solo, sin tocar nada
   if (OBD.supported()) { OBD.setHint(db.car.obdProto); OBD.connect({ silent: true }).catch(() => status('')); }
 })();

@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Voyager">
-<meta name="theme-color" content="#14181f">
+<meta name="theme-color" content="#16171a">
 <title>Voyager</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=36">
+<link rel="stylesheet" href="styles.css?v=37">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 35;
+window.APP_V = 37;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -32,52 +32,17 @@ window.APP_V = 35;
 <body>
 <header class="top">
   <div>
-    <h1>Grand Voyager</h1>
-    <p class="sub" id="carSub">2.5 CRD</p>
-    <p class="sub" style="font-size:11px;opacity:.6">Versión 35</p>
+    <h1>Voyager</h1>
+    <p class="sub" id="topState">Aparcada</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 37</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
 <div id="btStatus" class="status" hidden></div>
 
 <main>
-  <!-- PANEL -->
-  <section id="tab-panel" class="tab active">
-    <div class="card car3d-card">
-      <div id="p3d" class="p3d"><span class="wx-chip" hidden></span></div>
-      <div id="pWx" class="wx"></div>
-      <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
-      <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
-    </div>
-    <div id="parkCard"></div>
-    <div class="cards" id="summary"></div>
-    <button id="dashOpen" class="primary wide-btn">🚐 Modo salpicadero</button>
-    <p class="hint night-row">Modo noche (pantalla oscura y roja):
-      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
-    <h2>En directo</h2>
-    <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
-    <div class="gauges" id="gauges"></div>
-    <h2>Destinos (Waze)</h2>
-    <div class="card">
-      <div id="destList"></div>
-      <form id="destForm" class="row" style="margin-top:12px">
-        <input id="destName" placeholder="Nombre (Casa, Ensayo…)" style="flex:1 1 140px">
-        <input id="destQuery" placeholder="Dirección o coordenadas" style="flex:2 1 220px">
-        <button type="submit">Añadir</button>
-      </form>
-    </div>
-    <h2>Intermitentes</h2>
-    <div class="card"><div id="turnInfo"></div>
-      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca de la ruta si abriste Waze desde aquí, del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
-    </div>
-    <h2>Ruidos y baches</h2>
-    <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
-      <p class="hint">Con el salpicadero abierto: escucha el motor al ralentí (con la radio apagada sale mejor) y nota los baches si el iPhone o el iPad va sujeto.</p>
-    </div>
-    <h2>Rueda delantera derecha</h2>
-    <div class="card"><div id="tyreInfo"></div>
-      <p class="hint">Se gasta más que las otras y tiene la rótula medio suelta. Con el salpicadero abierto, la app cuenta rotondas, cuánto cargan las curvas a cada lado y los golpes de la rótula. Apunta la presión y los milímetros de dibujo una vez al mes y te avisará si se gasta más rápido o va a peor.</p>
-    </div>
+  <!-- VIAJES -->
+  <section id="tab-viajes" class="tab">
     <h2>Recorrido</h2>
     <div class="card">
       <div id="tripInfo" class="trip">Sin recorrido en marcha.</div>
@@ -100,12 +65,71 @@ window.APP_V = 35;
       <div id="diaryMap" class="diary-map"></div>
       <div id="diaryList"></div>
     </div>
+    <h2>Destinos (Waze)</h2>
+    <div class="card">
+      <div id="destList"></div>
+      <form id="destForm" class="row" style="margin-top:12px">
+        <input id="destName" placeholder="Nombre (Casa, Ensayo…)" style="flex:1 1 140px">
+        <input id="destQuery" placeholder="Dirección o coordenadas" style="flex:2 1 220px">
+        <button type="submit">Añadir</button>
+      </form>
+    </div>
   </section>
 
-  <!-- PRE-ITV -->
-  <section id="tab-tendencias" class="tab"><div id="trends"></div></section>
+  <!-- COLECCIÓN -->
+  <section id="tab-coleccion" class="tab">
+    <h2>Este mes</h2>
+    <div class="card" id="colMonth"></div>
+    <h2>Lo que has explorado</h2>
+    <div class="card" id="colExplore"></div>
+    <h2>Llega pronto</h2>
+    <div class="cards soon">
+      <div class="card"><b>Álbum de cosas curiosas</b><div class="hint">Lo raro que veas por la carretera, con su foto y su trozo de vídeo de la dashcam.</div></div>
+      <div class="card"><b>Postales</b><div class="hint">Una por cada provincia, pueblo o sitio de interés que visites, con un dato curioso.</div></div>
+      <div class="card"><b>Premios</b><div class="hint">Por explorar sitios nuevos y por conducir fino.</div></div>
+      <div class="card"><b>Mapa de avistamientos</b><div class="hint">Dónde viste cada cosa del álbum.</div></div>
+    </div>
+  </section>
 
-  <section id="tab-itv" class="tab">
+  <!-- COCHE -->
+  <section id="tab-coche" class="tab">
+    <div class="card car3d-card">
+      <div id="p3d" class="p3d"><span class="wx-chip" hidden></span></div>
+      <div id="pWx" class="wx"></div>
+      <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
+      <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
+    </div>
+    <div class="sec">Estado</div>
+    <div class="icons stat" id="carIcons"></div>
+    <div class="sec">El coche</div>
+    <div class="icons"><button data-sub="panel" class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span>Estado</span></button><button data-sub="dtc"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg><span>Averías</span></button><button data-sub="tendencias"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>Tendencias</span></button><button data-sub="guia"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/></svg><span>Guía</span></button></div>
+    <div class="sec">Mantenimiento</div>
+    <div class="icons"><button data-sub="libro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 19V5"/></svg><span>Libro</span></button><button data-sub="itv"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span>Pre-ITV</span></button><button data-sub="gas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M14 9h2a2 2 0 012 2v6a1.5 1.5 0 003 0V8l-3-3M7 7h4"/></svg><span>Gasoil</span></button><button data-sub="informe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a4 4 0 00-5 5l-6 6 3 3 6-6a4 4 0 005-5l-3 3-2-1-1-2z"/></svg><span>Javi</span></button></div>
+
+    <section id="tab-panel" class="sub active">
+      <div id="parkCard"></div>
+      <div class="cards" id="summary"></div>
+      <h2>En directo</h2>
+    <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
+    <div class="gauges" id="gauges"></div>
+      <h2>Intermitentes</h2>
+    <div class="card"><div id="turnInfo"></div>
+      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca de la ruta si abriste Waze desde aquí, del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
+    </div>
+    <h2>Ruidos y baches</h2>
+    <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
+      <p class="hint">Con el salpicadero abierto: escucha el motor al ralentí (con la radio apagada sale mejor) y nota los baches si el iPhone o el iPad va sujeto.</p>
+    </div>
+    <h2>Rueda delantera derecha</h2>
+    <div class="card"><div id="tyreInfo"></div>
+      <p class="hint">Se gasta más que las otras y tiene la rótula medio suelta. Con el salpicadero abierto, la app cuenta rotondas, cuánto cargan las curvas a cada lado y los golpes de la rótula. Apunta la presión y los milímetros de dibujo una vez al mes y te avisará si se gasta más rápido o va a peor.</p>
+    </div>
+      <p class="hint night-row">Modo noche (pantalla oscura y roja):
+      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
+    </section>
+  <section id="tab-tendencias" class="sub"><div id="trends"></div></section>
+
+  <section id="tab-itv" class="sub">
     <div class="card" id="itvInfo"></div>
     <h2>Comprobación con el OBD</h2>
     <div class="card">
@@ -118,7 +142,7 @@ window.APP_V = 35;
   </section>
 
   <!-- AVERÍAS -->
-  <section id="tab-dtc" class="tab">
+  <section id="tab-dtc" class="sub">
     <h2>Vigilante de averías</h2>
     <div class="card">
       <p class="hint">Para pillar el chivato de los calentadores (la espiral) cuando parpadea: con el OBD conectado, la app mira sola si el coche apunta una avería y, en cuanto sale, guarda la hora, el sitio y cómo iba el motor, y te avisa con un pitido y en voz alta. Si ves el chivato, pulsa el botón: así queda apuntado aunque el coche no dé código.</p>
@@ -178,7 +202,7 @@ window.APP_V = 35;
   </section>
 
   <!-- LIBRO -->
-  <section id="tab-libro" class="tab">
+  <section id="tab-libro" class="sub">
     <h2>Mantenimiento</h2>
     <div class="card" id="maint"></div>
     <h2>Apuntar</h2>
@@ -225,7 +249,7 @@ window.APP_V = 35;
   </section>
 
   <!-- GASOLINERAS -->
-  <section id="tab-gas" class="tab">
+  <section id="tab-gas" class="sub">
     <div class="card">
       <div class="row">
         <button id="gasFind" class="primary">Buscar gasoil cerca</button>
@@ -237,10 +261,10 @@ window.APP_V = 35;
   </section>
 
   <!-- GUÍA -->
-  <section id="tab-guia" class="tab"><div id="guia"></div></section>
+  <section id="tab-guia" class="sub"><div id="guia"></div></section>
 
   <!-- INFORME -->
-  <section id="tab-informe" class="tab">
+  <section id="tab-informe" class="sub">
     <div class="card">
       <label class="block">Qué le notas al coche (para Javi)
         <textarea id="reportNotes" rows="4" placeholder="Ruidos, humo, tirones, testigos encendidos…"></textarea></label>
@@ -252,43 +276,61 @@ window.APP_V = 35;
     </div>
     <pre class="card report" id="reportText"></pre>
   </section>
+  </section>
 </main>
 
 <nav class="tabs">
-  <button data-tab="panel" class="active"><span>🚐</span>Panel</button>
-  <button data-tab="tendencias"><span>📈</span>Tendencias</button>
-  <button data-tab="itv"><span>✅</span>Pre-ITV</button>
-  <button data-tab="dtc"><span>⚠️</span>Averías</button>
-  <button data-tab="libro"><span>📒</span>Libro</button>
-  <button data-tab="gas"><span>⛽</span>Gasoil</button>
-  <button data-tab="guia"><span>📖</span>Guía</button>
-  <button data-tab="informe"><span>🔧</span>Javi</button>
+  <button data-tab="conducir" class="active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M3.6 10.2 9.6 11M14.4 11l6-.8M12 14.5V21"/></svg><span>Conducir</span></button>
+  <button data-tab="viajes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>Viajes</span></button>
+  <button data-tab="coleccion"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="8.5" r="1.5"/></svg><span>Colección</span></button>
+  <button data-tab="coche"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16V9a2 2 0 0 1 2-2h9l4 4h1a2 2 0 0 1 2 2v3"/><circle cx="7.5" cy="16.5" r="2"/><circle cx="16.5" cy="16.5" r="2"/><path d="M9.5 16.5h5M3 11h15"/></svg><span>Coche</span></button>
 </nav>
 
 <div id="dash" hidden>
-  <div class="dtop">
-    <button id="dashClose" class="dexit">✕ Salir</button>
-    <span id="dClock"></span>
+  <div class="dhead">
+    <b class="dtitle">Voyager</b><span id="dClock2" class="dclock"></span>
+    <div class="dseg" role="tablist"><button data-dp="0" class="a">Conducir</button><button data-dp="1">Datos</button></div>
+  </div>
+  <div id="dPages" class="dpages">
+    <div class="dpage dview">
+      <div id="d3d" class="d3d"></div>
+      <div class="dov dov-tl">
+        <div class="dspeedrow"><span id="dSpeed">—</span><span id="dLimit" class="dlimit" hidden></span></div>
+        <small id="dSpeedSrc">km/h</small><div id="dSub" class="dsub"></div>
+      </div>
+      <div class="dov dov-tr"><div id="dStreet" class="dstreet"></div><div id="dHead" class="dsub"></div></div>
+      <div class="dov dov-bl">
+        <button id="dCheap" class="dround" aria-label="Gasolinera barata más cercana"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M14 9h2a2 2 0 012 2v6a1.5 1.5 0 003 0V8l-3-3M7 7h4"/></svg><span>Barata</span></button>
+        <button id="dWaze" class="dround blue" aria-label="Destinos en Waze"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Waze</span></button>
+      </div>
+      <div class="dov dov-br" id="dNotices">
+        <span id="dAlert" class="dsmall dalert" hidden></span>
+        <span id="dTurn" class="dsmall dturn" hidden></span>
+        <span id="dSound" class="dsmall dsound" hidden></span>
+        <span id="dMark" class="dsmall dmark" hidden></span>
+        <span id="dTip" class="dtip" hidden></span>
+      </div>
+      <div id="dPerm" class="dperm" hidden>Toca la pantalla para activar el micrófono y el movimiento</div>
+    </div>
+    <div class="dpage ddata">
+      <div class="dtop">
+        <span id="dClock"></span>
     <span id="dGps" class="dsmall"></span>
     <span class="wx-chip dsmall" hidden></span>
     <span class="road-chip dsmall" hidden></span>
     <span class="dspacer"></span>
-    <span id="dTurn" class="dsmall dturn" hidden></span>
-    <span id="dSound" class="dsmall dsound" hidden></span>
-    <span id="dMark" class="dsmall dmark" hidden></span>
-    <span id="dAlert" class="dsmall dalert" hidden></span>
-    <button id="dashSaw" title="Apuntar que ves el chivato de los calentadores">🔶 Chivato</button>
+        <button id="dashSaw" title="Apuntar que ves el chivato de los calentadores">🔶 Chivato</button>
     <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
     <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
     <button id="dashEdit" title="Cambiar el tamaño del coche y qué datos se ven">✏️</button>
     <button id="dashObd">OBD</button>
   </div>
-  <div id="dEdit" class="dedit" hidden>
+      <div id="dEdit" class="dedit" hidden>
     <div class="derow"><button id="deReset" class="desmall">↺ Como venía</button><span class="dspacer"></span>
       <button id="deCancel">Cancelar</button><button id="deDone" class="primary">Guardar</button></div>
     <div class="desliders">
-      <label><span>Coche 3D</span><input type="range" id="deD3" min="15" max="90" step="1"><b id="deD3v"></b></label>
+      <label hidden><span>Coche 3D</span><input type="range" id="deD3" min="15" max="90" step="1"><b id="deD3v"></b></label>
       <label><span>Velocidad</span><input type="range" id="deSp" min="30" max="220" step="2"><b id="deSpv"></b></label>
       <label><span>Números</span><input type="range" id="deFs" min="14" max="80" step="1"><b id="deFsv"></b></label>
     </div>
@@ -297,9 +339,8 @@ window.APP_V = 35;
     <div class="derow"><span class="dsmall">Arriba</span><span id="deTop" class="deseg"><button data-b="dashSaw">🔶</button><button data-b="dashMark">📌</button><button data-b="dashNight">🌙</button><button data-b="dashMic">🎧</button><button data-b="dashObd">OBD</button><button data-b="dGps">GPS</button></span></div>
     <p class="dsmall dehint">Arrastra un recuadro para moverlo. Tócalo para ocultarlo.</p>
   </div>
-  <div class="dmain">
-    <div class="dspeed"><div id="d3d" class="d3d"></div><span id="dLimit" class="dlimit" hidden></span><span id="dSpeed">—</span><small id="dSpeedSrc">km/h</small></div>
-    <div class="dgrid">
+      <div class="dmain">
+        <div class="dgrid">
       <div class="dstat" data-k="rpm"><span id="dRpm">—</span><small>rpm</small></div>
       <div class="dstat" data-k="gear"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
       <div class="dstat ipad-only" data-k="fuelNow"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
@@ -311,10 +352,14 @@ window.APP_V = 35;
       <div class="dstat" data-k="tripEur"><span id="dTripEur">—</span><small id="dTripEurU">€ recorrido</small></div>
     </div>
   </div>
-  <div class="dbottom">
+      <div class="dbottom">
     <button id="dTrip" class="primary">● Empezar recorrido</button>
     <div id="dDest"></div>
   </div>
+    </div>
+  </div>
+  <div class="ddots"><i class="a"></i><i></i></div>
+  <div id="dSheet" class="dsheet" hidden></div>
 </div>
 
 <dialog id="btHelp">
@@ -331,18 +376,19 @@ window.APP_V = 35;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=36"></script>
-<script src="obd.js?v=36"></script>
-<script src="guia.js?v=36"></script>
-<script src="vlog.js?v=36"></script>
-<script src="app.js?v=36"></script>
-<script src="turn.js?v=36"></script>
-<script src="extras.js?v=36"></script>
-<script src="sounds.js?v=36"></script>
-<script src="tyre.js?v=36"></script>
-<script src="trends.js?v=36"></script>
-<script src="dashedit.js?v=36"></script>
+<script src="dtc.js?v=37"></script>
+<script src="obd.js?v=37"></script>
+<script src="guia.js?v=37"></script>
+<script src="vlog.js?v=37"></script>
+<script src="app.js?v=37"></script>
+<script src="turn.js?v=37"></script>
+<script src="extras.js?v=37"></script>
+<script src="sounds.js?v=37"></script>
+<script src="tyre.js?v=37"></script>
+<script src="trends.js?v=37"></script>
+<script src="dashedit.js?v=37"></script>
+<script src="ui.js?v=37"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=36"></script>
+<script type="module" src="car3d.js?v=37"></script>
 </body>
 </html>
