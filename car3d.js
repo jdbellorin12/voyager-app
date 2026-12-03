@@ -497,6 +497,29 @@ const SKY = {
 const ROAD_LEN = 240, TILE = 12;   // metros
 
 const views = [];
+// Formas sencillas para lo que ve la cámara (v39), mirando hacia delante como tú
+const CAM_COL = [0x9aa3ad, 0xd8dbe0, 0x2f3b4a, 0x8c2f2f, 0x3d5a80, 0x5a5f66];
+function camObj(k) {
+  const g = new THREE.Group(), M = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.1 });
+  const box = (w, h, l, c, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), M(c)); m.position.set(x, y, z); g.add(m); return m; };
+  if (k === 'coche' || k === 'camion') {
+    const big = k === 'camion', col = big ? 0xe4e6ea : CAM_COL[Math.floor(Math.random() * CAM_COL.length)];
+    const W = big ? 2.4 : 1.75, L = big ? 9 : 4.2, H = big ? 2.8 : 0.75;
+    box(W, H, L, col, 0, 0.35 + H / 2, 0);
+    if (!big) box(W * 0.88, 0.55, L * 0.5, 0x1d232b, 0, 1.0 + 0.27, 0.15);
+    else box(W, 1.2, 2, col, 0, 1.2, -L / 2 - 1);
+    for (const x of [-W / 2 + 0.2, W / 2 - 0.2]) { const t = box(0.3, 0.14, 0.05, 0xff2a20, x, big ? 0.9 : 0.85, L / 2 + 0.02); t.material.emissive = new THREE.Color(0xff2a20); t.material.emissiveIntensity = 0.8; }
+    for (const x of [-W / 2 + 0.1, W / 2 - 0.1]) for (const z of [-L / 2 + 0.8, L / 2 - 0.8]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 12), M(0x15171a)); w.rotation.z = Math.PI / 2; w.position.set(x, 0.33, z); g.add(w); }
+  } else if (k === 'persona') {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 1.3, 10), M(0x4a6fa5)); b.position.y = 0.65 + 0.1; g.add(b);
+    const h = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), M(0xe0b896)); h.position.y = 1.62; g.add(h);
+  } else {   // bici o moto
+    box(0.12, 0.9, 1.7, 0x2b2f35, 0, 0.5, 0);
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.8, 8), M(0x3a7d44)); b.position.set(0, 1.3, 0.1); g.add(b);
+  }
+  return g;
+}
+function camObjects(list) { views.forEach(v => v.objs && v.objs(list || [])); }
 
 class View {
   constructor(el, mode) {
@@ -618,6 +641,19 @@ class View {
     this.scene.add(this.biome.group); this.ground.position.y = this.biome.groundY;
     if (this.kind) this.applyWeather(wxInfo());
   }
+  // Lo que ve la cámara (v39): coches, camiones, personas y bicis donde están de verdad, con formas
+  // sencillas y sin etiquetas. Se mueven suave hacia la última posición y se van si dejan de verse.
+  objs(list) {
+    if (this.mode !== 'drive') return;
+    const now = performance.now(), free = (this.cobj = this.cobj || []).slice();
+    for (const o of list) {
+      let best = null, bd = 1e9;
+      for (const m of free) if (m.userData.k === o.k) { const d = Math.hypot(m.userData.tx - o.x, m.userData.tz + o.d); if (d < bd) { bd = d; best = m; } }
+      if (!best || bd > 9) { best = camObj(o.k); best.position.set(o.x, 0, -o.d); best.userData.k = o.k; this.scene.add(best); this.cobj.push(best); }
+      else free.splice(free.indexOf(best), 1);
+      Object.assign(best.userData, { tx: o.x, tz: -o.d, t: now });
+    }
+  }
   // Algo puntual (semáforo, paso de cebra...) que aparece a 70 m y pasa con tu velocidad
   spawn(f) {
     if (this.mode !== 'drive' || !this.biome || this.biome.spin || this.biome.dark) return;
@@ -705,6 +741,12 @@ class View {
         const lim = p.userData.near ? -3 : 12; if (p.position.z > lim) p.position.z -= per; else if (p.position.z < lim - per) p.position.z += per; });
     }
     if (this.biome && this.biome.spin) this.biome.spin.obj.rotation.y -= ms * dt / this.biome.spin.r;   // rotonda
+    if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
+      this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
+        if (age > 1800) { this.scene.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); return false; }
+        o.position.x += (u.tx - o.position.x) * k; o.position.z += (u.tz - o.position.z) * k;
+        const op = age > 1100 ? 1 - (age - 1100) / 700 : 1; o.traverse(m => { if (m.material) { m.material.transparent = op < 1; m.material.opacity = op; } });
+        return true; }); }
     if (this.shots && this.shots.length) this.shots = this.shots.filter(o => { o.position.z += ms * dt;
       if (o.position.z > 16 || o.position.z < -120) { this.scene.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); return false; } return true; });
     // Luces de marcha atrás
@@ -766,7 +808,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { camHint, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { camHint, camObjects, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {
