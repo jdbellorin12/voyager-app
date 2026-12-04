@@ -547,7 +547,11 @@ function camObj(k) {
 const LANE_W = 3.6;
 const Lane = { idx: 0, psi: 0, lat: 0, t0: 0, side: null, lastT: 0, headT: 0, head: null };
 function laneCount(kind) { return /^(avenida|autovia)$/.test(kind || '') ? 2 : /^(carretera|puente)$/.test(kind || '') ? 2 : 1; }   // carretera: el 2.º es el de adelantar
+// v44 (4/12/2026, Jesús): el GPS se equivoca más que el ancho de un carril y el cambio de carril saltaba
+// solo. Tu Voyager va siempre en el centro; esto queda apagado.
+const LANE_MOVE = false;
 function laneTick(dt) {
+  if (!LANE_MOVE) { Lane.idx = 0; Lane.lat = 0; Lane.psi = 0; return; }
   const T = window.VoyagerTurn, g = lastFixFull; if (!T || !g) return;
   const kmh = Brake.ms * 3.6, now = Date.now();
   const n = laneCount(Road.kind); if (Lane.idx >= n) Lane.idx = n - 1;
@@ -711,10 +715,28 @@ class View {
       const dt = (now - u.t0) / 1000;
       if (dt > 0.6) { const vObj = this.speed / 3.6 + (o.d - u.d0) / dt; u.vs = u.vs == null ? vObj : u.vs * 0.5 + vObj * 0.5; u.d0 = o.d; u.t0 = now; }
       u.rx = o.x; u.asp = u.asp == null ? o.asp : u.asp * 0.7 + (o.asp || u.asp) * 0.3;
-      const x = this.placeX(o, u);
-      Object.assign(u, { tx: x, tz: -o.d + (u.bat ? 0 : 0), t: now });
+      u.seen = (u.seen || 0) + 1;
+      // v44: el sitio de lado solo cambia si la cámara lo confirma 3 veces seguidas (antes saltaba de carril en carril)
+      const x0 = this.placeX(o, u);
+      if (u.tx == null || Math.abs(x0 - u.tx) < 0.8) { u.xc = null; u.xn = 0; u.tx = u.tx == null ? x0 : u.tx * 0.6 + x0 * 0.4; }
+      else if (u.xc != null && Math.abs(x0 - u.xc) < 0.8) { if (++u.xn >= 3) { u.tx = x0; u.xc = null; u.xn = 0; } }
+      else { u.xc = x0; u.xn = 1; }
+      // la distancia también se suaviza (el recuadro de la cámara baila de una imagen a otra)
+      u.tz = u.tz == null || u.seen < 2 ? -o.d : u.tz * 0.6 - o.d * 0.4; u.t = now;
+      const x = u.tx;
       if (/^(coche|camion|bici)$/.test(o.k)) best.rotation.y = u.bat ? (x < (this.laneX || 0) ? Math.PI / 2 : -Math.PI / 2) * (u.diag ? 0.6 : 1) : u.vs != null && u.vs < -2.5 ? Math.PI : 0;
     }
+    // v44: qué se dibuja. Nada aparcado (la cámara no los distingue bien de los parados); solo lo visto 3 veces
+    // seguidas; como mucho 3 vehículos (los más cercanos que van delante o vienen de frente) y 2 personas.
+    const slow = this.speed < 8, veh = [], per = [];
+    for (const m of this.cobj) { const u = m.userData; m.visible = false; if (now - u.t > 400 || (u.seen || 0) < 3) continue;
+      if (u.k === 'persona') { per.push(m); continue; }
+      const parked = !slow && u.vs != null && Math.abs(u.vs) < 2;
+      if (parked || u.bat) continue;
+      if (slow && Math.abs(u.rx ?? 9) > 2.2) continue;          // parado: solo el que tienes justo delante
+      veh.push(m); }
+    veh.sort((a, b) => b.userData.tz - a.userData.tz).slice(0, 3).forEach(m => { m.visible = true; });
+    per.sort((a, b) => b.userData.tz - a.userData.tz).slice(0, 2).forEach(m => { m.visible = true; });
     this.camLiveT = now;
   }
   // En qué sitio de la calzada va: nunca en la mediana ni fuera de la calle. Aparcados, pegados al bordillo;
@@ -840,7 +862,7 @@ class View {
     if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
       this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
         if (age > 1800) { this.scene.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); return false; }
-        o.position.x += (u.tx - o.position.x) * k; o.position.z += (u.tz - o.position.z) * k;
+        o.position.x += (u.tx - o.position.x) * k * 0.6; o.position.z += (u.tz - o.position.z) * k;
         const op = age > 1100 ? 1 - (age - 1100) / 700 : 1; o.traverse(m => { if (m.material) { m.material.transparent = op < 1; m.material.opacity = op; } });
         return true; }); }
     if (this.shots && this.shots.length) this.shots = this.shots.filter(o => { o.position.z += ms * dt;
