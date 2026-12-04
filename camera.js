@@ -84,8 +84,11 @@
   function lightOf(v) {
     gs.drawImage(v, 0, 0, 64, 48);
     const d = gs.getImageData(0, 0, 64, 48).data; let s = 0, s2 = 0, hot = 0; const n = d.length / 4;
-    for (let i = 0; i < d.length; i += 4) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; s += y; s2 += y * y; if (y > 235) hot++; }
-    const m = s / n; return { luma: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n };
+    let green = 0, sky = 0;
+    for (let i = 0; i < d.length; i += 4) { const R = d[i], G = d[i + 1], B = d[i + 2], y = 0.299 * R + 0.587 * G + 0.114 * B; s += y; s2 += y * y; if (y > 235) hot++;
+      if (G > R * 1.08 && G > B * 1.02 && G > 50) green++;                              // árboles, hierba, campo
+      if (i < d.length / 3 && y > 140 && B >= R * 0.95 && Math.max(R, G, B) - Math.min(R, G, B) < 70) sky++; }   // cielo abierto arriba
+    const m = s / n; return { luma: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n, green: green / n, sky: sky / (n / 3) };
   }
   // Color del semáforo: cuenta píxeles rojos, ámbar y verdes encendidos dentro del recuadro
   function lightColor(v, b) {
@@ -223,6 +226,21 @@
     else if (slowCars && !dark) hint = 'parking';                       // muchos coches quietos alrededor y tú despacio
     else if (empty || (day && open && /^(tunel|garaje)$/.test(C.road()))) hint = 'fuera';   // carretera abierta: no es parking/túnel/garaje
     C.camHint(hint);
+    camRoad();
+  }
+  // v45 (4/12/2026, Jesús): qué tipo de vía parece por la cámara, para cuando no hay mapa. Mira los últimos
+  // 10 s: gente y coches alrededor = calle; deprisa, sin nadie y con campo o cielo abierto = carretera;
+  // muy deprisa y sin nadie = autovía. Solo se usa si el mapa no contesta (el mapa sabe más).
+  function camRoad() {
+    const C = window.Car3D; if (!C || !C.camRoad) return;
+    const h = Cam.hist.filter(x => x.ai && NOW() - x.t < 10000); if (h.length < 10) return C.camRoad(null);
+    const avg = f => h.reduce((a, x) => a + f(x), 0) / h.length;
+    const kmh = avg(x => x.kmh), per = avg(x => x.persons), cars = avg(x => x.cars), open = avg(x => (x.green || 0) + (x.sky || 0) * 0.5);
+    let k = null;
+    if (kmh > 85 && per < 0.05) k = 'autovia';
+    else if (kmh > 45 && per < 0.1 && cars < 2 && open > 0.25) k = 'carretera';
+    else if (per >= 0.4 || (cars >= 3 && kmh < 50)) k = 'calle';
+    C.camRoad(k, k === 'calle' ? 'ciudad' : k ? 'campo' : null);
   }
 
   // ---------------------------------------------------------------- Aviso de luces
