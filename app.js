@@ -121,7 +121,8 @@
   OBD.on((ev, data) => {
     if (ev === 'status') status(data);
     // Lo que funcionó se guarda también en tus datos (por si el iPad borra lo suyo) con lo que tardó
-    if (ev === 'learned' && data.keep !== false) { db.car.obdProto = { id: data.id, dpn: data.dpn, t: Date.now() }; db.car.obdLog = [{ t: Date.now(), secs: data.secs, log: OBD.getLog() }, ...(db.car.obdLog || [])].slice(0, 5); save(); }
+    if (ev === 'saludo') { db.car.obdProto = Object.assign({}, db.car.obdProto, { sal: data }); }   // v46: qué saludo funciona (también en tus datos)
+    if (ev === 'learned' && data.keep !== false) { db.car.obdProto = { id: data.id, dpn: data.dpn, t: Date.now(), sal: (db.car.obdProto || {}).sal }; db.car.obdLog = [{ t: Date.now(), secs: data.secs, log: OBD.getLog() }, ...(db.car.obdLog || [])].slice(0, 5); save(); }
     if (ev === 'connected') { const secs = (OBD.getLog().slice(-1)[0] || '').split(' s')[0]; status(OBD.ecuOk() ? `Conectado en ${String(secs).replace('.', ',')} s.\n\nDetalles para Claude:\n${OBD.getLog().join('\n')}` : 'El adaptador está conectado, pero el coche no contesta. ¿Está el motor arrancado o el contacto puesto?\n\nDetalles para Claude:\n' + OBD.getLog().join('\n')); $('#btConnect').textContent = 'Conectado ✓'; $('#btConnect').classList.add('on'); startLive(); }
     if (ev === 'disconnected') { $('#btConnect').textContent = 'Conectar OBD'; $('#btConnect').classList.remove('on'); stopLive(); if (bat.run) batteryClose(); status('Adaptador desconectado.'); obdEvent('desc'); if (!obdByHand) autoReconnect(); }
   });
