@@ -77,9 +77,10 @@ export async function detectRoad(lat, lon, extra = {}) {
     + `${a(150, 'nwr')}[amenity=school];${a(90, 'way')}[highway=construction];${a(120, 'nwr')}[highway~"^(rest_area|services)$"];`
     + `${a(4000, 'node')}[mountain_pass=yes];);out tags center 30;`
     + `way${a(80, '')}[amenity=parking];out tags geom 6;`;
-  const r = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-  if (!r.ok) throw new Error('osm ' + r.status);
-  const d = await r.json();
+  let d;
+  if (window.VoyagerOSM) d = await window.VoyagerOSM.post(q, 12000);   // v45: con servidor de reserva
+  else { const r = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    if (!r.ok) throw new Error('osm ' + r.status); d = await r.json(); }
   return interpret(d.elements || [], lat, lon, extra);
 }
 

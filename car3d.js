@@ -328,6 +328,9 @@ function fastKind(g) {
 // «Manda la cámara» (camera.js): túnel, garaje y parking los decide la imagen si contradice al mapa;
 // «fuera» = carretera abierta, así que no puede ser parking, garaje ni túnel.
 const CamH = { hint: null, t: 0, g: null };
+// v45: tipo de vía que parece por la cámara (camera.js camRoad); solo manda cuando no hay mapa de esa zona
+const CamR = { kind: null, setting: null, t: 0 };
+function camRoad(kind, setting) { CamR.kind = kind; CamR.setting = setting; CamR.t = Date.now(); }
 function camHint(h) {
   const was = CamH.hint; CamH.hint = h; CamH.t = Date.now();
   if (h !== was && CamH.g) fastFromGps(CamH.g, true);
@@ -339,6 +342,12 @@ function fastFromGps(g, fromCam) {
   const ch = Date.now() - CamH.t < 5000 ? CamH.hint : null;
   // v43: sin mapa de esta zona, la calle de antes se borra a los 8 s (antes se quedaba pegada todo el viaje)
   if (!r && Fast.label && Date.now() - Fast.t > 8000) { Fast.label = ''; Fast.nameCand = ''; showStreet(); }
+  // v45: sin mapa, el tipo de vía lo dice la cámara (y el entorno: ciudad o campo)
+  if (!r && CamR.kind && Date.now() - CamR.t < 8000) {
+    const env = CamR.setting && CamR.setting !== Road.env.setting && !(CamR.setting === 'ciudad' && Road.env.setting === 'pueblo')
+      ? Object.assign({}, Road.env, { setting: CamR.setting, land: CamR.setting === 'ciudad' ? null : Road.env.land }) : null;
+    r = { kind: CamR.kind, label: '', road: CamR.kind, env };
+  }
   if (!r && ch) r = { kind: null, label: Fast.label, road: null };
   if (!r) return;
   if (ch && ch !== 'fuera') r.kind = ch;
@@ -354,7 +363,7 @@ function fastFromGps(g, fromCam) {
   if (Date.now() - MapPts.roT < 4000 && r.kind !== 'rotonda' && Road.kind !== 'rotonda' && !/^(parking|garaje|tunel)$/.test(r.kind)) r.kind = 'rotonda';
   if (r.kind === Fast.cand) Fast.n++; else { Fast.cand = r.kind; Fast.n = 1; }
   const need = r.kind === 'rotonda' ? 1 : /^(parking|garaje|gasolinera)$/.test(r.kind) || /^(parking|garaje|gasolinera|casco|rotonda)$/.test(Road.kind) ? 2 : 3;
-  if (Fast.n >= need && r.kind !== Road.kind) setRoad(r.kind, Fast.label, Road.env, Road.town);
+  if (Fast.n >= need && (r.kind !== Road.kind || (r.env && r.env.setting !== Road.env.setting))) setRoad(r.kind, Fast.label, r.env || Road.env, Road.town);
 }
 window.addEventListener('voyager-trip-end', () => { Fast.label = ''; Fast.cand = null; showStreet(); });
 // v40: pasos de cebra y semáforos del mapa, puestos a la distancia real a la que están (una vez cada uno);
@@ -926,7 +935,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { camHint, camObjects, lane: () => ({ idx: Lane.idx, lat: Lane.lat, psi: Lane.psi }), _lane: Lane, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { camHint, camRoad, camObjects, lane: () => ({ idx: Lane.idx, lat: Lane.lat, psi: Lane.psi }), _lane: Lane, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {

@@ -264,9 +264,32 @@
       put: (k, v) => tx('readwrite', s => s.put(v, k)).then(async () => { const ks = await tx('readonly', s => s.getAllKeys()); if (ks.length > 600) { const all = await Promise.all(ks.map(async x => [x, ((await tx('readonly', s => s.get(x))) || {}).t || 0])); all.sort((x, y) => x[1] - y[1]); for (const [x] of all.slice(0, ks.length - 600)) await tx('readwrite', s => s.delete(x)); } }).catch(() => {}),
     };
   })();
+  // v45 (4/12/2026): dos servidores del mapa. El principal (overpass-api.de) falló 8 veces en cada viaje del
+  // 4/12 («502»); si falla, se pregunta al de reserva (overpass.private.coffee) y, durante 2 minutos, se va
+  // directo al que funciona. Lo usan el mapa de calles y la consulta grande del escenario (roads.js).
+  const OSM = { list: ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'], bad: [0, 0], last: '' };
+  async function osmPost(q, ms = 14000) {
+    const order = OSM.bad[0] > NOW() ? [1, 0] : [0, 1];
+    let err = null;
+    for (const i of order) {
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), ms);
+      try {
+        const res = await fetch(OSM.list[i], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac ? ac.signal : undefined });
+        if (!res.ok) throw new Error('mapa ' + res.status);
+        const j = await res.json();
+        if (!(j.elements || []).length && j.remark) throw new Error('mapa vacío (' + String(j.remark).slice(0, 30) + ')');
+        OSM.bad[i] = 0; OSM.last = i ? 'reserva' : 'principal';
+        if (i) mapStat('alt');
+        return j;
+      } catch (e) { err = e.name === 'AbortError' ? new Error('mapa tarda') : e; OSM.bad[i] = NOW() + 120000; }
+      finally { if (to) clearTimeout(to); }
+    }
+    throw err || new Error('mapa');
+  }
+  window.VoyagerOSM = { post: osmPost, last: () => OSM.last };
   const CELL = 0.003;   // trozos de unos 330 × 250 m
   const cellOf = (lat, lon) => Math.round(lat / CELL) + ':' + Math.round(lon / CELL);
-  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, err: '' }); m[k]++; } catch {} };
+  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, alt: 0, err: '' }); m[k] = (m[k] || 0) + 1; } catch {} };
   async function fromCache(c, maxAge) {
     const [i, j] = cellOf(c.lat, c.lon).split(':').map(Number);
     let best = null;
@@ -292,9 +315,7 @@
       const q = `[out:json][timeout:15];(way(${at})[highway~"^(${HW})$"];way(${at})[amenity=parking];);(._;>;);out body;nwr(${at})[amenity=fuel];out center tags;`;
       let j = null;
       try {
-        const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-        if (!res.ok) throw new Error('mapa ' + res.status);
-        j = await res.json();
+        j = await osmPost(q);
         // saturado, a veces contesta «bien» pero vacío y con una nota de error: eso no es un mapa
         if (!(j.elements || []).some(e => e.type === 'way')) throw new Error('mapa vacío' + (j.remark ? ' (' + String(j.remark).slice(0, 30) + ')' : ''));
       } catch (e) {
