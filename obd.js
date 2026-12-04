@@ -286,21 +286,36 @@ const OBD = (() => {
     log('Sin preparar nada: ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 80)));
     return ok;
   }
+  // v46 (4/12/2026): el coche rechaza un número variable de saludos (10,6 s a mediodía; 29 y 23 s por la tarde).
+  // Hay varias formas de saludar (espera normal o larga, y 2,5 o 5 s de silencio antes). Cada intento se apunta en
+  // el aparato y en tus datos, y la siguiente vez se empieza por la que más veces ha funcionado.
+  const SAL = 'voyager.obdSaludo';
+  const VARS = [
+    { id: 'n25', form: 'kwp4', pause: 2500, label: 'normal, 2,5 s' },
+    { id: 's25', form: 'kwp4-st', pause: 2500, label: 'espera larga, 2,5 s' },
+    { id: 'n5', form: 'kwp4', pause: 5000, label: 'normal, 5 s' },
+    { id: 's5', form: 'kwp4-st', pause: 5000, label: 'espera larga, 5 s' },
+  ];
+  const salStats = () => { try { return JSON.parse(localStorage.getItem(SAL)) || (hint && hint.sal) || {}; } catch { return {}; } };
+  const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 1) / (x.n + 2); };
   async function slowTries(first) {
-    const k4 = TRIES.find(t => t.id === 'kwp4'), st = TRIES.find(t => t.id === 'kwp4-st');
-    const a = first && first.id && first.id.startsWith('kwp4') ? first : k4, b = a.id === 'kwp4' ? st : k4;
-    const order = [a, a, b, a, b, a];
-    let prev = null;
-    for (let i = 0; i < order.length; i++) {
-      const t = order[i];
+    const st = salStats();
+    if (first && first.id === 'kwp4-st' && !Object.keys(st).length) st.s25 = { n: 1, ok: 1 };   // sin datos: lo último que funcionó
+    let prev = null, lastR = '';
+    for (let i = 0; i < 7; i++) {
+      const v = VARS.slice().sort((x, y) => salScore(st, y) - salScore(st, x))[0], t = TRIES.find(x => x.id === v.form);
       emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
+      if (i) await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(lastR) ? v.pause : 800);   // silencio para que el coche acepte otro saludo
       if (t !== prev) { for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t; }
       let r = '';
       try { r = await send('0100', t.id === 'kwp4-st' ? 9000 : 7000); } catch (e) { r = '(' + e.message + ')'; }
-      if (answered(r)) { log('KWP lento' + (t.id === 'kwp4-st' ? ' (espera larga)' : '') + ', intento ' + (i + 1) + ': responde ✓'); return t; }
-      log('KWP lento, intento ' + (i + 1) + ': ' + r.replace(/\s+/g, ' ').slice(0, 80));
-      await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(r) ? 2500 : 800);   // silencio para que el coche acepte el siguiente saludo
+      const ok = answered(r), x = st[v.id] = st[v.id] || { n: 0, ok: 0 }; x.n++; if (ok) x.ok++;
+      try { localStorage.setItem(SAL, JSON.stringify(st)); } catch {}
+      if (ok) { log('Saludo ' + v.label + ', intento ' + (i + 1) + ': responde ✓'); emit('saludo', st); return t; }
+      log('Saludo ' + v.label + ', intento ' + (i + 1) + ': ' + r.replace(/\s+/g, ' ').slice(0, 80));
+      lastR = r;
     }
+    emit('saludo', st);
     return null;
   }
   async function init() {

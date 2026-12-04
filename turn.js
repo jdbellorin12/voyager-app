@@ -256,10 +256,14 @@
   // conexión, y la app no se queda sin calle ni escenario en todo el viaje. Lo guardado se renueva al mes.
   const MapDB = (() => {
     let p = null;
-    const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('voyager-map', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('cells'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
-    const tx = async (mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction('cells', mode), q = fn(t.objectStore('cells')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+    const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('voyager-map', 2);
+      r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('cells')) d.createObjectStore('cells'); if (!d.objectStoreNames.contains('tiles')) d.createObjectStore('tiles'); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+    const tx = async (mode, fn, st = 'cells') => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction(st, mode), q = fn(t.objectStore(st)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
     return {
+      tileGet: k => tx('readonly', s => s.get(k), 'tiles').catch(() => null),
+      tilePut: (k, v) => tx('readwrite', s => s.put(v, k), 'tiles').catch(() => {}),
+      tileKeys: () => tx('readonly', s => s.getAllKeys(), 'tiles').catch(() => []),
       get: k => tx('readonly', s => s.get(k)).catch(() => null),
       put: (k, v) => tx('readwrite', s => s.put(v, k)).then(async () => { const ks = await tx('readonly', s => s.getAllKeys()); if (ks.length > 600) { const all = await Promise.all(ks.map(async x => [x, ((await tx('readonly', s => s.get(x))) || {}).t || 0])); all.sort((x, y) => x[1] - y[1]); for (const [x] of all.slice(0, ks.length - 600)) await tx('readwrite', s => s.delete(x)); } }).catch(() => {}),
     };
@@ -269,7 +273,9 @@
   // directo al que funciona. Lo usan el mapa de calles y la consulta grande del escenario (roads.js).
   const OSM = { list: ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'], bad: [0, 0], last: '' };
   async function osmPost(q, ms = 14000) {
-    const order = OSM.bad[0] > NOW() ? [1, 0] : [0, 1];
+    // v46: no insistir: se salta el servidor que ha fallado hace poco (5 min); si fallan los dos, solo se prueba uno
+    let order = [0, 1].filter(i => OSM.bad[i] <= NOW());
+    if (!order.length) order = [OSM.bad[0] <= OSM.bad[1] ? 0 : 1];
     let err = null;
     for (const i of order) {
       const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), ms);
@@ -281,7 +287,7 @@
         OSM.bad[i] = 0; OSM.last = i ? 'reserva' : 'principal';
         if (i) mapStat('alt');
         return j;
-      } catch (e) { err = e.name === 'AbortError' ? new Error('mapa tarda') : e; OSM.bad[i] = NOW() + 120000; }
+      } catch (e) { err = e.name === 'AbortError' ? new Error('mapa tarda') : e; OSM.bad[i] = NOW() + 300000; }
       finally { if (to) clearTimeout(to); }
     }
     throw err || new Error('mapa');
@@ -300,6 +306,64 @@
     }
     return best && best.v;
   }
+  // v46 (4/12/2026): el mapa de tu zona entero en el aparato. Por la tarde del 4/12 la app preguntó unas 36 veces
+  // por viaje y solo le contestaron 4-5 (los servidores gratuitos cortan a quien pregunta mucho). Ahora, con la
+  // app abierta y sin viaje en marcha, se baja poco a poco (un trozo de ~2 km cada 8 s) todo lo que hay a 6 km
+  // de casa (o de donde estés) y se guarda en el aparato; se renueva a los 2 meses. Conduciendo por esa zona
+  // no se pregunta a nadie: la calle, los pasos de cebra, los ceda y los parkings salen de lo guardado.
+  const TILE = 0.02, ZONE_KM = 6;
+  const tileOf = (lat, lon) => [Math.floor(lat / TILE), Math.floor(lon / TILE)];
+  const Zone = { have: new Set(), busy: false, center: null, done: 0, todo: 0, loadedKey: '', tiles: {} };
+  MapDB.tileKeys().then(ks => (ks || []).forEach(k => Zone.have.add(k)));
+  async function zoneCenter() {
+    try { const db = window.VoyagerDB && VoyagerDB.db(), h = db && (db.destinations || []).find(x => /\bcasa\b/i.test(x.name)); if (h) { const p = await geocode(h.query); if (p) return p; } } catch {}
+    const c = store() && store().car(); if (c && c.parked && c.parked.lat) return { lat: c.parked.lat, lon: c.parked.lon };
+    return lastGps ? { lat: lastGps.lat, lon: lastGps.lon } : null;
+  }
+  function zoneList(c) {
+    const out = [], dLat = ZONE_KM / 111, dLon = ZONE_KM / (111 * Math.cos(rad(c.lat)));
+    const [i0, j0] = tileOf(c.lat - dLat, c.lon - dLon), [i1, j1] = tileOf(c.lat + dLat, c.lon + dLon);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) out.push(i + ':' + j);
+    // primero los más cercanos al centro
+    const [ci, cj] = tileOf(c.lat, c.lon); return out.sort((a, b) => { const [ai, aj] = a.split(':').map(Number), [bi, bj] = b.split(':').map(Number); return Math.hypot(ai - ci, aj - cj) - Math.hypot(bi - ci, bj - cj); });
+  }
+  async function zoneTick() {
+    if (Zone.busy || document.hidden || !navigator.onLine) return;
+    // conduciendo, no (deja el servidor para el mapa de calles): solo parado más de 30 s o sin GPS
+    if (lastGps && NOW() - lastGps.t < 30000 && (lastGps.speed || 0) > 4) { Zone.movingT = NOW(); return; }
+    if (NOW() - (Zone.movingT || 0) < 30000) return;
+    Zone.busy = true;
+    try {
+      if (!Zone.center) Zone.center = await zoneCenter(); if (!Zone.center) return;
+      const list = zoneList(Zone.center); Zone.todo = list.length;
+      let next = null;
+      for (const k of list) { if (!Zone.have.has(k)) { next = k; break; }
+        const v = Zone.tiles[k] || await MapDB.tileGet(k); if (v && NOW() - v.t > 60 * 86400000) { next = k; break; } }
+      Zone.done = list.filter(k => Zone.have.has(k)).length;
+      if (!next) return;
+      const [i, j] = next.split(':').map(Number), bb = `${(i * TILE).toFixed(4)},${(j * TILE).toFixed(4)},${((i + 1) * TILE).toFixed(4)},${((j + 1) * TILE).toFixed(4)}`;
+      const q = `[out:json][timeout:60][bbox:${bb}];(way[highway~"^(${HW})$"];way[amenity=parking];);(._;>;);out body;nwr[amenity=fuel];out center tags;`;
+      const j2 = await osmPost(q, 70000);
+      const els = (j2.elements || []).map(e => e.type === 'node' ? (e.tags ? { type: 'node', id: e.id, lat: e.lat, lon: e.lon, tags: e.tags } : { type: 'node', id: e.id, lat: e.lat, lon: e.lon }) : e);
+      await MapDB.tilePut(next, { t: NOW(), j: { elements: els } }); Zone.have.add(next); Zone.done++;
+    } catch { Zone.wait = NOW() + 60000; } finally { Zone.busy = false; }
+  }
+  setInterval(() => { if (!Zone.wait || NOW() > Zone.wait) zoneTick(); }, 8000);
+  // Mapa a partir de los trozos guardados que cubren 600 m alrededor de c (null si falta alguno)
+  async function fromTiles(c) {
+    const dLat = 0.6 / 111, dLon = 0.6 / (111 * Math.cos(rad(c.lat)));
+    const keys = new Set();
+    for (const a of [-dLat, 0, dLat]) for (const b of [-dLon, 0, dLon]) { const [i, j] = tileOf(c.lat + a, c.lon + b); keys.add(i + ':' + j); }
+    for (const k of keys) if (!Zone.have.has(k)) return null;
+    const key = [...keys].sort().join('|');
+    if (Zone.loadedKey === key) return 'same';
+    const seen = new Set(), elements = [];
+    for (const k of keys) { const v = Zone.tiles[k] || (Zone.tiles[k] = await MapDB.tileGet(k)); if (!v) return null;
+      for (const e of v.j.elements) { const id = e.type[0] + e.id; if (seen.has(id)) continue; seen.add(id); elements.push(e); } }
+    for (const k of Object.keys(Zone.tiles)) if (!keys.has(k)) delete Zone.tiles[k];   // memoria: solo los de ahora
+    Zone.loadedKey = key;
+    return { elements };
+  }
   async function mapFetch(g) {
     if (Map.busy || NOW() - Map.lastT < 12000) return;
     const v = g.speed || 0, ahead = g.heading != null && v > 25 ? Math.min(250, v / 3.6 * 12) : 0;
@@ -307,6 +371,10 @@
     if (Map.at && distM(g.lat, g.lon, Map.at.lat, Map.at.lon) < (ahead ? 180 : 220)) return;
     Map.busy = true; Map.lastT = NOW();
     try {
+      // 0) el mapa de tu zona, ya descargado: sin preguntar a nadie
+      const z = await fromTiles(c);
+      if (z) { if (z !== 'same') mapLoad(z); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW(); mapStat('zona'); return; }
+      Zone.loadedKey = '';
       // 1) lo guardado en el aparato (menos de un mes): al momento y sin conexión
       const saved = await fromCache(c, 30 * 86400000);
       if (saved) { mapLoad(saved.j); Map.at = saved.at; Map.gotT = NOW(); mapStat('cache'); return; }
@@ -324,11 +392,12 @@
         const old = await fromCache(c, 365 * 86400000);
         if (old) { mapLoad(old.j); Map.at = old.at; Map.gotT = NOW(); mapStat('cache'); return; }
         // si el servidor dice «demasiadas peticiones», esperar más antes de volver a preguntar
-        Map.lastT = /429|504/.test(String(e.message)) ? NOW() + 8000 : NOW() - 6000;
+        // v46: cuanto más falla, más se espera (6 s, 15 s, 30 s, 1 min): preguntar sin parar hacía que cortaran más
+        Map.fails = (Map.fails || 0) + 1; Map.lastT = NOW() - 12000 + [6000, 15000, 30000, 60000][Math.min(3, Map.fails - 1)];
         return;
       }
       const els = (j.elements || []);
-      mapLoad(j); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW(); mapStat('ok');
+      mapLoad(j); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW(); mapStat('ok'); Map.fails = 0; Zone.loadedKey = '';
       MapDB.put(cellOf(c.lat, c.lon), { t: NOW(), at: Map.at, j: { elements: els } });
     } catch { Map.lastT = NOW() - 6000; } finally { Map.busy = false; }
   }
@@ -756,6 +825,7 @@
     // y entonces la calle se quedaba pegada, como «Hornos Caleros»)
     mapReady: () => !!(Map.gotT && Map.at && (!lastGps || distM(lastGps.lat, lastGps.lon, Map.at.lat, Map.at.lon) < 480)),
     mapBusy: () => Map.busy,
+    zone: () => ({ done: Zone.done, todo: Zone.todo, busy: Zone.busy }),
     geocode: q => geocode(q),
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas

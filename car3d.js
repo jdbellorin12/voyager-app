@@ -388,7 +388,9 @@ function spawnFeatures(list) {
 async function roadFromGps(g) {
   const now = Date.now(), here = { lat: g.lat, lon: g.lon };
   Road.lastFix = { lat: g.lat, lon: g.lon, acc: g.acc, alt: g.alt };
-  if (Road.busy || now - Road.lastQ < 15000 || (Road.lastPos && distM(Road.lastPos, here) < 80 && Road.pending == null)) return;
+  // v46: la consulta grande (entorno, pueblo, cosas puntuales) cada 40 s y 250 m como mínimo: la calle y el escenario
+  // ya salen del mapa de calles; preguntar cada 15 s hacía que los servidores gratuitos nos cortaran
+  if (Road.busy || now - Road.lastQ < 40000 || (Road.lastPos && distM(Road.lastPos, here) < 250 && Road.pending == null)) return;
   if (g.acc != null && g.acc > 60) return;
   // v43: no preguntar a la vez que el mapa de calles (el servidor gratuito corta si le llegan dos preguntas juntas)
   if (window.VoyagerTurn && VoyagerTurn.mapBusy && VoyagerTurn.mapBusy()) return;
@@ -408,9 +410,9 @@ async function roadFromGps(g) {
     if (kind && (k === Road.pending || Road.first)) { Road.first = false; setRoad(kind, r.name, env, r.town); }
     else if (k === keyOf(Road.kind, Road.env)) setRoad(kind, r.name, env, r.town);
     Road.pending = !kind || k === keyOf(Road.kind, Road.env) ? null : k;
-    if (Road.pending) Road.lastQ = now - 9000;     // confirmar pronto
+    if (Road.pending) Road.lastQ = now - 30000;    // confirmar pronto
   } catch (e) {
-    Road.lastQ = /429|504/.test(String(e && e.message)) ? now + 15000 : now - 7000; Road.lastPos = null;   // el mapa no contestó: volver a preguntar en unos segundos (más si dice «demasiadas»)
+    Road.lastQ = now + 20000; Road.lastPos = null;   // el mapa no contestó: volver a preguntar en unos segundos (más si dice «demasiadas»)
     if (Brake.ms > 26) setRoad('autovia', '');      // sin conexión: a más de 95 km/h, autovía
   } finally { Road.busy = false; }
 }
