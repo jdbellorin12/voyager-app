@@ -66,6 +66,15 @@
   // Y el OBD: si no se ha conectado solo (el navegador no recuerda el adaptador), tocando el aviso se abre la lista
   $('#dPerm').addEventListener('click', () => { askAll(); if (obdOff()) $('#btConnect').click(); });
   setInterval(permHint, 2000);
+  // v43: si la app se ha recargado en pleno viaje (Bluefy la recarga a veces al volver de otra app: 4/12, dos
+  // veces en el mismo viaje) y el OBD no ha vuelto solo, el primer toque en cualquier sitio del salpicadero
+  // lo conecta (el navegador exige un toque para abrir la lista). Solo una vez por apertura.
+  let obdTouch = false;
+  document.addEventListener('click', e => {
+    if (obdTouch || dash.hidden || !obdOff() || !(window.VoyagerApp && VoyagerApp.trip())) return;
+    if (e.target.closest && e.target.closest('#btConnect, #dashObd, #dPerm')) return;
+    obdTouch = true; $('#btConnect').click();
+  }, true);
 
   // ---------------------------------------------------------------- Rumbo y tiempo a casa
   const DIRS = [['N', '↑'], ['NE', '↗'], ['E', '→'], ['SE', '↘'], ['S', '↓'], ['SO', '↙'], ['O', '←'], ['NO', '↖']];

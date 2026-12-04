@@ -251,6 +251,32 @@
   const HW = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
   // v37: se pide un poco por delante (según rumbo y velocidad) para que el nombre de la calle no llegue tarde,
   // y trae también los aparcamientos (para entrar y salir del escenario de parking al momento).
+  // v43 (4/12/2026): el mapa se guarda en el aparato por trozos. Si el servidor del mapa (gratuito y muchas
+  // veces saturado) no contesta, se usa lo guardado de otras veces: por tus calles de siempre ya no hace falta
+  // conexión, y la app no se queda sin calle ni escenario en todo el viaje. Lo guardado se renueva al mes.
+  const MapDB = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('voyager-map', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('cells'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+    const tx = async (mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction('cells', mode), q = fn(t.objectStore('cells')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+    return {
+      get: k => tx('readonly', s => s.get(k)).catch(() => null),
+      put: (k, v) => tx('readwrite', s => s.put(v, k)).then(async () => { const ks = await tx('readonly', s => s.getAllKeys()); if (ks.length > 600) { const all = await Promise.all(ks.map(async x => [x, ((await tx('readonly', s => s.get(x))) || {}).t || 0])); all.sort((x, y) => x[1] - y[1]); for (const [x] of all.slice(0, ks.length - 600)) await tx('readwrite', s => s.delete(x)); } }).catch(() => {}),
+    };
+  })();
+  const CELL = 0.003;   // trozos de unos 330 × 250 m
+  const cellOf = (lat, lon) => Math.round(lat / CELL) + ':' + Math.round(lon / CELL);
+  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, err: '' }); m[k]++; } catch {} };
+  async function fromCache(c, maxAge) {
+    const [i, j] = cellOf(c.lat, c.lon).split(':').map(Number);
+    let best = null;
+    for (const di of [0, -1, 1]) for (const dj of [0, -1, 1]) {
+      const v = await MapDB.get((i + di) + ':' + (j + dj)); if (!v || NOW() - v.t > maxAge) continue;
+      const d = distM(c.lat, c.lon, v.at.lat, v.at.lon); if (d < 260 && (!best || d < best.d)) best = { v, d };
+      if (best && !di && !dj) break;
+    }
+    return best && best.v;
+  }
   async function mapFetch(g) {
     if (Map.busy || NOW() - Map.lastT < 12000) return;
     const v = g.speed || 0, ahead = g.heading != null && v > 25 ? Math.min(250, v / 3.6 * 12) : 0;
@@ -258,12 +284,32 @@
     if (Map.at && distM(g.lat, g.lon, Map.at.lat, Map.at.lon) < (ahead ? 180 : 220)) return;
     Map.busy = true; Map.lastT = NOW();
     try {
+      // 1) lo guardado en el aparato (menos de un mes): al momento y sin conexión
+      const saved = await fromCache(c, 30 * 86400000);
+      if (saved) { mapLoad(saved.j); Map.at = saved.at; Map.gotT = NOW(); mapStat('cache'); return; }
+      // 2) el servidor del mapa
       const at = `around:500,${c.lat.toFixed(5)},${c.lon.toFixed(5)}`;
       const q = `[out:json][timeout:15];(way(${at})[highway~"^(${HW})$"];way(${at})[amenity=parking];);(._;>;);out body;nwr(${at})[amenity=fuel];out center tags;`;
-      const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (!res.ok) throw new Error('osm ' + res.status);
-      mapLoad(await res.json()); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW();
-    } catch { Map.lastT = NOW() - 8000; } finally { Map.busy = false; }
+      let j = null;
+      try {
+        const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!res.ok) throw new Error('mapa ' + res.status);
+        j = await res.json();
+        // saturado, a veces contesta «bien» pero vacío y con una nota de error: eso no es un mapa
+        if (!(j.elements || []).some(e => e.type === 'way')) throw new Error('mapa vacío' + (j.remark ? ' (' + String(j.remark).slice(0, 30) + ')' : ''));
+      } catch (e) {
+        mapStat('fail'); try { VoyagerApp.trip().map.err = String(e.message || e).slice(0, 40); } catch {}
+        // 3) sin servidor: lo guardado aunque sea viejo
+        const old = await fromCache(c, 365 * 86400000);
+        if (old) { mapLoad(old.j); Map.at = old.at; Map.gotT = NOW(); mapStat('cache'); return; }
+        // si el servidor dice «demasiadas peticiones», esperar más antes de volver a preguntar
+        Map.lastT = /429|504/.test(String(e.message)) ? NOW() + 8000 : NOW() - 6000;
+        return;
+      }
+      const els = (j.elements || []);
+      mapLoad(j); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW(); mapStat('ok');
+      MapDB.put(cellOf(c.lat, c.lon), { t: NOW(), at: Map.at, j: { elements: els } });
+    } catch { Map.lastT = NOW() - 6000; } finally { Map.busy = false; }
   }
   function move(lat, lon, head, m) {
     const r = rad(head);
@@ -685,7 +731,10 @@
     turnRate: () => gyroLive() ? Gyro.rate : null,
     inRoundabout: () => RO.in, gyroStart, gyroOn: () => gyroLive(),
     // v37: calle en la que estás (nombre, tipo y etiquetas del mapa), aparcamiento en el que estás y si el mapa está cargado
-    street: g => streetAt(g), ahead: (g, m) => pointsAhead(g, m), lot: (lat, lon) => lotAt(lat, lon), mapReady: () => !!(Map.gotT && NOW() - Map.gotT < 15 * 60000),
+    street: g => streetAt(g), ahead: (g, m) => pointsAhead(g, m), lot: (lat, lon) => lotAt(lat, lon), // v43: listo si el mapa cargado cubre donde estás (antes caducaba a los 15 min aunque siguieras en la zona,
+    // y entonces la calle se quedaba pegada, como «Hornos Caleros»)
+    mapReady: () => !!(Map.gotT && Map.at && (!lastGps || distM(lastGps.lat, lastGps.lon, Map.at.lat, Map.at.lon) < 480)),
+    mapBusy: () => Map.busy,
     geocode: q => geocode(q),
     lamps, label, stats, earStart, earStop, earWanted, ear: () => ({ on: Ear.on, err: Ear.err, hearing: earBlinking() }),
     // para pruebas
