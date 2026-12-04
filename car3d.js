@@ -283,7 +283,7 @@ function setRoad(kind, name, env, town) {
   if (!kind || !ROAD_NAMES[kind]) return;
   env = env || Road.env;
   const changed = keyOf(kind, env) !== keyOf(Road.kind, Road.env);
-  Road.kind = kind; Road.env = env; Road.name = name || ''; Road.town = town || '';
+  Road.kind = kind; Road.env = env; Road.name = name || ''; Road.town = town || ''; Road.nameT = Date.now();
   if (changed) views.forEach(v => v.setBiome && v.setBiome(kind));
   const where = Road.town ? Road.town : env.setting === 'campo' ? 'campo' + (env.land ? ' (' + LAND_NAMES[env.land] + ')' : '') : env.setting;
   document.querySelectorAll('.road-chip').forEach(el => { el.textContent = [ROAD_NAMES[kind], where].filter(Boolean).join(' · '); el.hidden = false; });
@@ -293,7 +293,9 @@ function setRoad(kind, name, env, town) {
 // Sin nombre: el de la gasolinera o el parking, o el pueblo.
 function showStreet() {
   const el = document.getElementById('dStreet'); if (!el) return;
-  const t = Fast.label || Road.name || Road.town || '';
+  // v43: el nombre de la consulta grande solo vale un minuto: si el mapa deja de contestar no se queda pegado
+  const fresh = Date.now() - (Road.nameT || 0) < 60000;
+  const t = Fast.label || (fresh ? Road.name : '') || Road.town || '';
   if (el.textContent !== t) el.textContent = t;
 }
 
@@ -335,6 +337,8 @@ function fastFromGps(g, fromCam) {
   CamH.g = g;
   let r = fastKind(g);
   const ch = Date.now() - CamH.t < 5000 ? CamH.hint : null;
+  // v43: sin mapa de esta zona, la calle de antes se borra a los 8 s (antes se quedaba pegada todo el viaje)
+  if (!r && Fast.label && Date.now() - Fast.t > 8000) { Fast.label = ''; Fast.nameCand = ''; showStreet(); }
   if (!r && ch) r = { kind: null, label: Fast.label, road: null };
   if (!r) return;
   if (ch && ch !== 'fuera') r.kind = ch;
@@ -377,6 +381,8 @@ async function roadFromGps(g) {
   Road.lastFix = { lat: g.lat, lon: g.lon, acc: g.acc, alt: g.alt };
   if (Road.busy || now - Road.lastQ < 15000 || (Road.lastPos && distM(Road.lastPos, here) < 80 && Road.pending == null)) return;
   if (g.acc != null && g.acc > 60) return;
+  // v43: no preguntar a la vez que el mapa de calles (el servidor gratuito corta si le llegan dos preguntas juntas)
+  if (window.VoyagerTurn && VoyagerTurn.mapBusy && VoyagerTurn.mapBusy()) return;
   Road.busy = true; Road.lastQ = now; Road.lastPos = here;
   try {
     const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow(), ms: Brake.ms });
@@ -395,7 +401,7 @@ async function roadFromGps(g) {
     Road.pending = !kind || k === keyOf(Road.kind, Road.env) ? null : k;
     if (Road.pending) Road.lastQ = now - 9000;     // confirmar pronto
   } catch (e) {
-    Road.lastQ = now - 7000; Road.lastPos = null;   // el mapa no contestó: volver a preguntar en unos segundos
+    Road.lastQ = /429|504/.test(String(e && e.message)) ? now + 15000 : now - 7000; Road.lastPos = null;   // el mapa no contestó: volver a preguntar en unos segundos (más si dice «demasiadas»)
     if (Brake.ms > 26) setRoad('autovia', '');      // sin conexión: a más de 95 km/h, autovía
   } finally { Road.busy = false; }
 }
@@ -427,6 +433,7 @@ setInterval(() => {
     if (Road.kind !== 'tunel') setRoad('tunel', '');
   }
   if (Road.lost && silent > 180000) Road.lost = null;
+  showStreet();
 }, 1000);
 window.addEventListener('voyager-gps', () => {
   if (!Road.lost) return;

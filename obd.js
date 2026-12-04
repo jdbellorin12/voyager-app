@@ -272,30 +272,52 @@ const OBD = (() => {
     emit('protocol', proto);
     emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10, keep: t.id.startsWith('kwp') });
   }
+  // v43 (4/12/2026): las conexiones del 3 y 4/12 tardaron 5-25 s y siempre fallaba el primer saludo
+  // («BUS INIT: ...ERROR»), luego se perdía tiempo con KWP rápido (nunca ha funcionado en esta Voyager) y
+  // reiniciando el adaptador. Ahora: 1) si el adaptador sigue hablando con el coche (no ha perdido la
+  // corriente), basta con preguntar; 2) si no, KWP lento (el de siempre) dejando al coche 2,5 s de silencio
+  // entre saludo y saludo, que es lo que necesita para aceptar uno nuevo; 3) solo si nada de eso contesta
+  // en ~30 s, la búsqueda completa de antes.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function askOnly() {
+    let r = '';
+    try { r = await send('0100', 4500); } catch (e) { r = '(' + e.message + ')'; }
+    const ok = answered(r);
+    log('Sin preparar nada: ' + (ok ? 'responde ✓' : r.replace(/\s+/g, ' ').slice(0, 80)));
+    return ok;
+  }
+  async function slowTries(first) {
+    const k4 = TRIES.find(t => t.id === 'kwp4'), st = TRIES.find(t => t.id === 'kwp4-st');
+    const a = first && first.id && first.id.startsWith('kwp4') ? first : k4, b = a.id === 'kwp4' ? st : k4;
+    const order = [a, a, b, a, b, a];
+    let prev = null;
+    for (let i = 0; i < order.length; i++) {
+      const t = order[i];
+      emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
+      if (t !== prev) { for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t; }
+      let r = '';
+      try { r = await send('0100', t.id === 'kwp4-st' ? 9000 : 7000); } catch (e) { r = '(' + e.message + ')'; }
+      if (answered(r)) { log('KWP lento' + (t.id === 'kwp4-st' ? ' (espera larga)' : '') + ', intento ' + (i + 1) + ': responde ✓'); return t; }
+      log('KWP lento, intento ' + (i + 1) + ': ' + r.replace(/\s+/g, ' ').slice(0, 80));
+      await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(r) ? 2500 : 800);   // silencio para que el coche acepte el siguiente saludo
+    }
+    return null;
+  }
   async function init() {
     ecuOk = false;
     let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
-    // La forma que funcionó la última vez (del iPad o de tus datos guardados), tal cual, aunque fuera la
-    // «automática»: en ese caso se usa el número de protocolo que el adaptador dijo que encontró (ATDPN).
     if (!saved && hint && hint.id) saved = hint.id;
-    let dpn = null; try { dpn = localStorage.getItem(SAVED + 'Dpn'); } catch {}
-    if (!dpn && hint && hint.dpn) dpn = hint.dpn;
-    const num = dpn && (dpn.match(/^A?([1-9A-C])$/i) || [])[1];
-    // Si lo que funcionó fue una forma concreta (p. ej. KWP lento), se repite tal cual: el número que dice
-    // el adaptador después (ATDPN) no siempre coincide (30/11/2026: funcionó KWP lento y dijo «3»).
-    const form = saved && saved !== 'auto' ? TRIES.find(t => t.id === saved) : null;
-    const learned = form ? form : num ? { id: saved || 'auto', label: 'el de la última vez (' + num + ')', cmds: ['ATSP' + num, ...(/^[345]$/.test(num) ? ['ATKW0'] : [])].concat((TRIES.find(t => t.id === saved) || { cmds: [] }).cmds.filter(c => /^ATSH/.test(c))) } : TRIES.find(t => t.id === saved);
-    const fast = [learned, TRIES[0], TRIES.find(t => t.id === 'kwp4')].filter((t, i, a) => t && a.findIndex(x => x && x.cmds.join() === t.cmds.join()) === i);
-    for (const t of fast) {
-      emit('status', 'Conectando con el coche…');
-      if (await quick(t)) { await found(t); return; }
-    }
-    log('El camino rápido no ha contestado: búsqueda completa');
+    const form = saved && TRIES.find(t => t.id === saved && t.id.startsWith('kwp4')) || TRIES.find(t => t.id === 'kwp4');
+    emit('status', 'Conectando con el coche…');
+    if (await askOnly()) { for (const c of BASE) { try { await send(c, 1500); } catch {} } await found(TRIES.find(t => t.id === (saved && saved.startsWith('kwp') ? saved : 'kwp4'))); return; }
+    const t = await slowTries(form);
+    if (t) { await found(t); return; }
+    log('KWP lento no ha contestado: búsqueda completa');
     try { log('ATZ → ' + (await send('ATZ', 6000)).replace(/\s+/g, ' ')); } catch (e) { log('ATZ sin respuesta (' + e.message + ')'); }
-    const order = TRIES.slice().sort((x, y) => (y.id === saved) - (x.id === saved));
-    for (const t of order) {
+    for (const t of TRIES) {
       emit('status', 'Buscando cómo habla el coche (' + t.label + ')…');
       if (await tryProto(t)) { await found(t); return; }
+      await sleep(1500);
     }
     let proto = '';
     try { proto = await send('ATDPN'); } catch {}
