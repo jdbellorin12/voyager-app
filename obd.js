@@ -298,11 +298,11 @@ const OBD = (() => {
   ];
   const salStats = () => { try { return JSON.parse(localStorage.getItem(SAL)) || (hint && hint.sal) || {}; } catch { return {}; } };
   const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 1) / (x.n + 2); };
-  async function slowTries(first) {
+  async function slowTries(first, maxN = 7) {
     const st = salStats();
     if (first && first.id === 'kwp4-st' && !Object.keys(st).length) st.s25 = { n: 1, ok: 1 };   // sin datos: lo último que funcionó
     let prev = null, lastR = '';
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < maxN; i++) {
       const v = VARS.slice().sort((x, y) => salScore(st, y) - salScore(st, x))[0], t = TRIES.find(x => x.id === v.form);
       emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
       if (i) await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(lastR) ? v.pause : 800);   // silencio para que el coche acepte otro saludo
@@ -349,8 +349,11 @@ const OBD = (() => {
       const id = raw._forma || 'kwp4';
       const t = TRIES.find(x => x.id === id && x.id.startsWith('kwp')) || TRIES.find(x => x.id === 'kwp4');
       log('El coche no contesta: vuelvo a saludarle (' + t.label + ')');
-      let ok = await quick(t);
-      if (!ok && t.id !== 'kwp4') { const k = TRIES.find(x => x.id === 'kwp4'); ok = await quick(k); if (ok) raw._forma = k.id; }
+      // v47: el 5/12 se perdieron las rpm 1,5 y 2 min seguidos: se saludaba cada 6 s sin dejar al coche el
+      // silencio que necesita. Ahora, primero preguntar sin más (a veces basta) y si no, los saludos con pausa.
+      let ok = false;
+      try { ok = answered(await send('0100', 4000)); } catch {}
+      if (!ok) { const k = await slowTries(t, 4); ok = !!k; if (k) raw._forma = k.id; }
       ecuOk = ok;
       return ok;
     })().finally(() => { reviving = null; });

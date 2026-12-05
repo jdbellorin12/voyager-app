@@ -22,7 +22,7 @@
   // entre 60 y 120 ciclos por minuto. Se buscan golpes cortos que se repiten con ese ritmo exacto.
   const Ear = {
     on: false, err: '', ctx: null, stream: null, onsets: [], env: 0, bg: 1e-6, lastOn: 0, rhythmUntil: 0, period: null,
-    beatT: 0, level: 0,
+    beatT: 0, level: 0, dev: 1e-6, nOn: 0, nBlk: 0, sumBg: 0, maxBg: 0, nLow: 0,
   };
   // Lógica del ritmo aparte (se puede probar sin micrófono)
   function rhythm(onsets, learned) {
@@ -87,9 +87,16 @@
           let s = 0; for (let i = b; i < b + block; i++) s += x[i] * x[i];
           const en = s / block, t = tBase + b / sr;
           Ear.level = Ear.level * 0.95 + en * 0.05;
-          // golpe: sube mucho por encima del fondo de golpe, y hace rato del anterior
-          if (en > Ear.bg * 7 && en > 2e-7 && t - Ear.lastOn > 0.12) onsetAt(t);
+          // golpe: sube mucho por encima del fondo de golpe, y hace rato del anterior.
+          // v47 (4/12/2026): con el aire o el ventilador puestos el fondo es un soplido alto pero MUY constante, y el
+          // clic ya no llegaba a 7 veces el fondo: no salía ningún intermitente. Ahora se mide también cuánto baila el
+          // fondo (dev): si es constante, basta con que el golpe destaque claramente sobre ese baile (mínimo 3 veces el
+          // fondo). El ritmo exacto del tic-tac (rhythm) sigue filtrando los golpes sueltos.
+          const thr = Math.max(Ear.bg * 3, Math.min(Ear.bg * 7, Ear.bg + Ear.dev * 8));
+          if (en > thr && en > 2e-7 && t - Ear.lastOn > 0.12) { onsetAt(t); Ear.nOn++; }
+          if (en <= thr) Ear.dev = Ear.dev * 0.995 + Math.abs(en - Ear.bg) * 0.005;
           Ear.bg = Math.max(1e-8, en < Ear.bg ? Ear.bg * 0.9 + en * 0.1 : Ear.bg * 0.995 + en * 0.005);
+          Ear.nBlk++; Ear.sumBg += Ear.bg; if (Ear.bg > Ear.maxBg) Ear.maxBg = Ear.bg; if (thr < Ear.bg * 6.9) Ear.nLow++;
         }
         tBase += x.length / sr;
         Ear.clock = tBase;
@@ -118,6 +125,15 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) earRevive(); });
   document.addEventListener('touchend', earRevive, { passive: true });
   document.addEventListener('click', earRevive);
+  // v47: ruido de fondo y golpes oídos, guardados en el recorrido para comprobar el micro con el aire puesto
+  setInterval(() => {
+    if (!Ear.on || !Ear.nBlk) return;
+    const tr = window.VoyagerApp && VoyagerApp.trip && VoyagerApp.trip(); if (!tr) return;
+    const e = tr.ear || (tr.ear = { bg: 0, maxBg: 0, onsets: 0, blinks: 0, low: 0, n: 0 });
+    e.n++; e.bg = Math.round(((e.bg * (e.n - 1)) + Ear.sumBg / Ear.nBlk * 1e9) / e.n); e.maxBg = Math.max(e.maxBg, Math.round(Ear.maxBg * 1e9));
+    e.onsets += Ear.nOn; e.low += Math.round(Ear.nLow / Ear.nBlk * 100) > 50 ? 1 : 0; e.blinks = (tr.blinkN || 0);
+    Ear.nOn = Ear.nBlk = Ear.sumBg = Ear.maxBg = Ear.nLow = 0;
+  }, 30000);
   const earBlinking = () => Ear.on && Ear.clock != null && Ear.clock < Ear.rhythmUntil;
 
   // ============================================================ Giroscopio: hacia dónde gira el coche
@@ -282,7 +298,9 @@
       try {
         const res = await fetch(OSM.list[i], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac ? ac.signal : undefined });
         if (!res.ok) throw new Error('mapa ' + res.status);
-        const j = await res.json();
+        // v47: saturado, a veces contesta con una página de aviso en vez de datos («The string did not match…» en el iPhone)
+        const txt = await res.text(); let j;
+        try { j = JSON.parse(txt); } catch { throw new Error('mapa ocupado'); }
         if (!(j.elements || []).length && j.remark) throw new Error('mapa vacío (' + String(j.remark).slice(0, 30) + ')');
         OSM.bad[i] = 0; OSM.last = i ? 'reserva' : 'principal';
         if (i) mapStat('alt');
@@ -295,7 +313,7 @@
   window.VoyagerOSM = { post: osmPost, last: () => OSM.last };
   const CELL = 0.003;   // trozos de unos 330 × 250 m
   const cellOf = (lat, lon) => Math.round(lat / CELL) + ':' + Math.round(lon / CELL);
-  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, alt: 0, err: '' }); m[k] = (m[k] || 0) + 1; } catch {} };
+  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, alt: 0, err: '' }); m[k] = (m[k] || 0) + 1; m.zonaBajada = Zone.done + '/' + Zone.todo; } catch {} };
   async function fromCache(c, maxAge) {
     const [i, j] = cellOf(c.lat, c.lon).split(':').map(Number);
     let best = null;
@@ -601,6 +619,7 @@
   const Blink = { on: false, t0: 0, side: null, src: '', why: '', yaw0: 0, head0: null, pred: false, ro: null };
   const blinking = () => Blink.on;
   function blinkStart(src) {
+    try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (tr && src === 'sonido') tr.blinkN = (tr.blinkN || 0) + 1; } catch {}
     Blink.on = true; Blink.t0 = NOW(); Blink.src = src; Blink.side = null; Blink.why = ''; Blink.hazard = false;
     Blink.yaw0 = Gyro.yaw; Blink.head0 = G.last && G.last.heading;
     Blink.atLat = G.last && G.last.lat; Blink.atLon = G.last && G.last.lon;
