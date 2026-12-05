@@ -298,7 +298,9 @@
       try {
         const res = await fetch(OSM.list[i], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac ? ac.signal : undefined });
         if (!res.ok) throw new Error('mapa ' + res.status);
-        const j = await res.json();
+        // v47: saturado, a veces contesta con una página de aviso en vez de datos («The string did not match…» en el iPhone)
+        const txt = await res.text(); let j;
+        try { j = JSON.parse(txt); } catch { throw new Error('mapa ocupado'); }
         if (!(j.elements || []).length && j.remark) throw new Error('mapa vacío (' + String(j.remark).slice(0, 30) + ')');
         OSM.bad[i] = 0; OSM.last = i ? 'reserva' : 'principal';
         if (i) mapStat('alt');
@@ -311,7 +313,7 @@
   window.VoyagerOSM = { post: osmPost, last: () => OSM.last };
   const CELL = 0.003;   // trozos de unos 330 × 250 m
   const cellOf = (lat, lon) => Math.round(lat / CELL) + ':' + Math.round(lon / CELL);
-  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, alt: 0, err: '' }); m[k] = (m[k] || 0) + 1; } catch {} };
+  const mapStat = k => { try { const tr = window.VoyagerApp && VoyagerApp.trip(); if (!tr) return; const m = tr.map || (tr.map = { ok: 0, cache: 0, fail: 0, alt: 0, err: '' }); m[k] = (m[k] || 0) + 1; m.zonaBajada = Zone.done + '/' + Zone.todo; } catch {} };
   async function fromCache(c, maxAge) {
     const [i, j] = cellOf(c.lat, c.lon).split(':').map(Number);
     let best = null;

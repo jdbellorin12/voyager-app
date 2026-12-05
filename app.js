@@ -219,6 +219,7 @@
           if (v == null && rpmGoneAt && Date.now() - rpmGoneAt > 2500 && Date.now() - lastRevive > 8000) {
             lastRevive = Date.now(); obdEvent('saludo');
             const ok = await OBD.revive(); obdEvent(ok ? 'saludo-ok' : 'saludo-fallo');
+            if (!ok) await new Promise(r => setTimeout(r, 3000));   // v47: silencio antes de volver a preguntar
           }
           if (v != null) live.rpmT = Date.now();
         }
