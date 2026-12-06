@@ -120,9 +120,9 @@
           const at = (realW, px) => { const d = realW * f / Math.max(4, px); return { d, x: ((x + w / 2) - W / 2) / f * d }; };
           if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++;
             const big = o.class !== 'car', asp = w / Math.max(1, h), side = asp > 2.1;   // muy alargado: se le ve de lado (en batería o cruzando)
-            const p = at(big ? 2.5 : side ? 4.2 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', asp, ...p }); }
-          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', ...at(1.7 * w / Math.max(1, h), w) }); }
-          else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', ...at(1.1 * w / Math.max(1, h), w) }); }
+            const p = at(big ? 2.5 : side ? 4.2 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', asp, sc: o.score, ...p }); }
+          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', sc: o.score, ...at(1.7 * w / Math.max(1, h), w) }); }
+          else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', sc: o.score, ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
           else if (o.class === 'stop sign') s.stop = true;
         }
@@ -134,7 +134,8 @@
       if (ahead) { const L = Cam.lead; if (L && NOW() - L.t < 1500) { const rel = (ahead.d - L.d) / ((NOW() - L.t) / 1000); Cam.lead = { d: ahead.d, t: NOW(), rel: L.rel == null ? rel : L.rel * 0.5 + rel * 0.5 }; } else Cam.lead = { d: ahead.d, t: NOW(), rel: null }; }
       else if (Cam.lead && NOW() - Cam.lead.t > 1500) Cam.lead = null;
       // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
-      const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) C3.camObjects(objs.filter(o => o.d > 3 && o.d < 70).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
+      const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) // v48 (Jesús 5/12): al 3D solo lo que la cámara ve con mucha seguridad (70 %) y a menos de 45 m
+      C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= 0.7).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
       drawBoxes(found, W, H); count(s); live(s);
       react(s);
       window.dispatchEvent(new CustomEvent('voyager-cam', { detail: s }));

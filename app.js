@@ -219,6 +219,7 @@
           if (v == null && rpmGoneAt && Date.now() - rpmGoneAt > 2500 && Date.now() - lastRevive > 8000) {
             lastRevive = Date.now(); obdEvent('saludo');
             const ok = await OBD.revive(); obdEvent(ok ? 'saludo-ok' : 'saludo-fallo');
+            if (!ok) await new Promise(r => setTimeout(r, 3000));   // v47: silencio antes de volver a preguntar
           }
           if (v != null) live.rpmT = Date.now();
         }
@@ -602,7 +603,7 @@
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
-      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined, cam: trip.cam || undefined, pred: trip.pred || undefined, map: trip.map || undefined,
+      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined, cam: trip.cam || undefined, pred: trip.pred || undefined, map: trip.map || undefined, ear: trip.ear || undefined,
     });
     if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [], obdEv: trip.obdEv || [], map: trip.map || null });
     diaryAdd(db.trips[0]);
