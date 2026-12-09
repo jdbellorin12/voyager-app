@@ -114,7 +114,9 @@
       const objs = [], f = Math.max(W, H) * 0.72;   // distancia focal aproximada (en puntos de la imagen)
       let found = [];
       if (Cam.model) {
-        found = await Cam.model.detect(v, 20, 0.45);
+        const night = s.luma < 60;   // v49: de noche se aclara la imagen antes de mirarla
+        found = await Cam.model.detect(night ? brighten(v, W, H, s.luma) : v, 20, night ? 0.4 : 0.45);
+        s.night = night;
         for (const o of found) {
           const [x, y, w, h] = o.bbox, area = w * h / (W * H), bottom = (y + h) / H;
           const at = (realW, px) => { const d = realW * f / Math.max(4, px); return { d, x: ((x + w / 2) - W / 2) / f * d }; };
@@ -127,12 +129,16 @@
           else if (o.class === 'stop sign') s.stop = true;
         }
         s.boxes = found.length; s.ai = true;
+        // v49: de noche, coches por sus parejas de luces (pilotos rojos = va delante en tu sentido; faros = de frente)
+        if (s.luma < 45) for (const p of lampPairs(v, W, H, found)) { s.cars++; s.lamps = (s.lamps || 0) + 1; objs.push({ k: 'coche', sc: 0.72, lamps: p.c, ...{ d: p.d, x: p.x } }); }
       }
       Cam.s = s; Cam.hist.push(s); while (Cam.hist.length && NOW() - Cam.hist[0].t > 12000) Cam.hist.shift();
-      // Coche de delante (en tu carril): distancia y lo rápido que te acercas (frena = te acercas deprisa)
-      const ahead = objs.filter(o => /^(coche|camion)$/.test(o.k) && Math.abs(o.x) < 1.6 && o.d < 60).sort((a, b) => a.d - b.d)[0];
-      if (ahead) { const L = Cam.lead; if (L && NOW() - L.t < 1500) { const rel = (ahead.d - L.d) / ((NOW() - L.t) / 1000); Cam.lead = { d: ahead.d, t: NOW(), rel: L.rel == null ? rel : L.rel * 0.5 + rel * 0.5 }; } else Cam.lead = { d: ahead.d, t: NOW(), rel: null }; }
-      else if (Cam.lead && NOW() - Cam.lead.t > 1500) Cam.lead = null;
+      // Coche de delante (en tu carril). v49 (Jesús 9/12: «el de delante frena» salía casi siempre y era falso):
+      // la distancia sale del ancho del recuadro y baila mucho de una imagen a otra, así que ahora se sigue SIEMPRE
+      // al mismo coche, y lo rápido que te acercas sale de una recta con 2 s de medidas (no de dos imágenes).
+      // Si las medidas bailan demasiado o el coche cambia, no se sabe y no se avisa.
+      const ahead = objs.filter(o => /^(coche|camion)$/.test(o.k) && (o.sc || 0) >= 0.6 && o.lamps !== 'blanco' && Math.abs(o.x) < 1.2 && o.d < 40).sort((a, b) => a.d - b.d)[0];
+      leadTrack(ahead, kmh);
       // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
       const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) // v48 (Jesús 5/12): al 3D solo lo que la cámara ve con mucha seguridad (70 %) y a menos de 45 m
       C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= 0.7).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
@@ -156,9 +162,9 @@
   function count(s) {
     const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr) return;
     const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] };
-    c.frames++; c.v = 2;   // v2: «lights», «cars» y «persons» son veces vistas; «semaforos» y «personas», cosas distintas
+    c.frames++; c.v = 3;   // v2: «lights», «cars» y «persons» son veces vistas; «semaforos» y «personas», cosas distintas
     if (s.ai) c.ai++; if (Cam.err) c.err = Cam.err;
-    c.cars += s.cars; c.persons += s.persons; c.bikes += s.bikes; c.lights += s.lights.length; c.stops += s.stop ? 1 : 0; if (s.luma < 45) c.dark++;
+    c.cars += s.cars; c.persons += s.persons; c.bikes += s.bikes; c.lights += s.lights.length; c.stops += s.stop ? 1 : 0; if (s.luma < 45) c.dark++; if (s.night) c.night = (c.night || 0) + 1; if (s.lamps) c.lamps = (c.lamps || 0) + s.lamps;
     c.maxCars = Math.max(c.maxCars, s.cars); c.maxPersons = Math.max(c.maxPersons, s.persons);
     // Cosas distintas (no veces vistas): un semáforo o una persona nuevos si hacía 4 s que no se veía ninguno,
     // y solo si se ven en 2 imágenes seguidas (para no contar fallos sueltos)
@@ -185,6 +191,72 @@
     el.textContent = '👁 ' + (p.length ? p.join(' · ') : 'nada a la vista');
   }
   setInterval(() => { if (Cam.on && (!Cam.s || NOW() - Cam.s.t > 3000)) live(null); if (!Cam.on) live(null); }, 1000);
+
+
+  // ---------------------------------------------------------------- De noche (v49)
+  // Aclarar la imagen: se sube la luz con una tabla (como el brillo y la curva de una foto) para que el
+  // reconocimiento vea los coches y las personas a oscuras. Solo en memoria: no se guarda.
+  const nCv = document.createElement('canvas'), nG = nCv.getContext('2d', { willReadFrequently: true });
+  let lut = null, lutGain = 0;
+  function brighten(v, W, H, luma) {
+    const gain = Math.max(1.3, Math.min(3.2, 105 / Math.max(8, luma)));
+    if (!lut || Math.abs(gain - lutGain) > 0.1) { lutGain = gain; lut = new Uint8ClampedArray(256);
+      for (let i = 0; i < 256; i++) lut[i] = 255 * Math.pow(Math.min(1, i * gain / 255), 0.8); }
+    if (nCv.width !== W || nCv.height !== H) { nCv.width = W; nCv.height = H; }
+    nG.drawImage(v, 0, 0, W, H);
+    const im = nG.getImageData(0, 0, W, H), d = im.data;
+    for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+    nG.putImageData(im, 0, 0); return nCv;
+  }
+  // Parejas de luces: manchas pequeñas muy brillantes (blancas) o rojas, a la misma altura, del mismo tamaño
+  // y separadas lo que separa las luces de un coche (~1,4 m). Las farolas quedan fuera porque están arriba.
+  const lCv = document.createElement('canvas'), lG = lCv.getContext('2d', { willReadFrequently: true });
+  const LW = 160, LH = 120; lCv.width = LW; lCv.height = LH;
+  function lampPairs(v, W, H, found) {
+    lG.drawImage(v, 0, 0, LW, LH);
+    const d = lG.getImageData(0, 0, LW, LH).data, kind = new Uint8Array(LW * LH), y0 = Math.round(LH * 0.38), y1 = Math.round(LH * 0.95);
+    for (let y = y0; y < y1; y++) for (let x = 0; x < LW; x++) { const i = (y * LW + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2];
+      if (R > 150 && R > G * 1.9 && R > B * 1.7) kind[y * LW + x] = 1;                 // piloto rojo
+      else if (R > 230 && G > 230 && B > 215) kind[y * LW + x] = 2; }                  // faro blanco
+    const blobs = [], seenPx = new Uint8Array(LW * LH);
+    for (let i = 0; i < kind.length; i++) { if (!kind[i] || seenPx[i]) continue;
+      const k = kind[i], st = [i]; seenPx[i] = 1; let n = 0, sx = 0, sy = 0;
+      while (st.length) { const j = st.pop(), x = j % LW, y = (j / LW) | 0; n++; sx += x; sy += y;
+        for (const q of [j - 1, j + 1, j - LW, j + LW]) if (q >= 0 && q < kind.length && !seenPx[q] && kind[q] === k && Math.abs((q % LW) - x) <= 1) { seenPx[q] = 1; st.push(q); } }
+      if (n >= 2 && n <= 60) blobs.push({ k, n, x: sx / n, y: sy / n }); }
+    const sx = W / LW, sy = H / LH, f = Math.max(W, H) * 0.72, used = new Set(), out = [];
+    const inBox = (x, y) => found.some(o => /^(car|truck|bus)$/.test(o.class) && x >= o.bbox[0] && x <= o.bbox[0] + o.bbox[2] && y >= o.bbox[1] && y <= o.bbox[1] + o.bbox[3]);
+    blobs.sort((a, b) => a.x - b.x);
+    for (let a = 0; a < blobs.length; a++) { if (used.has(a)) continue; let best = -1, bd = 1e9;
+      for (let b = a + 1; b < blobs.length; b++) { if (used.has(b)) continue; const A = blobs[a], B = blobs[b];
+        if (A.k !== B.k) continue; const dx = B.x - A.x, dy = Math.abs(B.y - A.y), r = Math.max(A.n, B.n) / Math.min(A.n, B.n);
+        if (dx < 3 || dx > 55 || dy > Math.max(1.5, dx * 0.12) || r > 2.2) continue;
+        if (dx < bd) { bd = dx; best = b; } }
+      if (best < 0) continue; const A = blobs[a], B = blobs[best], cx = (A.x + B.x) / 2 * sx, cy = (A.y + B.y) / 2 * sy;
+      if (inBox(cx, cy)) continue;   // ese coche ya lo ha visto el reconocimiento
+      used.add(a); used.add(best); const dist = 1.4 * f / (bd * sx);
+      if (dist > 3 && dist < 60) out.push({ c: A.k === 1 ? 'rojo' : 'blanco', d: dist, x: (cx - W / 2) / f * dist }); }
+    return out.slice(0, 4);
+  }
+
+  // Coche de delante: siempre el mismo (si salta más de un 30 % de distancia o de lado, es otro y se empieza de cero)
+  function leadTrack(o, kmh) {
+    const t = NOW();
+    if (!o) { if (Cam.lead && t - Cam.lead.t > 1500) { Cam.lead = null; Cam.leadH = []; } return; }
+    const H = Cam.leadH = Cam.leadH || [], last = H[H.length - 1];
+    if (last && (t - last.t > 1200 || Math.abs(o.d - last.d) > Math.max(3, last.d * 0.3) || Math.abs(o.x - last.x) > 1.2)) H.length = 0;
+    H.push({ t, d: o.d, x: o.x }); while (H.length && t - H[0].t > 2200) H.shift();
+    let rel = null, fit = 0;
+    if (H.length >= 5 && t - H[0].t >= 1200) {
+      const n = H.length, mt = H.reduce((a, p) => a + p.t, 0) / n, md = H.reduce((a, p) => a + p.d, 0) / n;
+      let sxy = 0, sxx = 0; for (const p of H) { sxy += (p.t - mt) * (p.d - md); sxx += (p.t - mt) ** 2; }
+      const k = sxx ? sxy / sxx * 1000 : 0;   // metros por segundo
+      fit = Math.sqrt(H.reduce((a, p) => a + (p.d - (md + k * (p.t - mt) / 1000)) ** 2, 0) / n);
+      // ni más deprisa de lo que vas tú (+3 m/s), ni con medidas que bailan más de un 12 %
+      if (fit < Math.max(1, md * 0.12) && -k <= kmh / 3.6 + 3) rel = k;
+    }
+    Cam.lead = { d: o.d, t, rel, n: H.length, fit };
+  }
 
   // ---------------------------------------------------------------- Qué hacer con lo que ve
   const seen = (f, ms) => Cam.hist.filter(x => NOW() - x.t < ms).filter(f).length;
@@ -278,5 +350,5 @@
   // ---------------------------------------------------------------- Botón
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashCam')) cycle(); });
   paint();
-  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1500 ? Cam.lead : null };
+  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1000 ? Cam.lead : null };
 })();
