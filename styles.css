@@ -460,3 +460,11 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .rq-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
 .rq-list { margin: 6px 0 12px; padding-left: 22px; }
 .rq-list li { margin: 3px 0; }
+/* v51 viajes: nota y dudas de la cámara */
+.vc-note { display: flex; align-items: center; gap: 12px; margin: 10px 0 6px; }
+.vc-score { font-size: 28px; font-weight: 700; min-width: 54px; text-align: center; padding: 4px 8px; border-radius: 10px; background: rgba(46,157,88,.15); }
+.vc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin: 8px 0; }
+.vc-item { text-align: center; }
+.vc-item img { width: 72px; height: 72px; border-radius: 8px; image-rendering: auto; background: #000; }
+.vc-item .row { justify-content: center; gap: 6px; margin-top: 4px; }
+.vc-item button { padding: 4px 10px; }

@@ -122,9 +122,9 @@
           const at = (realW, px) => { const d = realW * f / Math.max(4, px); return { d, x: ((x + w / 2) - W / 2) / f * d }; };
           if (/^(car|truck|bus)$/.test(o.class)) { s.cars++; if (area > 0.06 || bottom > 0.85) s.carsNear++;
             const big = o.class !== 'car', asp = w / Math.max(1, h), side = asp > 2.1;   // muy alargado: se le ve de lado (en batería o cruzando)
-            const p = at(big ? 2.5 : side ? 4.2 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', asp, sc: o.score, ...p }); }
-          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', sc: o.score, ...at(1.7 * w / Math.max(1, h), w) }); }
-          else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', sc: o.score, ...at(1.1 * w / Math.max(1, h), w) }); }
+            const p = at(big ? 2.5 : side ? 4.2 : 1.8, w); objs.push({ k: big ? 'camion' : 'coche', asp, sc: o.score, bb: o.bbox, ...p }); }
+          else if (o.class === 'person') { s.persons++; if (h / H > 0.3 && kmh > 3) s.personNear++; objs.push({ k: 'persona', sc: o.score, bb: o.bbox, ...at(1.7 * w / Math.max(1, h), w) }); }
+          else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', sc: o.score, bb: o.bbox, ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
           else if (o.class === 'stop sign') s.stop = true;
         }
@@ -141,7 +141,8 @@
       leadTrack(ahead, kmh);
       // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
       const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) // v48 (Jesús 5/12): al 3D solo lo que la cámara ve con mucha seguridad (70 %) y a menos de 45 m
-      C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= 0.7).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
+      C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= thr(o.k)).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
+      doubt(objs, s.night ? nCv : v, kmh);
       drawBoxes(found, W, H); count(s); live(s);
       react(s);
       window.dispatchEvent(new CustomEvent('voyager-cam', { detail: s }));
@@ -258,6 +259,43 @@
     Cam.lead = { d: o.d, t, rel, n: H.length, fit };
   }
 
+
+  // ---------------------------------------------------------------- Dudas para que Jesús corrija (v51, punto 10)
+  // Lo que la cámara ve «a medias» (entre 45 y 70 % de seguridad) no sale en el 3D. De vez en cuando se guarda
+  // una miniatura de 48 puntos (a ese tamaño no se leen matrículas ni caras), solo en este aparato, para que
+  // digas «sí es» o «no es». Con tus respuestas, cada tipo de cosa sale en el 3D con más o menos seguridad.
+  const DKEY = 'voyager.camDoubt', thCv = document.createElement('canvas'), thG = thCv.getContext('2d');
+  thCv.width = 48; thCv.height = 48;
+  const KN = { coche: 'coche', camion: 'camión o autobús', persona: 'persona', bici: 'bici o moto' };
+  function thr(k) {
+    const d = window.VoyagerDB && window.VoyagerDB.db(), f = d && d.car && d.car.camFix && d.car.camFix[k === 'camion' ? 'coche' : k];
+    if (!f || f[0] + f[1] < 10) return 0.7;
+    const ok = f[0] / (f[0] + f[1]);
+    return ok > 0.85 ? 0.6 : ok > 0.65 ? 0.65 : ok < 0.4 ? 0.8 : 0.72;
+  }
+  function doubt(objs, src, kmh) {
+    const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr || !src) return;
+    if (NOW() - (Cam.doubtT || 0) < 20000) return;
+    const o = objs.filter(x => x.bb && x.sc >= 0.45 && x.sc < thr(x.k) && x.bb[2] >= 24 && x.bb[3] >= 24).sort((a, b) => b.sc - a.sc)[0]; if (!o) return;
+    const L = lsGet(DKEY, []); if (L.filter(x => x.trip === tr.start).length >= 12) return;
+    Cam.doubtT = NOW();
+    try {
+      const [x, y, w, h] = o.bb, m = Math.max(w, h);
+      thG.fillStyle = '#000'; thG.fillRect(0, 0, 48, 48);
+      thG.drawImage(src, x + w / 2 - m / 2, y + h / 2 - m / 2, m, m, 0, 0, 48, 48);
+      const g = window.VoyagerApp.gps();
+      L.push({ id: 'd' + NOW(), trip: tr.start, t: NOW(), k: o.k, sc: Math.round(o.sc * 100), kmh: Math.round(kmh), img: thCv.toDataURL('image/jpeg', 0.6), lat: g ? +g.lat.toFixed(4) : null, lon: g ? +g.lon.toFixed(4) : null });
+      lsSet(DKEY, L.slice(-40));
+    } catch (e) { console.warn(e); }
+  }
+  function doubts() { return lsGet(DKEY, []); }
+  function answer(id, yes) {
+    const L = doubts(), it = L.find(x => x.id === id); if (!it) return;
+    const d = window.VoyagerDB && window.VoyagerDB.db();
+    if (d && yes != null) { const k = it.k === 'camion' ? 'coche' : it.k, f = (d.car.camFix = d.car.camFix || {})[k] = (d.car.camFix[k] || [0, 0]); f[yes ? 0 : 1]++; window.VoyagerDB.save(); }
+    lsSet(DKEY, L.filter(x => x.id !== id));
+  }
+
   // ---------------------------------------------------------------- Qué hacer con lo que ve
   const seen = (f, ms) => Cam.hist.filter(x => NOW() - x.t < ms).filter(f).length;
   const span = ms => Cam.hist.filter(x => NOW() - x.t < ms).length;
@@ -350,5 +388,5 @@
   // ---------------------------------------------------------------- Botón
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashCam')) cycle(); });
   paint();
-  window.VoyagerCam = { start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1000 ? Cam.lead : null };
+  window.VoyagerCam = { doubts, answer, thr, KN, start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1000 ? Cam.lead : null };
 })();

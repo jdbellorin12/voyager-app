@@ -603,7 +603,7 @@
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
       fuelL: trip.fuelL ? Math.round(trip.fuelL * 100) / 100 : null, fuelEur: trip.fuelL ? Math.round(trip.fuelL * fuelPrice().p * 100) / 100 : null,
       totalEur: Math.round(((trip.fuelL || 0) * fuelPrice().p + tripKm(trip) * otherPerKm().perKm) * 100) / 100,
-      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined, cam: trip.cam || undefined, pred: trip.pred || undefined, map: trip.map || undefined, ear: trip.ear || undefined,
+      marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined, cam: trip.cam || undefined, pred: trip.pred || undefined, map: trip.map || undefined, ear: trip.ear || undefined, rough: trip.rough || undefined,
     });
     if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [], obdEv: trip.obdEv || [], map: trip.map || null });
     diaryAdd(db.trips[0]);
@@ -666,7 +666,7 @@
     const cmp = speedCompare(t.pts);
     $('#tripMapInfo').innerHTML = `<b>${fmtDate(t.date)}</b> · ${fmt1(t.km)} km en ${t.mins} min · máx. ${t.maxSpeed || '—'} km/h`
       + (t.maxRpm ? ` · hasta ${t.maxRpm} rpm` : '') + (t.maxTemp != null ? ` · motor hasta ${t.maxTemp} °C` : '')
-      + tripAnHtml(t.an) + marksHtml(t)
+      + tripAnHtml(t.an) + (window.VoyagerTripCam ? window.VoyagerTripCam.html(t) : '') + marksHtml(t)
       + `<div class="row" style="margin-top:8px"><a class="button" href="video.html#${esc(t.id)}">🎬 Vídeo de la dashcam con estos datos</a></div>`
       + (t.bat ? `<div class="hint">Batería: ${[t.bat.rest != null ? `parado ${fmtV(t.bat.rest)}` : '', t.bat.crank != null ? `al arrancar ${fmtV(t.bat.crank)}` : '', t.bat.run != null ? `en marcha ${fmtV(t.bat.run)}` : ''].filter(Boolean).join(' · ')}</div>` : '')
       + (t.obdKm && t.gpsKm ? `<div class="hint">Distancia según el coche ${fmt1(t.obdKm)} km · según el GPS ${fmt1(t.gpsKm)} km</div>` : '')

@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=50">
+<link rel="stylesheet" href="styles.css?v=51">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 50;
+window.APP_V = 51;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 50;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 50</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 51</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -71,6 +71,8 @@ window.APP_V = 50;
       <div id="roadsMap" class="diary-map" hidden></div>
       <div id="roadsList"></div>
     </div>
+    <h2>Dudas de la cámara</h2>
+    <div class="card" id="camDoubts"></div>
     <h2>Destinos (Waze)</h2>
     <div class="card">
       <div id="destList"></div>
@@ -387,22 +389,23 @@ window.APP_V = 50;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=50"></script>
-<script src="obd.js?v=50"></script>
-<script src="guia.js?v=50"></script>
-<script src="vlog.js?v=50"></script>
-<script src="app.js?v=50"></script>
-<script src="turn.js?v=50"></script>
-<script src="extras.js?v=50"></script>
-<script src="sounds.js?v=50"></script>
-<script src="tyre.js?v=50"></script>
-<script src="trends.js?v=50"></script>
-<script src="dashedit.js?v=50"></script>
-<script src="ui.js?v=50"></script>
-<script src="camera.js?v=50"></script>
-<script src="predict.js?v=50"></script>
-<script src="calles.js?v=50"></script>
+<script src="dtc.js?v=51"></script>
+<script src="obd.js?v=51"></script>
+<script src="guia.js?v=51"></script>
+<script src="vlog.js?v=51"></script>
+<script src="app.js?v=51"></script>
+<script src="turn.js?v=51"></script>
+<script src="extras.js?v=51"></script>
+<script src="sounds.js?v=51"></script>
+<script src="tyre.js?v=51"></script>
+<script src="trends.js?v=51"></script>
+<script src="dashedit.js?v=51"></script>
+<script src="ui.js?v=51"></script>
+<script src="camera.js?v=51"></script>
+<script src="predict.js?v=51"></script>
+<script src="calles.js?v=51"></script>
+<script src="viajecam.js?v=51"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=50"></script>
+<script type="module" src="car3d.js?v=51"></script>
 </body>
 </html>
