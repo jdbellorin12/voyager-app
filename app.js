@@ -1417,6 +1417,8 @@
     const bm = new Map((db.bumps || []).map(x => [x.id, x]));
     (data.bumps || []).forEach(x => { const m = bm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) bm.set(x.id, x); });
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
+    // v50 calles: de cada tramo se queda la copia con más pasadas
+    if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code').filter(x => !gone.has('dtc:' + x.code));   // códigos falsos borrados
     db.dtcEvents = byId(db.dtcEvents, data.dtcEvents).filter(x => !gone.has(x.id)).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 200);

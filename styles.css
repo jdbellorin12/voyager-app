@@ -455,3 +455,8 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .dov-br .dcamseen { color: #e8f4ff; font-weight: 600; font-size: 13px; }
 /* v42: lo que la app espera que hagas */
 .dov-br .dpred { color: #ffd8a8; font-weight: 600; font-size: 13px; }
+
+/* v50 calles de Ávila */
+.rq-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
+.rq-list { margin: 6px 0 12px; padding-left: 22px; }
+.rq-list li { margin: 3px 0; }
