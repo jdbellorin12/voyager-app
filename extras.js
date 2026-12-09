@@ -153,19 +153,23 @@
   }
 
   // ---------------------------------------------------------------- 3. Límite de velocidad (solo aviso visual)
+  // v52 (punto 4 del plan, Jesús 9/12): la señal se ve siempre que se sabe la velocidad máxima (del mapa o de la
+  // norma, con borde discontinuo si es supuesta); si te pasas, la velocidad se pone roja y la señal late.
   const LIM = { overT: 0, on: false };
   function limitTick() {
     const el = $('#dLimit'), sp = $('#dSpeed'); if (!el) return;
-    const lim = T() && T().limit && T().limit(), v = gps && NOW() - gps.t < 5000 ? gps.speed : null;
-    let show = false;
+    const li = T() && T().limitInfo ? T().limitInfo() : (T() && T().limit && T().limit() ? { v: T().limit(), guess: false } : null);
+    const lim = li && li.v, v = gps && NOW() - gps.t < 5000 ? gps.speed : null;
+    let over = false;
     if (lim && v != null) {
-      if (v > lim + 5) { if (!LIM.overT) LIM.overT = NOW(); show = NOW() - LIM.overT > 1500 || LIM.on; }
-      else if (LIM.on && v > lim + 2) show = true;       // un poco de margen para que no parpadee
+      if (v > lim + 5) { if (!LIM.overT) LIM.overT = NOW(); over = NOW() - LIM.overT > 1500 || LIM.on; }
+      else if (LIM.on && v > lim + 2) over = true;       // un poco de margen para que no parpadee
       else LIM.overT = 0;
     } else LIM.overT = 0;
-    LIM.on = show;
-    el.hidden = !show; if (show) el.textContent = lim;
-    if (sp) sp.classList.toggle('over', show);
+    LIM.on = over;
+    el.hidden = !lim; if (lim) { el.textContent = lim; el.title = li.guess ? 'Aprox.: el mapa no la dice, es la de la norma para esta calle' : 'Velocidad máxima del mapa'; }
+    el.classList.toggle('guess', !!(li && li.guess)); el.classList.toggle('over', over);
+    if (sp) sp.classList.toggle('over', over);
   }
 
   // ---------------------------------------------------------------- 4. Repostaje

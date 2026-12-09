@@ -42,6 +42,8 @@
     const dark = c.frames ? Math.round((c.dark || 0) / c.frames * 100) : 0;
     const L = [`📷 La cámara miró ${c.frames} veces${c.ai ? '' : ' (sin reconocimiento: solo luz)'}${P.length ? ': ' + P.join(' · ') : ''}.`];
     if (dark >= 10) L.push(`🌙 ${dark} % a oscuras${c.night ? ' (imagen aclarada)' : ''}${c.lamps ? ` · ${c.lamps} veces coches por sus luces` : ''}.`);
+    if (c.signs) { const S = c.signs, N = { senal_ceda: 'ceda el paso', senal_redonda: 'redondas', senal_peligro: 'de peligro' };
+      L.push(`🪧 Prueba de señales: ${Object.entries(S).map(([k, n]) => `${n} ${N[k] || k}`).join(' · ')} (todavía sin avisos: contesta las dudas para saber si acierta).`); }
     if (c.err) L.push(`⚠ ${esc(c.err)}`);
     return L.map(x => `<div class="hint">${x}</div>`).join('');
   }
@@ -64,9 +66,9 @@
     const box = $('#camDoubts'); if (!box) return;
     const C = window.VoyagerCam; if (!C) { box.innerHTML = ''; return; }
     const L = C.doubts().slice().reverse(), d = window.VoyagerDB && window.VoyagerDB.db(), fx = (d && d.car && d.car.camFix) || {};
-    const learnt = Object.entries(fx).filter(([, f]) => f[0] + f[1] > 0).map(([k, f]) => `${C.KN[k] || k}: ${f[0]} sí, ${f[1]} no → en el 3D desde ${Math.round(C.thr(k) * 100)} %`);
+    const learnt = Object.entries(fx).filter(([, f]) => f[0] + f[1] > 0).map(([k, f]) => `${C.KN[k] || k}: ${f[0]} sí, ${f[1]} no → ` + (/^senal_/.test(k) ? `acierta un ${Math.round(f[0] / (f[0] + f[1]) * 100)} %` : `en el 3D desde ${Math.round(C.thr(k) * 100)} %`));
     box.innerHTML = (L.length ? `<p class="hint">¿Es lo que dice? Tus respuestas ajustan cuándo sale cada cosa en el 3D. Las miniaturas solo están en este aparato.</p>
-      <div class="vc-grid">${L.map(x => `<div class="vc-item"><img src="${x.img}" alt=""><div class="tiny">¿${esc(C.KN[x.k] || x.k)}? · ${x.sc} %</div>
+      <div class="vc-grid">${L.map(x => `<div class="vc-item"><img src="${x.img}" alt=""><div class="tiny">¿${esc(C.KN[x.k] || x.k)}?${x.sc ? ' · ' + x.sc + ' %' : ''}</div>
         <div class="row"><button data-dq="${x.id}" data-yes="1">Sí</button><button data-dq="${x.id}" data-yes="0">No</button></div></div>`).join('')}</div>
       <div class="row"><button class="link" id="camDoubtClear">Borrar todas sin contestar</button></div>`
       : '<p class="hint">No hay dudas pendientes. Cuando la cámara vea algo «a medias» durante un viaje, aparecerá aquí para que digas si es o no.</p>')

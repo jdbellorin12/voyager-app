@@ -833,6 +833,19 @@
   window.VoyagerTurn = {
     audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
     limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },
+    // v52: velocidad máxima de la calle: la del mapa o, si el mapa no la dice, la que manda la norma en España
+    // (desde 2021: 30 en calles de un carril por sentido, 50 con dos o más; 20 en calles de prioridad peatonal;
+    // fuera de poblado 90 en carreteras y 120 en autovías). Las supuestas llevan «aprox.».
+    limitInfo: () => { const h = Map.here; if (!h) return null; const w = h.w, m = (h.dir === 1 ? w.msF : w.msB) || w.ms;
+      if (m && !(w.hw === 'motorway' && !w.t.maxspeed)) return { v: m, guess: false };
+      const t = w.t || {}, hw = w.hw, town = !(window.Car3D && window.Car3D.setting && window.Car3D.setting() === 'campo');
+      const lanes = +t.lanes || 0, perDir = t.oneway === 'yes' ? lanes : lanes / 2;
+      let v = null;
+      if (hw === 'living_street') v = 20;
+      else if (/^(motorway|trunk)$/.test(hw)) v = town && hw === 'trunk' ? 50 : 120;
+      else if (town && /^(residential|unclassified|tertiary|secondary|primary|service)$/.test(hw)) v = perDir >= 2 || (!lanes && /^(primary|secondary)$/.test(hw)) ? 50 : 30;
+      else if (!town && /^(primary|secondary|tertiary|unclassified)$/.test(hw)) v = 90;
+      return v ? { v, guess: true } : null; },
     fuelNear: (lat, lon, r = 45) => { let best = null; for (const f of Map.fuel || []) { const d = distM(lat, lon, f.lat, f.lon); if (d < r && (!best || d < best.d)) best = Object.assign({ d }, f); } return best; },
     // lado encendido ahora (para el registro de los vídeos de la dashcam)
     active: () => ({ left: !!(Blink.on && (Blink.hazard || Blink.side === 'left')), right: !!(Blink.on && (Blink.hazard || Blink.side === 'right')), hazard: !!(Blink.on && Blink.hazard) }),

@@ -201,7 +201,9 @@ body.dash-on { overflow: hidden; }
 #dashMic.on { background: #3a2a08; color: #ffb43a; border-color: #ffb43a; }
 /* Límite de velocidad, repostaje, aparcamiento y baches */
 .dspeed > span.dlimit { position: absolute; top: 10px; right: 10px; z-index: 2; width: 74px; height: 74px; margin: 0; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: #fff; color: #111; border: 8px solid #d93025; box-sizing: border-box; font-size: 30px !important; letter-spacing: -0.03em; text-shadow: none; animation: limpulse 1s ease-in-out infinite; }
+  border-radius: 50%; background: #fff; color: #111; border: 8px solid #d93025; box-sizing: border-box; font-size: 30px !important; letter-spacing: -0.03em; text-shadow: none; }
+.dlimit.over { animation: limpulse 1s ease-in-out infinite; }
+.dlimit.guess { border-style: dashed !important; opacity: .85; }
 .dlimit[hidden] { display: none !important; }
 @keyframes limpulse { 50% { transform: scale(1.08); } }
 #dSpeed.over { color: #ff6b5e; }

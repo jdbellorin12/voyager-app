@@ -143,6 +143,7 @@
       const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) // v48 (Jesús 5/12): al 3D solo lo que la cámara ve con mucha seguridad (70 %) y a menos de 45 m
       C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= thr(o.k)).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
       doubt(objs, s.night ? nCv : v, kmh);
+      if (s.luma >= 60) signs(v, W, H, s, kmh);
       drawBoxes(found, W, H); count(s); live(s);
       react(s);
       window.dispatchEvent(new CustomEvent('voyager-cam', { detail: s }));
@@ -260,13 +261,60 @@
   }
 
 
+
+  // ---------------------------------------------------------------- Señales (v52, prueba del punto 18)
+  // PRUEBA: el reconocimiento que llevamos solo conoce el stop. Esto busca, de día, formas rojas con pinta de
+  // señal: círculo con borde rojo y centro claro (velocidad, prohibido…), triángulo con la punta abajo (ceda el
+  // paso) y triángulo con la punta arriba (peligro). Todavía NO avisa de nada: solo las apunta en el viaje y
+  // manda algunas a «Dudas de la cámara» para que digas si de verdad eran señales. Si acierta, se usarán.
+  const sCv = document.createElement('canvas'), sG = sCv.getContext('2d', { willReadFrequently: true });
+  const SW = 160, SH = 120; sCv.width = SW; sCv.height = SH;
+  function signScan(v, W, H) {
+    sG.drawImage(v, 0, 0, SW, SH);
+    const d = sG.getImageData(0, 0, SW, SH).data, red = new Uint8Array(SW * SH), yMax = Math.round(SH * 0.7);
+    const lum = i => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    for (let y = 0; y < yMax; y++) for (let x = 0; x < SW; x++) { const i = (y * SW + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2];
+      if (R > 110 && R > G * 1.7 && R > B * 1.5) red[y * SW + x] = 1; }
+    const seenPx = new Uint8Array(SW * SH), out = [];
+    for (let i = 0; i < red.length; i++) { if (!red[i] || seenPx[i]) continue;
+      const st = [i]; seenPx[i] = 1; let n = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; const px = [];
+      while (st.length) { const j = st.pop(), x = j % SW, y = (j / SW) | 0; n++; px.push(j); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const q of [j - 1, j + 1, j - SW, j + SW]) if (q >= 0 && q < red.length && !seenPx[q] && red[q] && Math.abs((q % SW) - x) <= 1) { seenPx[q] = 1; st.push(q); } }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1; if (w < 7 || h < 7 || w > 45 || h > 45) continue;
+      const asp = w / h, fill = n / (w * h); if (asp < 0.75 || asp > 1.35 || fill < 0.22 || fill > 0.65) continue;
+      // centro: claro y sin rojo (el blanco de la señal)
+      let cl = 0, cn = 0; for (let y = y0 + Math.round(h * 0.35); y <= y0 + Math.round(h * 0.65); y++) for (let x = x0 + Math.round(w * 0.35); x <= x0 + Math.round(w * 0.65); x++) { cn++; if (!red[y * SW + x] && lum((y * SW + x) * 4) > 120) cl++; }
+      if (!cn || cl / cn < 0.5) continue;
+      // forma: cuánto rojo hay arriba y abajo
+      let top = 0, bot = 0; for (const j of px) { const y = (j / SW) | 0; if (y < y0 + h / 3) top++; else if (y > y1 - h / 3) bot++; }
+      const k = top > bot * 1.8 ? 'senal_ceda' : bot > top * 1.8 ? 'senal_peligro' : Math.abs(top - bot) < Math.max(top, bot) * 0.35 ? 'senal_redonda' : null;
+      if (!k) continue;
+      out.push({ k, bb: [x0 * W / SW, y0 * H / SH, w * W / SW, h * H / SH], cx: (x0 + w / 2) / SW, cy: (y0 + h / 2) / SH });
+    }
+    return out.slice(0, 3);
+  }
+  // Solo cuenta si se ve en dos imágenes seguidas en el mismo sitio (una mancha roja suelta no es una señal)
+  function signs(v, W, H, s, kmh) {
+    const now = signScan(v, W, H), prev = Cam.signPrev || [];
+    Cam.signPrev = now;
+    const ok = now.filter(a => prev.some(b => b.k === a.k && Math.abs(b.cx - a.cx) < 0.06 && Math.abs(b.cy - a.cy) < 0.06));
+    s.signs = ok.map(x => x.k);
+    for (const o of ok) {
+      if (NOW() - ((Cam.signSeen || {})[o.k] || 0) < 5000) continue;
+      (Cam.signSeen = Cam.signSeen || {})[o.k] = NOW();
+      const tr = window.VoyagerApp && window.VoyagerApp.trip();
+      if (tr) { const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] }; c.signs = c.signs || {}; c.signs[o.k] = (c.signs[o.k] || 0) + 1; }
+      if (NOW() - (Cam.signDoubtT || 0) > 25000 && addDoubt(o.k, o.bb, v, 0, kmh, 8)) Cam.signDoubtT = NOW();
+    }
+  }
+
   // ---------------------------------------------------------------- Dudas para que Jesús corrija (v51, punto 10)
   // Lo que la cámara ve «a medias» (entre 45 y 70 % de seguridad) no sale en el 3D. De vez en cuando se guarda
   // una miniatura de 48 puntos (a ese tamaño no se leen matrículas ni caras), solo en este aparato, para que
   // digas «sí es» o «no es». Con tus respuestas, cada tipo de cosa sale en el 3D con más o menos seguridad.
   const DKEY = 'voyager.camDoubt', thCv = document.createElement('canvas'), thG = thCv.getContext('2d');
   thCv.width = 48; thCv.height = 48;
-  const KN = { coche: 'coche', camion: 'camión o autobús', persona: 'persona', bici: 'bici o moto' };
+  const KN = { coche: 'coche', camion: 'camión o autobús', persona: 'persona', bici: 'bici o moto', senal_ceda: 'señal de ceda el paso', senal_redonda: 'señal redonda (velocidad, prohibido…)', senal_peligro: 'señal de peligro (triángulo)' };
   function thr(k) {
     const d = window.VoyagerDB && window.VoyagerDB.db(), f = d && d.car && d.car.camFix && d.car.camFix[k === 'camion' ? 'coche' : k];
     if (!f || f[0] + f[1] < 10) return 0.7;
@@ -274,19 +322,22 @@
     return ok > 0.85 ? 0.6 : ok > 0.65 ? 0.65 : ok < 0.4 ? 0.8 : 0.72;
   }
   function doubt(objs, src, kmh) {
-    const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr || !src) return;
     if (NOW() - (Cam.doubtT || 0) < 20000) return;
     const o = objs.filter(x => x.bb && x.sc >= 0.45 && x.sc < thr(x.k) && x.bb[2] >= 24 && x.bb[3] >= 24).sort((a, b) => b.sc - a.sc)[0]; if (!o) return;
-    const L = lsGet(DKEY, []); if (L.filter(x => x.trip === tr.start).length >= 12) return;
-    Cam.doubtT = NOW();
+    if (addDoubt(o.k, o.bb, src, Math.round(o.sc * 100), kmh, 12)) Cam.doubtT = NOW();
+  }
+  function addDoubt(k, bb, src, sc, kmh, max) {
+    const tr = window.VoyagerApp && window.VoyagerApp.trip(); if (!tr || !src) return false;
+    const L = lsGet(DKEY, []), sign = /^senal_/.test(k);
+    if (L.filter(x => x.trip === tr.start && /^senal_/.test(x.k) === sign).length >= max) return false;
     try {
-      const [x, y, w, h] = o.bb, m = Math.max(w, h);
+      const [x, y, w, h] = bb, m = Math.max(w, h) * (sign ? 1.3 : 1);
       thG.fillStyle = '#000'; thG.fillRect(0, 0, 48, 48);
       thG.drawImage(src, x + w / 2 - m / 2, y + h / 2 - m / 2, m, m, 0, 0, 48, 48);
       const g = window.VoyagerApp.gps();
-      L.push({ id: 'd' + NOW(), trip: tr.start, t: NOW(), k: o.k, sc: Math.round(o.sc * 100), kmh: Math.round(kmh), img: thCv.toDataURL('image/jpeg', 0.6), lat: g ? +g.lat.toFixed(4) : null, lon: g ? +g.lon.toFixed(4) : null });
-      lsSet(DKEY, L.slice(-40));
-    } catch (e) { console.warn(e); }
+      L.push({ id: 'd' + NOW() + k.length, trip: tr.start, t: NOW(), k, sc, kmh: Math.round(kmh), img: thCv.toDataURL('image/jpeg', 0.6), lat: g ? +g.lat.toFixed(4) : null, lon: g ? +g.lon.toFixed(4) : null });
+      lsSet(DKEY, L.slice(-40)); return true;
+    } catch (e) { console.warn(e); return false; }
   }
   function doubts() { return lsGet(DKEY, []); }
   function answer(id, yes) {
