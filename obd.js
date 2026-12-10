@@ -493,19 +493,32 @@ const OBD = (() => {
 
   // ---- Solo lectura: ficha de la centralita y «fotos» de sus datos internos ----
   // Ninguna de estas preguntas cambia nada en el coche: 1A = «dime quién eres», 21 = «enséñame un bloque de datos».
+  // Notas de lo que contesta el coche en cada pregunta, para poder copiarlas y ver por qué falla.
+  let ecuNotes = [];
+  const shortR = r => (r || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'sin respuesta';
+  async function ask(cmd, t) { let r = ''; try { r = await send(cmd, t || 4000); } catch (e) { r = '(' + e.message + ')'; } ecuNotes.push(cmd + ' → ' + shortR(r)); return r; }
   async function withEcu(fn) {
+    ecuNotes = [];
     const forma = raw._forma || '';
-    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.' };
+    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.', notes: [] };
     const base = headerOf(forma);
     const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
-    const addrs = mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS;
+    // Primero con la cabecera que ya funciona (sin cambiar nada); luego hablando directamente al motor.
+    const addrs = [null, ...(mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS)];
     try {
       for (const a of addrs) {
-        try { await send('ATSH81' + a + 'F1'); } catch { continue; }
-        const r = await fn(a);
-        if (r) return Object.assign({ ok: true, addr: a }, r);
+        if (a) { try { await send('ATSH81' + a + 'F1'); } catch { continue; } }
+        ecuNotes.push('— dirección ' + (a || 'normal (' + base + ')'));
+        let r = await fn(a);
+        if (!r) {
+          // Algunas centralitas solo contestan después de «abrir la conversación de diagnosis» (10 81).
+          // Es solo lectura: no cambia nada y se cierra sola a los pocos segundos.
+          const s = await ask('1081');
+          if (/50\s*81/i.test(s)) r = await fn(a);
+        }
+        if (r) return Object.assign({ ok: true, addr: a || 'normal', notes: ecuNotes.slice() }, r);
       }
-      return { ok: false, why: 'La centralita no contestó.' };
+      return { ok: false, why: 'La centralita no contestó.', notes: ecuNotes.slice() };
     } finally {
       try { await send('ATSH' + base); } catch {}
       let back = '';
@@ -529,17 +542,30 @@ const OBD = (() => {
   const asHex = b => b.map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
   const ID_NAMES = { '80': 'Todo junto', '86': 'Fabricante de la centralita', '87': 'Número de pieza de Chrysler', '88': 'Número de pieza (otro)', '8A': 'Proveedor', '8C': 'Número de serie', '90': 'Bastidor (VIN)', '91': 'Pieza física', '92': 'Pieza del fabricante', '94': 'Programa', '97': 'Nombre del sistema', '99': 'Fecha de programación', '9A': 'Calibración', '9B': 'Versión' };
   async function readEcuId() {
-    return withEcu(async () => {
+    // Lo normal del OBD (modo 09): bastidor y número de calibración, si los da
+    const std = [];
+    for (const [pid, name] of [['02', 'Bastidor (VIN, OBD normal)'], ['04', 'Calibración (OBD normal)'], ['0A', 'Nombre de la centralita (OBD normal)']]) {
+      let r = ''; try { r = await send('09' + pid, 4000); } catch {}
+      const b = replyBytes(r, '49' + pid);
+      if (b && b.length > 1) std.push({ id: '09' + pid, name, text: asText(b.slice(1)), hex: asHex(b) });
+    }
+    const d = await withEcu(async () => {
       const items = [];
-      for (const id of Object.keys(ID_NAMES)) {
-        let r = '';
-        try { r = await send('1A' + id, 4000); } catch { r = ''; }
+      // Prueba rápida con dos preguntas; si ninguna contesta, no se pierde tiempo con el resto
+      const quickIds = ['87', '9B', '80'];
+      for (const id of Object.keys(ID_NAMES).sort((x, y) => (quickIds.includes(y) - quickIds.includes(x)))) {
+        const r = await ask('1A' + id);
         const b = replyBytes(r, '5A' + id);
-        log('Ficha ' + id + ': ' + (r.replace(/\s+/g, ' ').slice(0, 80) || 'sin respuesta'));
         if (b && b.length) items.push({ id, name: ID_NAMES[id], text: asText(b), hex: asHex(b) });
+        if (!items.length && id === quickIds[quickIds.length - 1]) break;
       }
       return items.length ? { items } : null;
     });
+    if (std.length) {
+      if (d.ok) d.items = std.concat(d.items);
+      else return { ok: true, addr: 'OBD normal', items: std, notes: d.notes, partial: d.why };
+    }
+    return d;
   }
   // Una «foto» de los bloques de datos internos (21 01 … 21 1F). Comparando una foto en reposo con otra
   // pisando el freno o pulsando un botón del volante se ve si la centralita se entera.
@@ -548,10 +574,10 @@ const OBD = (() => {
       const blocks = {};
       for (let n = 1; n <= 0x1F; n++) {
         const id = n.toString(16).padStart(2, '0').toUpperCase();
-        let r = '';
-        try { r = await send('21' + id, 3000); } catch { r = ''; }
+        const r = n <= 3 ? await ask('21' + id, 3000) : await send('21' + id, 3000).catch(() => '');
         const b = replyBytes(r, '61' + id);
         if (b && b.length) blocks[id] = b;
+        if (n === 3 && !Object.keys(blocks).length) break;   // no enseña bloques: no esperar a los 31
       }
       log('Foto de bloques: ' + (Object.keys(blocks).join(',') || 'ninguno'));
       return Object.keys(blocks).length ? { blocks } : null;
