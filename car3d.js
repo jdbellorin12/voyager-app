@@ -944,7 +944,7 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { camHint, camRoad, camObjects, lane: () => ({ idx: Lane.idx, lat: Lane.lat, psi: Lane.psi }), _lane: Lane, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { loadCar, camHint, camRoad, camObjects, lane: () => ({ idx: Lane.idx, lat: Lane.lat, psi: Lane.psi }), _lane: Lane, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
 
 // ---------------------------------------------------------------- Ajustar el coche (deslizadores)
 function getShape() {
