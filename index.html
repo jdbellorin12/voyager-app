@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=52">
+<link rel="stylesheet" href="styles.css?v=53">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 52;
+window.APP_V = 53;
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -34,7 +34,7 @@ window.APP_V = 52;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 52</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 53</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -65,6 +65,22 @@ window.APP_V = 52;
       <div id="diaryMap" class="diary-map"></div>
       <div id="diaryList"></div>
     </div>
+    <h2 class="mem-h">Recuerdos</h2>
+    <h2 hidden>Un día como hoy</h2>
+    <div class="card" id="memAnniv" hidden></div>
+    <h2>Repetir un viaje en 3D</h2>
+    <div class="card">
+      <div class="row"><select id="memReplaySel" style="flex:1 1 200px"></select><button id="memReplayGo" class="primary">▶ Repetir</button></div>
+      <p class="hint">La Voyager vuelve a hacer el recorrido con la velocidad, las rpm, la marcha y los intermitentes de aquel día. Desde ahí puedes abrir el mismo momento en el vídeo de la dashcam.</p>
+    </div>
+    <h2>Viajes con historia</h2>
+    <div class="card" id="memStories"></div>
+    <h2>Libro de ruta</h2>
+    <div class="card" id="memRoads"></div>
+    <h2>Atardeceres y paisajes</h2>
+    <div class="card" id="memFotos"></div>
+    <h2>El mismo sitio a lo largo del año</h2>
+    <div class="card" id="memSame"></div>
     <h2>Calles de Ávila: cómo están</h2>
     <div class="card">
       <div id="roadsHead"></div>
@@ -86,17 +102,22 @@ window.APP_V = 52;
 
   <!-- COLECCIÓN -->
   <section id="tab-coleccion" class="tab">
+    <h2 hidden>Un día como hoy</h2>
+    <div class="card" id="colAnniv" hidden></div>
     <h2>Este mes</h2>
-    <div class="card" id="colMonth"></div>
+    <div class="card"><div id="colMonth"></div><div id="colMonthMore"></div></div>
+    <h2>Álbum de la carretera</h2>
+    <div class="card" id="colAlbum"></div>
+    <h2>Postales</h2>
+    <div class="card" id="colPost"></div>
+    <h2>Mapa de avistamientos</h2>
+    <div class="card"><div id="colMap" class="diary-map"></div><p class="hint" id="colMapInfo"></p></div>
+    <h2>Premios</h2>
+    <div class="card" id="colAwards"></div>
+    <h2>Ficha de la Voyager</h2>
+    <div class="card" id="colCard"></div>
     <h2>Lo que has explorado</h2>
     <div class="card" id="colExplore"></div>
-    <h2>Llega pronto</h2>
-    <div class="cards soon">
-      <div class="card"><b>Álbum de cosas curiosas</b><div class="hint">Lo raro que veas por la carretera, con su foto y su trozo de vídeo de la dashcam.</div></div>
-      <div class="card"><b>Postales</b><div class="hint">Una por cada provincia, pueblo o sitio de interés que visites, con un dato curioso.</div></div>
-      <div class="card"><b>Premios</b><div class="hint">Por explorar sitios nuevos y por conducir fino.</div></div>
-      <div class="card"><b>Mapa de avistamientos</b><div class="hint">Dónde viste cada cosa del álbum.</div></div>
-    </div>
   </section>
 
   <!-- COCHE -->
@@ -389,23 +410,26 @@ window.APP_V = 52;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=52"></script>
-<script src="obd.js?v=52"></script>
-<script src="guia.js?v=52"></script>
-<script src="vlog.js?v=52"></script>
-<script src="app.js?v=52"></script>
-<script src="turn.js?v=52"></script>
-<script src="extras.js?v=52"></script>
-<script src="sounds.js?v=52"></script>
-<script src="tyre.js?v=52"></script>
-<script src="trends.js?v=52"></script>
-<script src="dashedit.js?v=52"></script>
-<script src="ui.js?v=52"></script>
-<script src="camera.js?v=52"></script>
-<script src="predict.js?v=52"></script>
-<script src="calles.js?v=52"></script>
-<script src="viajecam.js?v=52"></script>
+<script src="dtc.js?v=53"></script>
+<script src="obd.js?v=53"></script>
+<script src="guia.js?v=53"></script>
+<script src="vlog.js?v=53"></script>
+<script src="app.js?v=53"></script>
+<script src="turn.js?v=53"></script>
+<script src="extras.js?v=53"></script>
+<script src="sounds.js?v=53"></script>
+<script src="tyre.js?v=53"></script>
+<script src="trends.js?v=53"></script>
+<script src="dashedit.js?v=53"></script>
+<script src="ui.js?v=53"></script>
+<script src="camera.js?v=53"></script>
+<script src="predict.js?v=53"></script>
+<script src="calles.js?v=53"></script>
+<script src="viajecam.js?v=53"></script>
+<script src="fotos.js?v=53"></script>
+<script src="coleccion.js?v=53"></script>
+<script src="recuerdos.js?v=53"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=52"></script>
+<script type="module" src="car3d.js?v=53"></script>
 </body>
 </html>

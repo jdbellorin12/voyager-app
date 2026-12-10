@@ -127,7 +127,9 @@
           else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', sc: o.score, bb: o.bbox, ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
           else if (o.class === 'stop sign') s.stop = true;
+          else if (CURIO.test(o.class) && o.score >= 0.55) s.curio = (s.curio || []).concat({ c: o.class, sc: o.score, bb: o.bbox });   // v53: cosas curiosas para el álbum
         }
+        Cam.found = found; Cam.W = W; Cam.H = H;
         s.boxes = found.length; s.ai = true;
         // v49: de noche, coches por sus parejas de luces (pilotos rojos = va delante en tu sentido; faros = de frente)
         if (s.luma < 45) for (const p of lampPairs(v, W, H, found)) { s.cars++; s.lamps = (s.lamps || 0) + 1; objs.push({ k: 'coche', sc: 0.72, lamps: p.c, ...{ d: p.d, x: p.x } }); }
@@ -314,6 +316,26 @@
   // digas «sí es» o «no es». Con tus respuestas, cada tipo de cosa sale en el 3D con más o menos seguridad.
   const DKEY = 'voyager.camDoubt', thCv = document.createElement('canvas'), thG = thCv.getContext('2d');
   thCv.width = 48; thCv.height = 48;
+  // ---------------------------------------------------------------- Fotos para el álbum y los recuerdos (v53)
+  // Cosas que la cámara conoce y que no se ven todos los días en la carretera
+  const CURIO = /^(horse|sheep|cow|dog|cat|bird|bear|elephant|zebra|giraffe|train|airplane|boat|kite)$/;
+  // Foto pequeña de la imagen de ahora, SOLO si no puede salir una cara ni una matrícula legible:
+  // nada de personas dentro del recorte y ningún coche cerca (grande en la imagen). Si no, no hay foto.
+  const snCv = document.createElement('canvas'), snG = snCv.getContext('2d');
+  function snap(bb, size = 320) {
+    const v = Cam.video; if (!Cam.on || !v || v.readyState < 2 || !Cam.found) return null;
+    const W = Cam.W || v.videoWidth, H = Cam.H || v.videoHeight;
+    let x = 0, y = 0, w = W, h = H;
+    if (bb) { const m = Math.max(bb[2], bb[3]) * 1.7; w = Math.min(W, m * 1.3); h = Math.min(H, m); x = Math.max(0, Math.min(W - w, bb[0] + bb[2] / 2 - w / 2)); y = Math.max(0, Math.min(H - h, bb[1] + bb[3] / 2 - h / 2)); }
+    const hit = o => o.bbox[0] < x + w && o.bbox[0] + o.bbox[2] > x && o.bbox[1] < y + h && o.bbox[1] + o.bbox[3] > y;
+    for (const o of Cam.found) {
+      if (o.class === 'person' && hit(o)) return null;
+      if (/^(car|truck|bus|motorcycle)$/.test(o.class) && hit(o) && (o.bbox[2] > W * 0.12 || o.bbox[2] > w * 0.3)) return null;
+    }
+    const k = Math.min(1, size / Math.max(w, h));
+    snCv.width = Math.round(w * k); snCv.height = Math.round(h * k);
+    try { snG.drawImage(v, x, y, w, h, 0, 0, snCv.width, snCv.height); return snCv.toDataURL('image/jpeg', 0.7); } catch { return null; }
+  }
   const KN = { coche: 'coche', camion: 'camión o autobús', persona: 'persona', bici: 'bici o moto', senal_ceda: 'señal de ceda el paso', senal_redonda: 'señal redonda (velocidad, prohibido…)', senal_peligro: 'señal de peligro (triángulo)' };
   function thr(k) {
     const d = window.VoyagerDB && window.VoyagerDB.db(), f = d && d.car && d.car.camFix && d.car.camFix[k === 'camion' ? 'coche' : k];
@@ -439,5 +461,5 @@
   // ---------------------------------------------------------------- Botón
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashCam')) cycle(); });
   paint();
-  window.VoyagerCam = { doubts, answer, thr, KN, start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1000 ? Cam.lead : null };
+  window.VoyagerCam = { snap, doubts, answer, thr, KN, start, stop, state: () => Cam.s, on: () => Cam.on, err: () => Cam.err, lead: () => Cam.on && Cam.lead && NOW() - Cam.lead.t < 1000 ? Cam.lead : null };
 })();

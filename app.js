@@ -1419,6 +1419,13 @@
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     // v50 calles: de cada tramo se queda la copia con más pasadas
     if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
+    // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
+    db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
+    if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { const m = db.places[k];
+      if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img }); } } }
+    if (data.tripGeo) db.tripGeo = Object.assign({}, data.tripGeo, db.tripGeo || {});
+    if (data.memo) { db.memo = db.memo || {}; for (const [k, m] of Object.entries(data.memo)) if (!db.memo[k] || (m.t || 0) > (db.memo[k].t || 0)) db.memo[k] = m; }
+    if (data.awards) { db.awards = db.awards || {}; for (const [k, t] of Object.entries(data.awards)) db.awards[k] = Math.min(db.awards[k] || Infinity, t); }
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code').filter(x => !gone.has('dtc:' + x.code));   // códigos falsos borrados
     db.dtcEvents = byId(db.dtcEvents, data.dtcEvents).filter(x => !gone.has(x.id)).sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 200);

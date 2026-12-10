@@ -36,7 +36,7 @@
     $('#tripInfo').innerHTML = !pts.length ? '<span class="bad">De este recorrido no hay datos guardados.</span>'
       : `${fmtWhen(t.start)} → ${hhmmss(end)} · ${String(t.km ?? '').replace('.', ',')} km.`
         + (coarse ? ' Este recorrido es de antes de la versión con datos segundo a segundo: velocidad y mapa van bien, pero no hay intermitentes ni frenos.' : '');
-    $('#marks').innerHTML = cur.marks.length ? '<div class="hint">Momentos apuntados (toca para ir):</div>' + cur.marks.map(m => `<button data-t="${m.t}">📌 ${hhmmss(m.t)} ${({ frenazo: 'frenazo', bache: 'bache', manual: 'marca' })[m.k] || ''}</button>`).join('') : '';
+    $('#marks').innerHTML = cur.marks.length ? '<div class="hint">Momentos apuntados (toca para ir):</div>' + cur.marks.map(m => `<button data-t="${m.t}">📌 ${hhmmss(m.t)} ${({ frenazo: 'frenazo', bache: 'bache', manual: 'marca' })[m.k] || (m.k === 'album' ? '📸 ' + (m.what || '') : '')}</button>`).join('') : '';
     preloadTiles(); draw();
   }
   $('#marks').addEventListener('click', e => {
@@ -65,6 +65,9 @@
   }
 
   // ---------------------------------------------------------------- Hora del vídeo
+  // v53: momento pedido desde el álbum, los recuerdos o la repetición en 3D (video.html?at=milisegundos)
+  const wantAt = +new URLSearchParams(location.search).get('at') || null;
+  if (wantAt && $('#wantAt')) { $('#wantAt').hidden = false; $('#wantAt').innerHTML = `Buscas el momento del <b>${fmtWhen(wantAt)}</b>. Elige el vídeo de la dashcam de esa hora (la KAWA pone la hora en el nombre del archivo) y saltará solo a ese momento.`; }
   let fileT0 = null, fileT0Src = '', offset = 0, file = null;   // offset = segundos que se corrigen a mano
   const vStart = () => fileT0 + offset * 1000;
   function timeFromName(name) {
@@ -128,6 +131,10 @@
     else { fileT0 = file.lastModified - vid.duration * 1000; fileT0Src = 'Según la fecha del archivo (puede no ser exacta)'; }
     offset = LS('voyager.camOffset') || 0;
     cur = null; showTime(); sizeCanvas(ov, vid.videoWidth, vid.videoHeight); draw();
+    // v53: si vienes del álbum, de un recuerdo o de la repetición en 3D, salta a ese momento
+    if (wantAt) { const sec = (wantAt - vStart()) / 1000;
+      if (sec >= 0 && sec <= vid.duration) vid.currentTime = Math.max(0, sec - 5);
+      else $('#wantAt').innerHTML = `<span class="bad">Ese momento no está en este vídeo.</span> Busca en la tarjeta de la dashcam el archivo de las ${hhmmss(wantAt)}.`; }
   });
 
   // ---------------------------------------------------------------- Trozo
