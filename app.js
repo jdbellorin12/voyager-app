@@ -1289,15 +1289,16 @@
     ecuShow('<p class="hint">Leyendo la ficha… (unos segundos)</p>');
     const d = await ecuBusy(() => OBD.readEcuId());
     if (!d) return;
-    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, 'Ficha: ' + d.why);
+    const notes = d.notes && d.notes.length ? '\n  Lo que contestó el coche:\n    ' + d.notes.join('\n    ') : '';
+    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)} Pulsa «Copiar resultados» y pégamelo: lleva lo que contestó el coche.</p>`, 'Ficha: ' + d.why + notes);
     ecuShow('<p class="ok"><b>Ficha de la centralita</b></p>' + d.items.map(i => `<p>${esc(i.name)}: <b>${esc(i.text || '—')}</b> <span class="hint">${esc(i.hex)}</span></p>`).join(''),
-      'Ficha (dir ' + d.addr + '):\n' + d.items.map(i => `  ${i.id} ${i.name}: ${i.text} [${i.hex}]`).join('\n'));
+      'Ficha (dir ' + d.addr + '):\n' + d.items.map(i => `  ${i.id} ${i.name}: ${i.text} [${i.hex}]`).join('\n') + notes);
   });
   $('#btnRest').addEventListener('click', async () => {
     ecuShow('<p class="hint">Foto en reposo… no toques nada (hasta medio minuto)</p>');
     const d = await ecuBusy(() => OBD.snapshotBlocks());
     if (!d) return;
-    if (!d.ok) { restShot = null; return ecuShow(`<p class="warn">${esc(d.why)} Esta centralita no enseña sus datos internos así.</p>`, 'Reposo: ' + d.why); }
+    if (!d.ok) { restShot = null; return ecuShow(`<p class="warn">${esc(d.why)} Esta centralita no enseña sus datos internos así.</p>`, 'Reposo: ' + d.why + (d.notes ? '\n    ' + d.notes.join('\n    ') : '')); }
     restShot = d.blocks;
     ecuShow(`<p class="ok">Foto en reposo hecha: ${Object.keys(d.blocks).length} bloques. Ahora elige qué vas a pulsar.</p>`,
       'Reposo: bloques ' + Object.keys(d.blocks).join(','));
