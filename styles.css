@@ -586,3 +586,11 @@ body.replaying .tabs, body.replaying header.top { display: none; }
 .initwhy { font-size: 14px; color: #c9ccd3; margin: 0 0 12px; }
 .initdlg .initgo { width: 100%; min-height: 54px; font-size: 18px; border-radius: 14px; margin-bottom: 8px; }
 .initdlg .initno { width: 100%; min-height: 40px; background: transparent; border: 1px solid #ffffff33; color: #c9ccd3; border-radius: 12px; }
+/* v57: países y postales de viajes de antes */
+.pais-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; }
+.pais { flex: 1 1 90px; max-width: 130px; text-align: center; padding: 10px 6px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); display: flex; flex-direction: column; gap: 2px; }
+.pais-f { font-size: 34px; line-height: 1.1; }
+.pais.locked { opacity: .4; filter: grayscale(1); }
+.postal.pais .post-kind { color: #a8321d; }
+.postal.est .post-stamp { border-style: dashed; }
+.post-via { display: block; font-size: 11px; color: #7a6a50; font-style: italic; margin: 2px 0 4px; }

@@ -100,7 +100,7 @@
   const INTER = /^(?:[A-Z]{1,3}|[A-Z]{1,3}-[A-Z]{1,2})-?\d{1,4}\b|^(?:autov[ií]a|autopista|carretera|ronda)\b/i;
   function roadOf(r) {
     const a = r.address || {}, nd = r.namedetails || {};
-    if (nd.ref && /^[A-Z]/.test(nd.ref)) return nd.ref.split(';')[0].trim();
+    if (nd.ref && /^[A-Z]/.test(nd.ref)) return nd.ref.split(';')[0].trim().replace(/^([A-Z]{1,3}) (\d)/, '$1-$2');   // Francia: «A 63» → «A-63»
     return a.road || null;
   }
   async function geoTrip(t) {
@@ -109,22 +109,43 @@
     const step = Math.max(1.2, total / 24), S = [pts[0]]; let acc = 0;
     for (let i = 1; i < pts.length; i++) { acc += km(pts[i - 1], pts[i]); if (acc >= step) { S.push(pts[i]); acc = 0; } }
     if (S[S.length - 1] !== pts[pts.length - 1]) S.push(pts[pts.length - 1]);
-    const out = { roads: {}, towns: [], provs: [], regions: [], at: [] };
+    const out = { roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [] };
     let prev = null;
     for (const p of S) {
-      let r; try { r = await nomi(p[0], p[1], 17); } catch (e) { if (!out.at.length) throw e; break; }
+      try { await geoPt(out, p, prev); } catch (e) { if (!out.at.length) throw e; break; }
       await sleep(1100);
-      const a = r.address || {}, road = roadOf(r);
-      const town = a.village || a.town || a.city || a.hamlet || a.municipality || null;
-      const prov = a.province || a.county || a.state_district || null;
-      if (road && prev) out.roads[road] = Math.round(((out.roads[road] || 0) + km(prev, p)) * 10) / 10;
-      if (town && !out.towns.includes(town)) out.towns.push(town);
-      if (prov && !out.provs.includes(prov)) out.provs.push(prov);
-      if (a.state && !out.regions.includes(a.state)) out.regions.push(a.state);
-      out.at.push([+p[0].toFixed(4), +p[1].toFixed(4), road, town, prov]);
       prev = p;
     }
     return out;
+  }
+  // Un punto del camino: carretera, pueblo, provincia (distrito en Portugal, departamento en Francia) y país.
+  // «big»: en los viajes largos de antes solo cuentan ciudades y villas, no cada aldea junto a la autovía.
+  async function geoPt(out, p, prev, big) {
+    const r = await nomi(p[0], p[1], 17);
+    const a = r.address || {}, road = roadOf(r), cc = (a.country_code || '').toLowerCase() || null;
+    const town = big ? (a.city || a.town || null) : (a.village || a.town || a.city || a.hamlet || a.municipality || null);
+    const prov = a.province || a.county || a.state_district || null;
+    if (road && prev) out.roads[road] = Math.round(((out.roads[road] || 0) + km(prev, p)) * 10) / 10;
+    if (town && !out.towns.includes(town)) out.towns.push(town);
+    if (prov && !out.provs.includes(prov)) out.provs.push(prov);
+    if (a.state && !out.regions.includes(a.state)) out.regions.push(a.state);
+    if (cc && a.country) (out.cn = out.cn || {})[cc] = a.country;
+    out.at.push([+p[0].toFixed(4), +p[1].toFixed(4), road, town, prov, cc]);
+  }
+  // Las postales que salen de un punto ya mirado
+  function postOf(d, t, at, cn, est) {
+    const [lat, lon, , town, prov, cc] = at;
+    // De un viaje de antes: las postales nuevas llevan la marca «estimada»; las que ya tenías no cambian de fecha
+    const put = (key, kind, name, pr) => {
+      const old = (d.places || {})[key], first = old && old.first;
+      const p = place(d, key, kind, name, pr, t, lat, lon);
+      if (est) { if (!old) { if (key !== 'c:es') { p.est = 1; p.via = est; } } else if (!old.est && key !== 'c:es') p.first = first; }
+      if (!p.c) p.c = cc || 'es';
+      return p;
+    };
+    if (cc) put('c:' + cc, 'pais', (cn && cn[cc]) || cc.toUpperCase(), null);
+    if (prov) put('p:' + prov, 'provincia', prov, null);
+    if (town) put('m:' + (prov || '') + ':' + town, 'pueblo', town, prov);
   }
   function place(d, key, kind, name, prov, t, lat, lon) {
     const P = d.places = d.places || {};
@@ -141,21 +162,61 @@
         const t = (d.trips || []).find(x => x.id === id);
         if (t && !(d.tripGeo || {})[id]) {
           const g = await geoTrip(t); if (!g) { drop(id); continue; }
-          d.tripGeo = d.tripGeo || {}; d.tripGeo[id] = { roads: g.roads, towns: g.towns, provs: g.provs, regions: g.regions, at: g.at, start: t.start };
-          for (const [lat, lon, , town, prov] of g.at) {
-            if (prov) place(d, 'p:' + prov, 'provincia', prov, null, t, lat, lon);
-            if (town) place(d, 'm:' + (prov || '') + ':' + town, 'pueblo', town, prov, t, lat, lon);
-          }
+          d.tripGeo = d.tripGeo || {}; d.tripGeo[id] = { roads: g.roads, towns: g.towns, provs: g.provs, regions: g.regions, cn: g.cn, at: g.at, start: t.start };
+          for (const at of g.at) postOf(d, t, at, g.cn);
           await sitios(d, t, g);
-          const ks = Object.keys(d.tripGeo); if (ks.length > 600) ks.sort((a, b) => d.tripGeo[a].start - d.tripGeo[b].start).slice(0, ks.length - 600).forEach(k => delete d.tripGeo[k]);
+          const ks = Object.keys(d.tripGeo).filter(k => !/^old:/.test(k)); if (ks.length > 600) ks.sort((a, b) => d.tripGeo[a].start - d.tripGeo[b].start).slice(0, ks.length - 600).forEach(k => delete d.tripGeo[k]);
           save();
         }
         drop(id);
       }
+      spain(d);
+      await oldTrips(d);
       await facts();
       render();
     } catch (e) { console.warn('postales', e); }
     finally { busy = false; }
+  }
+  // ---------------------------------------------------------------- v57: viajes largos de antes de la app
+  // Jesús (11/12/2026): «¿No estaría bien añadir las postales de las provincias y ciudades y sitios por los que he pasado?
+  // Y colecciones de países también». Los recorridos son ESTIMADOS (rutas por carretera entre las paradas que contó) y
+  // viven solo en el repositorio privado (viajes_antiguos.json), nunca en el código. Se miran una vez, poco a poco
+  // (un punto cada ~8 km, uno por segundo), y se puede cerrar la app a medias: sigue donde lo dejó.
+  const OLD = 'voyager.oldTrips';
+  async function oldTrips(d) {
+    let f = lsGet(OLD, null);
+    if (!f || NOW() - (f.at || 0) > 86400000) {
+      try { const j = window.VoyagerPriv && await window.VoyagerPriv.file('viajes_antiguos.json');
+        if (j) { f = { at: NOW(), trips: j.missing ? [] : (j.trips || []) }; lsSet(OLD, f); } } catch {}
+    }
+    for (const o of (f && f.trips) || []) {
+      const id = 'old:' + o.id, G = d.tripGeo = d.tripGeo || {};
+      const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2] };
+      if (g.done) continue;
+      while (g.i < o.pts.length) {
+        if (!navigator.onLine) return;
+        const p = o.pts[g.i], prev = g.i ? o.pts[g.i - 1] : null;
+        try { await geoPt(g, p, prev, true); } catch { return; }
+        postOf(d, { id, start: p[2] }, g.at[g.at.length - 1], g.cn, o.name);
+        g.i++; await sleep(1100);
+        if (g.i % 10 === 0) save();
+      }
+      // En las paradas (las ciudades donde estuvo) se buscan también sus sitios de interés
+      for (const [name, lat, lon, t] of o.stops || []) {
+        await sitiosEn(d, { id, start: t }, lat, lon, 1200, 3, g, o.name, name);
+        await sleep(400);
+      }
+      await sitios(d, { id, start: g.start }, g, o.name, 6);
+      g.done = 1; save(); render();
+    }
+  }
+  // Las postales que ya había son todas de viajes por España (la app empezó en Ávila): España cuenta desde el primero
+  function spain(d) {
+    const P = d.places || {}; if (P['c:es']) return;
+    const L = Object.values(P).filter(p => p.kind !== 'pais' && !p.est && !p.c);
+    if (!L.length) return;
+    const first = Math.min(...L.map(p => p.first)), x = L.find(p => p.first === first);
+    P['c:es'] = { kind: 'pais', name: 'España', c: 'es', first, n: 1, lat: x.lat, lon: x.lon, last: first };
   }
   const drop = id => lsSet(PEND, lsGet(PEND, []).filter(x => x !== id));
   window.addEventListener('voyager-trip-end', () => {
@@ -184,9 +245,18 @@
     return pick.length > 260 ? pick.slice(0, 250).replace(/\s\S*$/, '') + '…' : pick;
   }
   async function wikiFor(p) {
-    if (p.kind === 'provincia') {
-      const j = await wq(`action=query&redirects=1&titles=${encodeURIComponent('Provincia de ' + p.name)}&${PROPS}`);
+    if (p.kind === 'pais') {
+      const j = await wq(`action=query&redirects=1&titles=${encodeURIComponent(p.name)}&${PROPS}`);
       return pagesOf(j).find(x => x.extract);
+    }
+    if (p.kind === 'provincia') {
+      // España: «Provincia de …»; Portugal: «Distrito de …»; Francia: departamentos con su nombre
+      const T = p.c === 'pt' ? ['Distrito de ' + p.name] : p.c === 'fr' ? [p.name + ' (departamento)', p.name] : ['Provincia de ' + p.name];
+      for (const title of T) {
+        const j = await wq(`action=query&redirects=1&titles=${encodeURIComponent(title)}&${PROPS}`);
+        const w = pagesOf(j).find(x => x.extract); if (w) return w;
+      }
+      return null;
     }
     // Pueblos: la página con ese nombre más cerca de donde pasaste (para no confundir pueblos que se llaman igual)
     const j = await wq(`action=query&generator=geosearch&ggscoord=${p.lat}|${p.lon}&ggsradius=10000&ggslimit=50&${PROPS}`);
@@ -207,27 +277,43 @@
   }
   // Sitios de interés: páginas de Wikipedia con foto a menos de 300 m del camino (castillos, ermitas, puentes, miradores…)
   const SITE = /iglesia|ermita|castillo|muralla|puente|monasterio|convento|palacio|torre|museo|catedral|bas[ií]lica|mirador|embalse|pantano|parque natural|sierra|puerto de|monumento|yacimiento|santuario|dehesa|pico|laguna|cerro|valle|acueducto|calzada|verraco|castro|fortaleza|atalaya|humilladero|cuatro postes|rollo|picota|molino|ruinas/i;
-  async function sitios(d, t, g) {
-    const towns = new Set(g.towns.map(x => x.toLowerCase())); let got = 0;
+  async function sitios(d, t, g, est, max = 3) {
+    let got = 0;
     const S = g.at.filter((_, i) => i % Math.max(1, Math.ceil(g.at.length / 8)) === 0);
-    for (const [lat, lon, , , prov] of S) {
-      if (got >= 3) break;
-      try {
-        const j = await wq(`action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=300&ggslimit=8&${PROPS}`);
-        for (const w of pagesOf(j)) {
-          if (!w.thumbnail || towns.has(w.title.toLowerCase()) || !SITE.test(w.title + ' ' + (w.extract || '').slice(0, 200))) continue;
-          if (/^(calle|avenida|plaza|paseo|colegio|instituto|ies |estaci[oó]n de autobuses)/i.test(w.title)) continue;
-          const key = 's:' + w.title, isNew = !(d.places || {})[key];
-          const p = place(d, key, 'sitio', w.title, prov, t, lat, lon);
-          if (isNew) { p.fact = fact(w.extract, w.title); p.wiki = w.title; p.img = w.thumbnail.source; got++; }
-        }
-      } catch {}
+    for (const [lat, lon, , , prov, cc] of S) {
+      if (got >= max) break;
+      got += await sitiosEn(d, t, lat, lon, 300, max - got, g, est, null, prov, cc);
       await sleep(400);
     }
   }
+  async function sitiosEn(d, t, lat, lon, radius, max, g, est, near, prov, cc) {
+    const towns = new Set(g.towns.map(x => x.toLowerCase())); let got = 0;
+    if (near) { const b = g.at.slice().sort((p, q) => km(p, [lat, lon]) - km(q, [lat, lon]))[0]; if (b) { prov = b[4]; cc = b[5]; } }
+    try {
+      const j = await wq(`action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${radius}&ggslimit=${near ? 30 : 8}&${PROPS}`);
+      for (const w of pagesOf(j)) {
+        if (got >= max) break;
+        if (!w.thumbnail || towns.has(w.title.toLowerCase()) || !SITE.test(w.title + ' ' + (w.extract || '').slice(0, 200))) continue;
+        if (/^(calle|avenida|plaza|paseo|colegio|instituto|ies |estaci[oó]n de autobuses|rua )/i.test(w.title)) continue;
+        const key = 's:' + w.title, isNew = !(d.places || {})[key], was = !isNew && d.places[key].first;
+        const p = place(d, key, 'sitio', w.title, prov, t, lat, lon);
+        if (est && !isNew && !p.est) p.first = was;
+        if (isNew) { p.fact = fact(w.extract, w.title); p.wiki = w.title; p.img = w.thumbnail.source; p.c = cc || 'es'; if (est) { p.est = 1; p.via = est; } got++; }
+      }
+    } catch {}
+    return got;
+  }
 
   // ---------------------------------------------------------------- Pintar la colección
-  let albumOpen = null, postFilter = 'todas';
+  let albumOpen = null, postFilter = 'todas', postMax = 60;
+  const FLAG = { es: '🇪🇸', pt: '🇵🇹', fr: '🇫🇷', ad: '🇦🇩', it: '🇮🇹', de: '🇩🇪', gb: '🇬🇧', ma: '🇲🇦' };
+  const PROVN = { pt: 'Distrito', fr: 'Departamento' };
+  function kindName(p) {
+    if (p.kind === 'pais') return 'País';
+    if (p.kind === 'provincia') return PROVN[p.c] || 'Provincia';
+    if (p.kind === 'sitio') return 'Sitio de interés';
+    return p.est ? 'Ciudad' : 'Pueblo';
+  }
   function renderAlbum(d) {
     const box = $('#colAlbum'); if (!box) return;
     const A = d.album || [], by = {};
@@ -282,16 +368,26 @@
   function renderPost(d) {
     const box = $('#colPost'); if (!box) return;
     const P = Object.values(d.places || {}), n = k => P.filter(p => p.kind === k).length;
-    const F = { todas: 'Todas', provincia: `Provincias (${n('provincia')})`, pueblo: `Pueblos (${n('pueblo')})`, sitio: `Sitios (${n('sitio')})` };
-    const L = P.filter(p => postFilter === 'todas' || p.kind === postFilter).sort((a, b) => b.first - a.first);
+    const F = { todas: 'Todas', pais: `Países (${n('pais')})`, provincia: `Provincias (${n('provincia')})`, pueblo: `Pueblos y ciudades (${n('pueblo')})`, sitio: `Sitios (${n('sitio')})`,
+      ...(P.some(p => p.est) ? { est: `Viajes de antes (${P.filter(p => p.est).length})` } : {}) };
+    // Países: primero los de verdad, como una colección de sellos (los que faltan de los vecinos, en gris)
+    const C = P.filter(p => p.kind === 'pais').sort((a, b) => a.first - b.first);
+    const miss = ['es', 'pt', 'fr', 'ad'].filter(c => !C.some(p => p.c === c));
+    const NAMES = { es: 'España', pt: 'Portugal', fr: 'Francia', ad: 'Andorra' };
+    const paises = C.length ? `<div class="pais-row">${C.map(p => `<div class="pais"><span class="pais-f">${FLAG[p.c] || '🏳'}</span><b>${esc(p.name)}</b><span class="tiny">${p.est ? '≈ ' : ''}${new Date(p.first).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' })}</span></div>`).join('')}
+      ${miss.map(c => `<div class="pais locked"><span class="pais-f">${FLAG[c]}</span><b>${NAMES[c]}</b><span class="tiny">Por descubrir</span></div>`).join('')}</div>` : '';
+    const L = P.filter(p => postFilter === 'todas' || (postFilter === 'est' ? p.est : p.kind === postFilter)).sort((a, b) => b.first - a.first);
     box.innerHTML = `<div class="deseg post-f">${Object.entries(F).map(([k, l]) => `<button data-pf="${k}" class="${postFilter === k ? 'a' : ''}">${l}</button>`).join('')}</div>`
-      + (L.length ? `<div class="post-grid">${L.slice(0, 60).map(p => `<div class="postal ${p.kind}">
-          ${p.img ? `<div class="post-img" style="background-image:url('${esc(p.img)}')"></div>` : `<div class="post-img none">${p.kind === 'provincia' ? '🗺' : p.kind === 'sitio' ? '🏰' : '🏘'}</div>`}
-          <div class="post-stamp"><span>${new Date(p.first).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</span><small>${new Date(p.first).getFullYear()}</small></div>
-          <div class="post-body"><span class="post-kind">${p.kind === 'provincia' ? 'Provincia' : p.kind === 'sitio' ? 'Sitio de interés' : 'Pueblo'}${p.prov && p.kind !== 'provincia' ? ' · ' + esc(p.prov) : ''}</span>
-          <b>${esc(p.name)}</b>
+      + (postFilter === 'todas' || postFilter === 'pais' ? paises : '')
+      + (postFilter === 'est' ? `<p class="hint">Postales de los viajes largos de antes de la app. El recorrido y las fechas son aproximados (≈).</p>` : '')
+      + (L.length ? `<div class="post-grid">${L.slice(0, postMax).map(p => `<div class="postal ${p.kind}${p.est ? ' est' : ''}">
+          ${p.img ? `<div class="post-img" style="background-image:url('${esc(p.img)}')"></div>` : `<div class="post-img none">${p.kind === 'pais' ? FLAG[p.c] || '🏳' : p.kind === 'provincia' ? '🗺' : p.kind === 'sitio' ? '🏰' : '🏘'}</div>`}
+          <div class="post-stamp"><span>${p.est ? '≈ ' + new Date(p.first).toLocaleDateString('es-ES', { month: 'short' }) : new Date(p.first).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</span><small>${new Date(p.first).getFullYear()}</small></div>
+          <div class="post-body"><span class="post-kind">${FLAG[p.c] && p.c !== 'es' ? FLAG[p.c] + ' ' : ''}${kindName(p)}${p.prov && p.kind !== 'provincia' && p.kind !== 'pais' ? ' · ' + esc(p.prov) : ''}</span>
+          <b>${esc(p.name)}</b>${p.est && p.via ? `<span class="post-via">Viaje de antes de la app · ${esc(p.via)}</span>` : ''}
           <p>${p.fact ? esc(p.fact) : p.fact === undefined ? '<i>Buscando un dato curioso…</i>' : '<i>Sin dato curioso por ahora.</i>'}</p>
           <span class="tiny">${p.n === 1 ? 'Una visita' : p.n + ' visitas'}${p.wiki ? ` · <a target="_blank" rel="noopener" href="https://es.wikipedia.org/wiki/${encodeURIComponent(p.wiki)}">Wikipedia</a>` : ''}</span></div></div>`).join('')}</div>`
+        + (L.length > postMax ? `<button class="link" data-pmore>Ver más (quedan ${L.length - postMax})</button>` : '')
         : `<p class="hint">${P.length ? 'Ninguna de este tipo todavía.' : 'Al terminar cada recorrido se mira por qué pueblos y provincias has pasado y te llega su postal con un dato curioso (necesita internet un momento).'}</p>`);
   }
 
@@ -312,6 +408,8 @@
       ['📮', 'Primera postal', 'Consigue tu primera postal', P.length > 0],
       ['🏘', 'De pueblo en pueblo', 'Pasa por 10 pueblos distintos', P.filter(p => p.kind === 'pueblo').length >= 10],
       ['🏛', 'Tres provincias', 'Pisa 3 provincias distintas', P.filter(p => p.kind === 'provincia').length >= 3],
+      ['🌍', 'Pasaporte', 'Pisa otro país con la Voyager', P.filter(p => p.kind === 'pais').length >= 2],
+      ['🛂', 'Tres banderas', 'Pisa 3 países con la Voyager', P.filter(p => p.kind === 'pais').length >= 3],
       ['🏰', 'Turista de carretera', 'Pasa junto a 5 sitios de interés', P.filter(p => p.kind === 'sitio').length >= 5],
       ['🛣', 'Libro de ruta', 'Recorre 5 carreteras distintas fuera de la ciudad', roads.size >= 5],
       ['📸', 'Ojo de halcón', 'Pega tu primera pegatina en el álbum', A.length > 0],
@@ -364,6 +462,7 @@
       ${row('Viajes', diary.length || null)}
       ${row('Consumo medio', K > 20 ? f1(L / K * 100) + ' L/100' : null)}
       ${row('Nota media (últimos viajes)', notes.length ? f1(notes.reduce((s, x) => s + x.s, 0) / notes.length) : null)}
+      ${row('Países', P.some(p => p.kind === 'pais') ? P.filter(p => p.kind === 'pais').map(p => (FLAG[p.c] || '') + ' ' + esc(p.name)).join(' · ') : null)}
       ${row('Provincias · pueblos · sitios', P.length ? `${P.filter(p => p.kind === 'provincia').length} · ${P.filter(p => p.kind === 'pueblo').length} · ${P.filter(p => p.kind === 'sitio').length}` : null)}
       ${row('Pegatinas del álbum', (d.album || []).length ? new Set(d.album.map(x => x.k)).size + ' de ' + Object.keys(KINDS).length : null)}
       ${row('ITV hasta', d.car && d.car.itvDue ? fday(new Date(d.car.itvDue + 'T12:00').getTime()) : null)}</div>`;
@@ -397,7 +496,7 @@
     const Ls = [];
     (d.album || []).filter(x => x.lat != null).forEach(x => { const K = KINDS[x.k]; if (!K) return; pts.push([x.lat, x.lon]);
       Ls.push(L.marker([x.lat, x.lon], { icon: icon(K.e, 'r' + K.r) }).bindPopup(`<b>${esc(K.n)}</b><br>${fwhen(x.t)}<br><a href="video.html?at=${x.t}">🎬 Dashcam</a>`)); });
-    Object.values(d.places || {}).filter(p => p.kind !== 'provincia' && p.lat != null).forEach(p => { pts.push([p.lat, p.lon]);
+    Object.values(d.places || {}).filter(p => p.kind !== 'provincia' && p.kind !== 'pais' && p.lat != null).forEach(p => { pts.push([p.lat, p.lon]);
       Ls.push(L.marker([p.lat, p.lon], { icon: icon(p.kind === 'sitio' ? '🏰' : '📮', 'post') }).bindPopup(`<b>${esc(p.name)}</b><br>${p.fact ? esc(p.fact) : ''}`)); });
     (fotosCache || []).filter(f => f.kind !== 'curio' && f.lat != null).forEach(f => { pts.push([f.lat, f.lon]);
       Ls.push(L.marker([f.lat, f.lon], { icon: icon(f.kind === 'atardecer' ? '🌅' : '🌄', 'foto') }).bindPopup(`<img data-foto="${f.id}" style="width:200px;border-radius:8px" alt=""><br>${fwhen(f.t)}`)
@@ -421,7 +520,8 @@
       const o = $('#albOpen'); if (o && o.scrollIntoView) o.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    const pf = cl('[data-pf]'); if (pf) { postFilter = pf.dataset.pf; renderPost(D()); return; }
+    const pf = cl('[data-pf]'); if (pf) { postFilter = pf.dataset.pf; postMax = 60; renderPost(D()); return; }
+    if (cl('[data-pmore]')) { postMax += 60; renderPost(D()); return; }
     if (cl('[data-albclose]') || e.target.id === 'albView') { closeView(); return; }
     const v = cl('[data-albview]'); if (v && v.tagName === 'IMG') { viewFoto(v.dataset.albview); return; }
     const ok = cl('[data-albok]'); if (ok) {
