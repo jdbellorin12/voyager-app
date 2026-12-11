@@ -205,6 +205,7 @@
         if (!navigator.onLine) return;
         const p = o.pts[g.i], prev = g.i ? o.pts[g.i - 1] : null;
         try { await geoPt(g, p, prev, true); } catch { return; }
+        { const a = g.at[g.at.length - 1]; if ((o.skip || []).includes(a[3])) a[3] = null; }   // ciudades por las que se pasó de largo
         postOf(d, { id, start: p[2] }, g.at[g.at.length - 1], g.cn, o.name);
         g.i++; await sleep(1100);
         if (g.i % 10 === 0) { save(); render(); }
