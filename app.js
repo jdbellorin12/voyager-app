@@ -1426,8 +1426,11 @@
     db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
     (data.album || []).forEach(x => { if (x.chk) { const m = db.album.find(y => y.id === x.id); if (m) m.chk = 1; } });   // v56: pegatinas ya comprobadas
     if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { const m = db.places[k];
-      if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img }); } } }
-    if (data.tripGeo) db.tripGeo = Object.assign({}, data.tripGeo, db.tripGeo || {});
+      if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img });
+        if (p.c && !m.c) m.c = p.c; if (m.est && p.est === undefined && p.first <= m.first) { delete m.est; delete m.via; } } } }   // v57: país y «viaje de antes»
+    if (data.tripGeo) { const mine = db.tripGeo || {}; db.tripGeo = Object.assign({}, data.tripGeo, mine);
+      // v57: de los viajes de antes se queda la copia más avanzada (la que miró más puntos)
+      for (const [k, g] of Object.entries(data.tripGeo)) if (/^old:/.test(k) && mine[k] && (g.done || (g.i || 0) > (mine[k].i || 0)) && !mine[k].done) db.tripGeo[k] = g; }
     if (data.memo) { db.memo = db.memo || {}; for (const [k, m] of Object.entries(data.memo)) if (!db.memo[k] || (m.t || 0) > (db.memo[k].t || 0)) db.memo[k] = m; }
     if (data.awards) { db.awards = db.awards || {}; for (const [k, t] of Object.entries(data.awards)) db.awards[k] = Math.min(db.awards[k] || Infinity, t); }
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
@@ -1469,6 +1472,14 @@
   const syncOn = () => !!(syncCfg.repo && syncCfg.token);
   const apiUrl = () => `https://api.github.com/repos/${syncCfg.repo}/contents/voyager.json`;
   const ghHeaders = () => ({ Authorization: 'Bearer ' + syncCfg.token, Accept: 'application/vnd.github+json' });
+  // v57: otros archivos del repositorio privado (p. ej. viajes_antiguos.json con los viajes largos de antes de la app)
+  window.VoyagerPriv = { on: syncOn, file: async name => {
+    if (!syncOn() || !navigator.onLine) return null;
+    const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${encodeURIComponent(name)}?t=${Date.now()}`, { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) return { missing: true };
+    if (!r.ok) throw new Error('GitHub respondió ' + r.status);
+    return JSON.parse(b64dec((await r.json()).content));
+  } };
   function setSyncState(msg) { syncState = msg; const el = $('#syncState'); if (el) el.textContent = msg; }
 
   async function pullRemote() {
