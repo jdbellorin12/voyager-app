@@ -234,7 +234,9 @@ const OBD = (() => {
     // v55 (11/12/2026): el adaptador dice que, cuando por fin contesta, el coche habla «ISO 9141» (protocolo 3),
     // y Car Scanner conecta mucho más rápido con el mismo adaptador. Formas nuevas para probar y aprender:
     { id: 'auto3', label: 'automático empezando por ISO 9141', cmds: ['ATSPA3'] },
-    { id: 'kwp4-z', label: 'KWP lento reiniciando el adaptador', cmds: ['ATSP4', 'ATKW0'], reset: true },
+    // Igual que Car Scanner (sus ajustes, 11/12): reinicia el adaptador (ATZ y un respiro), KWP lento SIN quitar
+    // la comprobación de palabras clave (nosotros siempre mandábamos ATKW0), espera de respuesta 96 (0,6 s).
+    { id: 'kwp4-z', label: 'KWP lento como Car Scanner', cmds: ['ATSP4', 'ATST96'], reset: true },
   ];
   const KEEP = id => /^(kwp|iso$|auto3$)/.test(id);   // formas que se recuerdan para la próxima vez
   const SAVED = 'voyager.obdProto';
@@ -302,12 +304,12 @@ const OBD = (() => {
     { id: 's5', form: 'kwp4-st', pause: 5000, label: 'espera larga, 5 s' },
     { id: 'i3', form: 'iso', pause: 2500, label: 'ISO 9141, 2,5 s' },
     { id: 'a3', form: 'auto3', pause: 2500, label: 'automático desde ISO 9141' },
-    { id: 'z4', form: 'kwp4-z', pause: 1500, label: 'reiniciando el adaptador' },
+    { id: 'z4', form: 'kwp4-z', pause: 1500, label: 'como Car Scanner', prior: 0.5 },
   ];
   const salStats = () => { try { return JSON.parse(localStorage.getItem(SAL)) || (hint && hint.sal) || {}; } catch { return {}; } };
   // v55: una forma nueva vale 0,25 al principio: se prueba antes que las de siempre (~1 de cada 10), y si falla
   // dos veces seguidas vuelve a la cola. Si acierta, se queda la primera.
-  const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 0.5) / (x.n + 2); };
+  const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 0.5 + (v.prior || 0)) / (x.n + 2); };   // «como Car Scanner» va la primera
   async function slowTries(first, maxN = 7) {
     const st = salStats();
     if (first && first.id === 'kwp4-st' && !Object.keys(st).length) st.s25 = { n: 1, ok: 1 };   // sin datos: lo último que funcionó
@@ -317,7 +319,7 @@ const OBD = (() => {
       emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
       if (i) await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(lastR) ? v.pause : 800);   // silencio para que el coche acepte otro saludo
       if (t !== prev || t.reset) {
-        if (t.reset) { try { await send('ATZ', 6000); } catch {} }
+        if (t.reset) { try { await send('ATZ', 6000); } catch {} await sleep(1000); }
         for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t;
       }
       let r = '';
