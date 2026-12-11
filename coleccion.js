@@ -182,7 +182,7 @@
   // Y colecciones de países también». Los recorridos son ESTIMADOS (rutas por carretera entre las paradas que contó) y
   // viven solo en el repositorio privado (viajes_antiguos.json), nunca en el código. Se miran una vez, poco a poco
   // (un punto cada ~8 km, uno por segundo), y se puede cerrar la app a medias: sigue donde lo dejó.
-  const OLD = 'voyager.oldTrips';
+  const OLD = 'voyager.oldTrips2';   // v59: nombre nuevo para leer ya las fechas corregidas
   async function oldTrips(d) {
     let f = lsGet(OLD, null);
     if (!f || NOW() - (f.at || 0) > 86400000) {
@@ -192,6 +192,8 @@
     for (const o of (f && f.trips) || []) {
       const id = 'old:' + o.id, G = d.tripGeo = d.tripGeo || {};
       const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2] };
+      // v59: si las fechas del archivo cambiaron (Jesús las sacó de su calendario), se corrigen las postales ya hechas
+      if ((g.rev || 1) !== (o.rev || 1)) { redate(d, o, g); g.rev = o.rev || 1; save(); }
       if (g.done) continue;
       while (g.i < o.pts.length) {
         if (!navigator.onLine) return;
@@ -217,6 +219,14 @@
     for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; n += o.pts.length; i += g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length); if (!g.done) all = false; }
     if (all) return '';
     return `<p class="hint">⏳ Repasando los viajes de antes de la app: ${Math.round(i / n * 100)} % (${i} de ${n} puntos). Deja la app abierta y con internet unos minutos; las postales y los países van saliendo solos.</p>`;
+  }
+  function redate(d, o, g) {
+    g.start = o.pts[0][2]; g.when = o.when;
+    for (const p of Object.values(d.places || {})) {
+      if (!p.est || p.via !== o.name || p.lat == null) continue;
+      const b = o.pts.reduce((m, q) => km(q, [p.lat, p.lon]) < km(m, [p.lat, p.lon]) ? q : m, o.pts[0]);
+      p.first = b[2]; if (p.last && p.n === 1) p.last = b[2];
+    }
   }
   // Las postales que ya había son todas de viajes por España (la app empezó en Ávila): España cuenta desde el primero
   function spain(d) {
