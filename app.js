@@ -1425,7 +1425,7 @@
     // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
     db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
     (data.album || []).forEach(x => { if (x.chk) { const m = db.album.find(y => y.id === x.id); if (m) m.chk = 1; } });   // v56: pegatinas ya comprobadas
-    if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { const m = db.places[k];
+    if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { if (gone.has('place:' + k)) { delete db.places[k]; continue; } const m = db.places[k];
       if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img });
         if (p.c && !m.c) m.c = p.c; if (m.est && p.est === undefined && p.first <= m.first) { delete m.est; delete m.via; } } } }   // v57: país y «viaje de antes»
     if (data.tripGeo) { const mine = db.tripGeo || {}; db.tripGeo = Object.assign({}, data.tripGeo, mine);

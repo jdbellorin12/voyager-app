@@ -182,7 +182,7 @@
   // Y colecciones de países también». Los recorridos son ESTIMADOS (rutas por carretera entre las paradas que contó) y
   // viven solo en el repositorio privado (viajes_antiguos.json), nunca en el código. Se miran una vez, poco a poco
   // (un punto cada ~8 km, uno por segundo), y se puede cerrar la app a medias: sigue donde lo dejó.
-  const OLD = 'voyager.oldTrips';
+  const OLD = 'voyager.oldTrips2';   // v59: nombre nuevo para leer ya las fechas corregidas
   async function oldTrips(d) {
     let f = lsGet(OLD, null);
     if (!f || NOW() - (f.at || 0) > 86400000) {
@@ -191,12 +191,21 @@
     }
     for (const o of (f && f.trips) || []) {
       const id = 'old:' + o.id, G = d.tripGeo = d.tripGeo || {};
-      const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2] };
-      if (g.done) continue;
+      // v59: si el recorrido entero cambió (Oporto 2025 salió de Las Navas y durmió en Vagos), se rehace desde cero
+      // y se quitan las postales que solo venían del recorrido viejo
+      if (G[id] && (G[id].geo || 1) !== (o.geo || 1)) {
+        for (const [k, p] of Object.entries(d.places || {})) if (p.est && (p.via === o.name || p.via === G[id].name) && (p.n || 0) <= 1) { delete d.places[k]; d.deleted = [...(d.deleted || []), 'place:' + k].slice(-500); }
+        delete G[id]; save();
+      }
+      const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2], geo: o.geo || 1, rev: o.rev || 1 };
+      // v59: si las fechas del archivo cambiaron (Jesús las sacó de su calendario), se corrigen las postales ya hechas
+      if ((g.rev || 1) !== (o.rev || 1)) { redate(d, o, g); g.rev = o.rev || 1; save(); }
+      if (g.done) { if (!(await visits(d, o, g, id))) return; continue; }
       while (g.i < o.pts.length) {
         if (!navigator.onLine) return;
         const p = o.pts[g.i], prev = g.i ? o.pts[g.i - 1] : null;
         try { await geoPt(g, p, prev, true); } catch { return; }
+        { const a = g.at[g.at.length - 1]; if ((o.skip || []).includes(a[3])) a[3] = null; }   // ciudades por las que se pasó de largo
         postOf(d, { id, start: p[2] }, g.at[g.at.length - 1], g.cn, o.name);
         g.i++; await sleep(1100);
         if (g.i % 10 === 0) { save(); render(); }
@@ -207,16 +216,38 @@
         await sleep(400);
       }
       await sitios(d, { id, start: g.start }, g, o.name, 6);
+      if (!(await visits(d, o, g, id))) return;
       g.done = 1; save(); render();
     }
+  }
+  // v59: sitios que visitó a pie o en excursión dentro del viaje (Jesús mandó su plan de Lisboa: Sintra, Belém…)
+  async function visits(d, o, g, id) {
+    const V = o.visits || [];
+    while ((g.vi || 0) < V.length) {
+      if (!navigator.onLine) return false;
+      const [name, lat, lon, t] = V[g.vi || 0];
+      try { await geoPt(g, [lat, lon, t], null, true); } catch { return false; }
+      postOf(d, { id, start: t }, g.at[g.at.length - 1], g.cn, o.name);
+      await sitiosEn(d, { id, start: t }, lat, lon, 400, 2, g, o.name, name);
+      g.vi = (g.vi || 0) + 1; save(); render(); await sleep(1100);
+    }
+    return true;
   }
   // v58: cuánto falta del repaso de los viajes de antes (Jesús 11/12: «sale el apartado países, pero con 0 países»)
   function oldProgress(d) {
     const f = lsGet(OLD, null); if (!f || !f.trips || !f.trips.length) return '';
     let n = 0, i = 0, all = true;
-    for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; n += o.pts.length; i += g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length); if (!g.done) all = false; }
+    for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; const nv = (o.visits || []).length; n += o.pts.length + nv; i += (g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length)) + Math.min(g.vi || 0, nv); if (!g.done || (g.vi || 0) < nv) all = false; }
     if (all) return '';
     return `<p class="hint">⏳ Repasando los viajes de antes de la app: ${Math.round(i / n * 100)} % (${i} de ${n} puntos). Deja la app abierta y con internet unos minutos; las postales y los países van saliendo solos.</p>`;
+  }
+  function redate(d, o, g) {
+    g.start = o.pts[0][2]; g.when = o.when;
+    for (const p of Object.values(d.places || {})) {
+      if (!p.est || p.via !== o.name || p.lat == null) continue;
+      const b = o.pts.reduce((m, q) => km(q, [p.lat, p.lon]) < km(m, [p.lat, p.lon]) ? q : m, o.pts[0]);
+      p.first = b[2]; if (p.last && p.n === 1) p.last = b[2];
+    }
   }
   // Las postales que ya había son todas de viajes por España (la app empezó en Ávila): España cuenta desde el primero
   function spain(d) {
