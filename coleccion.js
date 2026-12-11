@@ -199,7 +199,7 @@
         try { await geoPt(g, p, prev, true); } catch { return; }
         postOf(d, { id, start: p[2] }, g.at[g.at.length - 1], g.cn, o.name);
         g.i++; await sleep(1100);
-        if (g.i % 10 === 0) save();
+        if (g.i % 10 === 0) { save(); render(); }
       }
       // En las paradas (las ciudades donde estuvo) se buscan también sus sitios de interés
       for (const [name, lat, lon, t] of o.stops || []) {
@@ -209,6 +209,14 @@
       await sitios(d, { id, start: g.start }, g, o.name, 6);
       g.done = 1; save(); render();
     }
+  }
+  // v58: cuánto falta del repaso de los viajes de antes (Jesús 11/12: «sale el apartado países, pero con 0 países»)
+  function oldProgress(d) {
+    const f = lsGet(OLD, null); if (!f || !f.trips || !f.trips.length) return '';
+    let n = 0, i = 0, all = true;
+    for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; n += o.pts.length; i += g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length); if (!g.done) all = false; }
+    if (all) return '';
+    return `<p class="hint">⏳ Repasando los viajes de antes de la app: ${Math.round(i / n * 100)} % (${i} de ${n} puntos). Deja la app abierta y con internet unos minutos; las postales y los países van saliendo solos.</p>`;
   }
   // Las postales que ya había son todas de viajes por España (la app empezó en Ávila): España cuenta desde el primero
   function spain(d) {
@@ -367,6 +375,7 @@
   }
   function renderPost(d) {
     const box = $('#colPost'); if (!box) return;
+    spain(d);
     const P = Object.values(d.places || {}), n = k => P.filter(p => p.kind === k).length;
     const F = { todas: 'Todas', pais: `Países (${n('pais')})`, provincia: `Provincias (${n('provincia')})`, pueblo: `Pueblos y ciudades (${n('pueblo')})`, sitio: `Sitios (${n('sitio')})`,
       ...(P.some(p => p.est) ? { est: `Viajes de antes (${P.filter(p => p.est).length})` } : {}) };
@@ -378,6 +387,7 @@
       ${miss.map(c => `<div class="pais locked"><span class="pais-f">${FLAG[c]}</span><b>${NAMES[c]}</b><span class="tiny">Por descubrir</span></div>`).join('')}</div>` : '';
     const L = P.filter(p => postFilter === 'todas' || (postFilter === 'est' ? p.est : p.kind === postFilter)).sort((a, b) => b.first - a.first);
     box.innerHTML = `<div class="deseg post-f">${Object.entries(F).map(([k, l]) => `<button data-pf="${k}" class="${postFilter === k ? 'a' : ''}">${l}</button>`).join('')}</div>`
+      + oldProgress(d)
       + (postFilter === 'todas' || postFilter === 'pais' ? paises : '')
       + (postFilter === 'est' ? `<p class="hint">Postales de los viajes largos de antes de la app. El recorrido y las fechas son aproximados (≈).</p>` : '')
       + (L.length ? `<div class="post-grid">${L.slice(0, postMax).map(p => `<div class="postal ${p.kind}${p.est ? ' est' : ''}">
