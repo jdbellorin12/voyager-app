@@ -270,7 +270,7 @@ function startMotion() {
     DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') goO(); }).catch(() => {});
   else goO();
 }
-document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#dashOpen, #tripStart, #dTrip')) startMotion(); }, true);
+// v55: el permiso de movimiento lo pide INICIALIZAR (ui.js), no al abrir el salpicadero
 
 // ---------------------------------------------------------------- Tipo de vía (OpenStreetMap)
 // Pregunta como mucho cada 15 s y solo si te has movido más de 80 m. Cambia de escenario cuando

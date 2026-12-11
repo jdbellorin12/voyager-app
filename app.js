@@ -705,20 +705,22 @@
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {}
   }
   document.addEventListener('visibilitychange', () => { if (!$('#dash').hidden) keepAwake(); });
+  let earGranted = false;   // v55: el micrófono ya tuvo permiso en esta apertura de la app
   function openDash() {
     $('#dash').hidden = false; document.body.classList.add('dash-on');
     keepAwake(); startGps();
     if (!trip) startTrip(true);   // al abrir el salpicadero el recorrido empieza solo
     renderDash(); applyNight();
-    // el micrófono para el intermitente se enciende solo (este toque sirve de permiso al navegador)
-    const T = window.VoyagerTurn; if (T && T.earWanted()) T.earStart().then(renderDash);
+    // v55: ya no se enciende el micrófono solo al abrir (pedía permiso sin avisar): lo hace INICIALIZAR.
+    // Si ya tenía permiso de antes en esta apertura (volver de Datos), se reanuda sin preguntar.
+    const T = window.VoyagerTurn; if (T && T.earWanted() && earGranted) T.earStart().then(renderDash);
   }
   function closeDash() {
     if (trip && trip.auto && !tripMoved(trip)) stopTrip();   // abierto y cerrado sin moverse: no era un viaje
     $('#dash').hidden = true; document.body.classList.remove('dash-on');
     try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
     if (!trip) stopGps();
-    if (window.VoyagerTurn) window.VoyagerTurn.earStop();
+    if (window.VoyagerTurn) { if (window.VoyagerTurn.ear().on) earGranted = true; window.VoyagerTurn.earStop(); }
     window.dispatchEvent(new Event('voyager-dash-close'));
     applyNight();
   }

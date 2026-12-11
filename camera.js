@@ -71,9 +71,10 @@
     if (b) { b.textContent = !Cam.on ? '📷' : w === 2 ? '📷 👁' : '📷 ✓'; b.classList.toggle('on', Cam.on); b.title = Cam.err || 'Cámara: apagada → oculta → a la vista'; }
     if (box) box.hidden = !(Cam.on && w === 2);
   }
-  // Se vuelve a encender sola al abrir el salpicadero si la dejaste encendida (iOS pide el permiso al tocar)
-  window.addEventListener('voyager-tab', e => { if (e.detail === 'conducir' && want() && !Cam.on) start(); else if (e.detail !== 'conducir' && Cam.on) stop(); });
-  document.addEventListener('pointerdown', () => { if (want() && !Cam.on && !$('#dash').hidden && !Cam.err) start(); }, true);
+  // v55: ya no se enciende sola al abrir ni con el primer toque (pedía permisos sin avisar): la enciende
+  // INICIALIZAR o el botón 📷. Al salir del salpicadero se apaga; al volver se enciende si ya estaba dada.
+  let camGranted = false;
+  window.addEventListener('voyager-tab', e => { if (e.detail === 'conducir' && want() && !Cam.on && camGranted) start(); else if (e.detail !== 'conducir' && Cam.on) { camGranted = true; stop(); } });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Cam.on && Cam.video && Cam.video.paused) Cam.video.play().catch(() => {}); });
 
   // ---------------------------------------------------------------- Mirar

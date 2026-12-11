@@ -559,3 +559,19 @@ body.replaying .tabs, body.replaying header.top { display: none; }
 .rp-bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.7)); }
 .rp-bar input { width: 100%; } .rp-bar .row { gap: 8px; flex-wrap: wrap; }
 .rp-bar button, .rp-bar .button { background: rgba(0,0,0,.5); color: #fff; border-color: rgba(255,255,255,.3); text-decoration: none; }
+
+/* v55: INICIALIZAR (un paso cada toque) */
+#dPerm.dperm { top: auto; bottom: 46px; cursor: pointer; font-weight: 700; letter-spacing: .06em; background: #3a73f0; border-color: #3a73f0; padding: 12px 22px; font-size: 15px; box-shadow: 0 6px 18px #0007; }
+.initdlg { max-width: 420px; width: calc(100% - 32px); border-radius: 18px; border: 1px solid #ffffff22; background: #1d1f24; color: #fff; padding: 18px 18px 14px; }
+.initdlg::backdrop { background: #000a; }
+.initdlg h3 { margin: 0 0 10px; }
+.initsteps { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; font-size: 16px; }
+.initsteps li { opacity: .75; }
+.initsteps li b { display: inline-block; width: 1.6em; }
+.initsteps li.ok { opacity: 1; color: #7ddc8a; }
+.initsteps li.busy { opacity: 1; color: #ffd27a; }
+.initsteps li.next { opacity: 1; font-weight: 700; }
+.initobd { font-size: 13px; color: #ffd27a; margin: 0 0 8px; }
+.initwhy { font-size: 14px; color: #c9ccd3; margin: 0 0 12px; }
+.initdlg .initgo { width: 100%; min-height: 54px; font-size: 18px; border-radius: 14px; margin-bottom: 8px; }
+.initdlg .initno { width: 100%; min-height: 40px; background: transparent; border: 1px solid #ffffff33; color: #c9ccd3; border-radius: 12px; }
