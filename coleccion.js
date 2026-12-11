@@ -194,7 +194,7 @@
       const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2] };
       // v59: si las fechas del archivo cambiaron (Jesús las sacó de su calendario), se corrigen las postales ya hechas
       if ((g.rev || 1) !== (o.rev || 1)) { redate(d, o, g); g.rev = o.rev || 1; save(); }
-      if (g.done) continue;
+      if (g.done) { if (!(await visits(d, o, g, id))) return; continue; }
       while (g.i < o.pts.length) {
         if (!navigator.onLine) return;
         const p = o.pts[g.i], prev = g.i ? o.pts[g.i - 1] : null;
@@ -209,14 +209,28 @@
         await sleep(400);
       }
       await sitios(d, { id, start: g.start }, g, o.name, 6);
+      if (!(await visits(d, o, g, id))) return;
       g.done = 1; save(); render();
     }
+  }
+  // v59: sitios que visitó a pie o en excursión dentro del viaje (Jesús mandó su plan de Lisboa: Sintra, Belém…)
+  async function visits(d, o, g, id) {
+    const V = o.visits || [];
+    while ((g.vi || 0) < V.length) {
+      if (!navigator.onLine) return false;
+      const [name, lat, lon, t] = V[g.vi || 0];
+      try { await geoPt(g, [lat, lon, t], null, true); } catch { return false; }
+      postOf(d, { id, start: t }, g.at[g.at.length - 1], g.cn, o.name);
+      await sitiosEn(d, { id, start: t }, lat, lon, 400, 2, g, o.name, name);
+      g.vi = (g.vi || 0) + 1; save(); render(); await sleep(1100);
+    }
+    return true;
   }
   // v58: cuánto falta del repaso de los viajes de antes (Jesús 11/12: «sale el apartado países, pero con 0 países»)
   function oldProgress(d) {
     const f = lsGet(OLD, null); if (!f || !f.trips || !f.trips.length) return '';
     let n = 0, i = 0, all = true;
-    for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; n += o.pts.length; i += g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length); if (!g.done) all = false; }
+    for (const o of f.trips) { const g = (d.tripGeo || {})['old:' + o.id] || {}; const nv = (o.visits || []).length; n += o.pts.length + nv; i += (g.done ? o.pts.length : Math.min(g.i || 0, o.pts.length)) + Math.min(g.vi || 0, nv); if (!g.done || (g.vi || 0) < nv) all = false; }
     if (all) return '';
     return `<p class="hint">⏳ Repasando los viajes de antes de la app: ${Math.round(i / n * 100)} % (${i} de ${n} puntos). Deja la app abierta y con internet unos minutos; las postales y los países van saliendo solos.</p>`;
   }
