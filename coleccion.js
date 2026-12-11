@@ -39,7 +39,22 @@
   const RAR = ['Común', 'Poco común', 'Rara', 'Legendaria'];
 
   // ---------------------------------------------------------------- Guardar avistamientos mientras conduces
+  // v56 (Jesús 11/12: salieron un gato y 4 trenes que no había visto; «prefiero que no salga nada a que salgan
+  // fantasmas»). Ahora una pegatina solo se pega si:
+  //  · la cámara lo ve en 3 imágenes en 4 s, con una seguridad media alta (70 %; 80 % para lo raro: trenes, aviones…),
+  //  · y se pudo hacer la foto (sin foto no se puede comprobar, así que no cuenta).
+  // Cada «No era» que marcas sube la exigencia para esa cosa; cada «Sí era» la baja un poco.
+  // La foto lleva un recuadro amarillo en lo que la cámara creyó ver, y se guardan hasta 4 imágenes seguidas.
   const seen = {}, lastSave = {};
+  const RARE = /^(train|airplane|boat|bear|elephant|zebra|giraffe)$/;
+  function need(d, k) {
+    const f = (d.car && d.car.albFix && d.car.albFix[k]) || [0, 0], base = RARE.test(k) ? 0.8 : 0.7;
+    return Math.max(base - 0.05, Math.min(0.92, base + f[1] * 0.05 - f[0] * 0.02));
+  }
+  function fix(d, k, ok) {
+    d.car = d.car || {}; const F = d.car.albFix = d.car.albFix || {}, f = F[k] = F[k] || [0, 0]; f[ok ? 0 : 1]++;
+  }
+  const devName = () => /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'otro aparato';
   function tip(txt) {
     const el = $('#dCamTip'); if (!el) return;
     el.textContent = txt; el.hidden = false; clearTimeout(tip.to); tip.to = setTimeout(() => { el.hidden = true; }, 7000);
@@ -47,22 +62,27 @@
   window.addEventListener('voyager-cam', async e => {
     const s = e.detail, A = window.VoyagerApp, tr = A && A.trip(); if (!s || !s.curio || !tr) return;
     const d = D(); if (!d) return;
+    const done = new Set();
     for (const c of s.curio) {
-      const K = KINDS[c.c]; if (!K) continue;
-      // Tiene que verse en 2 imágenes en 3 s (para no guardar fallos sueltos) y una vez cada 90 s como mucho
-      const h = seen[c.c] = (seen[c.c] || []).filter(t => NOW() - t < 3000); h.push(NOW());
-      if (h.length < 2 || NOW() - (lastSave[c.c] || 0) < 90000) continue;
+      const K = KINDS[c.c]; if (!K || done.has(c.c)) continue; done.add(c.c);
+      if (NOW() - (lastSave[c.c] || 0) < 90000) continue;   // una vez cada 90 s como mucho
+      const h = seen[c.c] = (seen[c.c] || []).filter(x => NOW() - x.t < 4000);
+      h.push({ t: NOW(), sc: c.sc, img: window.VoyagerCam && window.VoyagerCam.snap(c.bb, 320, true) });
+      if (h.length > 4) h.shift();
+      const avg = h.reduce((a, x) => a + x.sc, 0) / h.length, pics = h.filter(x => x.img);
+      if (h.length < 3 || avg < need(d, c.c) || !pics.length) continue;
       const album = d.album = d.album || [];
       if (album.filter(x => x.trip === tr.start).length >= 30) return;
-      lastSave[c.c] = NOW();
+      lastSave[c.c] = NOW(); seen[c.c] = [];
       const g = A.gps(), first = !album.some(x => x.k === c.c);
-      const it = { id: 'a' + NOW(), k: c.c, t: NOW(), trip: tr.start, sc: Math.round(c.sc * 100), lat: g ? +g.lat.toFixed(5) : null, lon: g ? +g.lon.toFixed(5) : null };
-      const img = window.VoyagerCam && window.VoyagerCam.snap(c.bb, 320);
-      if (img && window.VoyagerFotos && await window.VoyagerFotos.add({ id: it.id, kind: 'curio', k: c.c, t: it.t, trip: tr.start, lat: it.lat, lon: it.lon, img })) it.foto = 1;
+      const best = pics.slice().sort((x, y) => y.sc - x.sc)[0];
+      const it = { id: 'a' + NOW(), k: c.c, t: NOW(), trip: tr.start, sc: Math.round(avg * 100), n: h.length, dev: devName(), lat: g ? +g.lat.toFixed(5) : null, lon: g ? +g.lon.toFixed(5) : null };
+      if (!(window.VoyagerFotos && await window.VoyagerFotos.add({ id: it.id, kind: 'curio', k: c.c, t: it.t, trip: tr.start, lat: it.lat, lon: it.lon, img: best.img, seq: pics.map(x => x.img) }))) continue;
+      it.foto = 1;
       album.push(it); if (album.length > 800) album.splice(0, album.length - 800);
       (tr.marks = tr.marks || []).push({ t: it.t, k: 'album', what: K.n });
       save();
-      tip(`${K.e} ${first ? '¡Nueva en el álbum!' : 'Al álbum'}: ${K.n.toLowerCase()} (${RAR[K.r].toLowerCase()})`);
+      tip(`${K.e} ${first ? '¡Nueva en el álbum!' : 'Al álbum'}: ${K.n.toLowerCase()} (${RAR[K.r].toLowerCase()}). Compruébala en Colección.`);
     }
   });
 
@@ -217,17 +237,42 @@
     let html = `<p class="hint" style="margin-top:0">${got} de ${ks.length} pegatinas · ${A.length} ${A.length === 1 ? 'avistamiento' : 'avistamientos'}. La cámara las pega sola cuando conduces con ella encendida.</p>
       <div class="alb-grid">${ks.map(k => { const K = KINDS[k], L = by[k];
         return `<button class="alb-st r${K.r}${L ? '' : ' locked'}${albumOpen === k ? ' sel' : ''}" data-alb="${k}"><span class="alb-e">${L ? K.e : '?'}</span>
-          <b>${L ? esc(K.n) : '???'}</b><span class="alb-r">${RAR[K.r]}</span>${L ? `<span class="alb-n">×${L.length}</span>` : ''}</button>`; }).join('')}</div>`;
+          <b>${L ? esc(K.n) : '???'}</b><span class="alb-r">${RAR[K.r]}</span>${L ? `<span class="alb-n">×${L.length}</span>` : ''}${L && L.some(x => !x.chk) ? '<span class="alb-pend" title="Por comprobar">⏳</span>' : ''}</button>`; }).join('')}</div>`;
     if (albumOpen && by[albumOpen]) {
-      const K = KINDS[albumOpen], L = by[albumOpen].slice().reverse();
-      html += `<div class="alb-open"><div class="alb-head"><span class="alb-e">${K.e}</span><div><b>${esc(K.n)}</b> · <span class="alb-r r${K.r}">${RAR[K.r]}</span><div class="hint" style="margin:2px 0 0">«${esc(K.dice)}»</div></div></div>
-        ${L.map(x => `<div class="alb-it">${x.foto ? `<img data-foto="${x.id}" alt="">` : `<div class="alb-nofoto">${K.e}<small>sin foto (había gente o coches cerca)</small></div>`}
-          <div><b>${fwhen(x.t)}</b><div class="tiny">${x.sc} % seguro${(d.tripGeo || {})['t' + x.trip] ? ' · ' + esc(near(d, x)) : ''}</div>
-          <div class="row"><a class="button" href="video.html?at=${x.t}">🎬 Dashcam</a>${x.lat != null ? `<a class="button" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lon}#map=17/${x.lat}/${x.lon}">🗺 Dónde</a>` : ''}
-          <button class="link" data-albdel="${x.id}">No era eso</button></div></div></div>`).join('')}</div>`;
+      const K = KINDS[albumOpen], L = by[albumOpen].slice().reverse(), pend = L.filter(x => !x.chk).length;
+      // v56: cada avistamiento con su foto para comprobarlo: «Sí era» o «No era, quitar»
+      html += `<div class="alb-open" id="albOpen"><div class="alb-head"><span class="alb-e">${K.e}</span><div><b>${esc(K.n)}</b> · <span class="alb-r r${K.r}">${RAR[K.r]}</span><div class="hint" style="margin:2px 0 0">«${esc(K.dice)}»</div></div></div>
+        <p class="hint" style="margin:4px 0 8px">Toca la foto para verla en grande. El recuadro amarillo es lo que la cámara creyó que era ${esc(K.n.toLowerCase())}.${pend ? ` <b>${pend} por comprobar.</b>` : ''}</p>
+        ${pend > 1 ? `<div class="row" style="margin-bottom:6px"><button class="link" data-albdelall="${albumOpen}">Quitar las ${pend} sin comprobar (no he visto ninguna)</button></div>` : ''}
+        ${L.map(x => { const miss = `${K.e}<small>La foto está en el ${esc(x.dev || 'aparato que llevaba la cámara')}: ábrela allí para comprobarla.</small>`;
+          return `<div class="alb-it${x.chk ? ' ok' : ''}">${x.foto ? `<img data-foto="${x.id}" data-albview="${x.id}" data-miss="${esc(miss)}" alt="Foto del avistamiento">` : `<div class="alb-nofoto">${K.e}<small>sin foto: no se puede comprobar</small></div>`}
+          <div><b>${fwhen(x.t)}</b><div class="tiny">${x.sc} % seguro${x.n ? ` · visto ${x.n} veces seguidas` : ''}${(d.tripGeo || {})['t' + x.trip] ? ' · ' + esc(near(d, x)) : ''}</div>
+          <div class="tiny alb-chk">${x.chk ? '✓ Comprobada por ti' : '⏳ Sin comprobar'}</div>
+          <div class="row">${x.chk ? '' : `<button class="button" data-albok="${x.id}">✓ Sí era</button>`}<button class="button alb-no" data-albdel="${x.id}">✗ No era, quitar</button>
+          <a class="button" href="video.html?at=${x.t}">🎬 Dashcam</a>${x.lat != null ? `<a class="button" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lon}#map=17/${x.lat}/${x.lon}">🗺 Dónde</a>` : ''}</div></div></div>`; }).join('')}</div>`;
     } else if (albumOpen) html += `<p class="hint">Todavía no has visto ${esc(KINDS[albumOpen].n.toLowerCase())}. ${RAR[KINDS[albumOpen].r]}: ${esc(KINDS[albumOpen].dice)}</p>`;
     box.innerHTML = html;
     if (window.VoyagerFotos) window.VoyagerFotos.fill(box);
+  }
+  // v56: ver la foto en grande; si hay varias imágenes seguidas, se pasan solas como un vídeo muy corto
+  async function viewFoto(id) {
+    const d = D(), x = (d.album || []).find(y => y.id === id), K = x && KINDS[x.k];
+    const imgs = window.VoyagerFotos && await window.VoyagerFotos.seq(id); if (!imgs || !imgs.length) return;
+    let ov = $('#albView'); if (ov) ov.remove();
+    ov = document.createElement('div'); ov.id = 'albView'; ov.className = 'alb-view';
+    ov.innerHTML = `<div class="alb-view-in"><img alt="Foto del avistamiento"><div class="alb-view-txt">${K ? K.e + ' ¿Es ' + esc(K.n.toLowerCase()) + '? · ' : ''}${x ? fwhen(x.t) : ''}${imgs.length > 1 ? ` · ${imgs.length} imágenes seguidas` : ''}</div>
+      <div class="row">${x && !x.chk ? `<button class="button" data-albok="${id}">✓ Sí era</button>` : ''}<button class="button alb-no" data-albdel="${id}">✗ No era, quitar</button><button class="button" data-albclose>Cerrar</button></div></div>`;
+    document.body.appendChild(ov);
+    const im = ov.querySelector('img'); let i = 0; im.src = imgs[0];
+    if (imgs.length > 1) ov._t = setInterval(() => { if (!ov.isConnected) return clearInterval(ov._t); i = (i + 1) % imgs.length; im.src = imgs[i]; }, 600);
+  }
+  const closeView = () => { const ov = $('#albView'); if (ov) { clearInterval(ov._t); ov.remove(); } };
+  function albDel(d, ids) {
+    const g = new Set(ids); if (!g.size) return;
+    (d.album || []).filter(x => g.has(x.id)).forEach(x => fix(d, x.k, false));
+    d.album = (d.album || []).filter(x => !g.has(x.id));
+    d.deleted = [...(d.deleted || []), ...g].slice(-500); save();
+    if (window.VoyagerFotos) g.forEach(id => window.VoyagerFotos.del(id));
   }
   function near(d, x) {
     const g = d.tripGeo['t' + x.trip]; if (!g || !g.at || !g.at.length || x.lat == null) return '';
@@ -369,14 +414,28 @@
     renderMonth(d); renderCard(d); renderAlbum(d); renderPost(d); renderAwards(d); renderMap(d);
   }
   document.addEventListener('click', e => {
-    const a = e.target.closest && e.target.closest('[data-alb]'); if (a) { albumOpen = albumOpen === a.dataset.alb ? null : a.dataset.alb; renderAlbum(D()); return; }
-    const pf = e.target.closest && e.target.closest('[data-pf]'); if (pf) { postFilter = pf.dataset.pf; renderPost(D()); return; }
-    const del = e.target.closest && e.target.closest('[data-albdel]');
-    if (del && confirm('¿Quitar este avistamiento del álbum? (si la cámara se equivocó)')) {
-      const d = D(), id = del.dataset.albdel; d.album = (d.album || []).filter(x => x.id !== id);
-      (d.deleted = d.deleted || []).push(id); save();
-      if (window.VoyagerFotos) window.VoyagerFotos.del(id); render();
+    const cl = sel => e.target.closest && e.target.closest(sel);
+    const a = cl('[data-alb]'); if (a) {
+      albumOpen = albumOpen === a.dataset.alb ? null : a.dataset.alb; renderAlbum(D());
+      // v56: lo abierto sale debajo de todas las pegatinas; se baja hasta ello para que se vean las fotos
+      const o = $('#albOpen'); if (o && o.scrollIntoView) o.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
     }
+    const pf = cl('[data-pf]'); if (pf) { postFilter = pf.dataset.pf; renderPost(D()); return; }
+    if (cl('[data-albclose]') || e.target.id === 'albView') { closeView(); return; }
+    const v = cl('[data-albview]'); if (v && v.tagName === 'IMG') { viewFoto(v.dataset.albview); return; }
+    const ok = cl('[data-albok]'); if (ok) {
+      const d = D(), x = (d.album || []).find(y => y.id === ok.dataset.albok);
+      if (x && !x.chk) { x.chk = 1; fix(d, x.k, true); save(); }
+      closeView(); render(); return;
+    }
+    const del = cl('[data-albdel]');
+    if (del && confirm('¿Quitar este avistamiento del álbum? La cámara será más exigente con esto a partir de ahora.')) {
+      albDel(D(), [del.dataset.albdel]); closeView(); render(); return;
+    }
+    const all = cl('[data-albdelall]');
+    if (all) { const d = D(), k = all.dataset.albdelall, L = (d.album || []).filter(x => x.k === k && !x.chk);
+      if (L.length && confirm(`¿Quitar las ${L.length} pegatinas de ${KINDS[k].n.toLowerCase()} sin comprobar?`)) { albDel(d, L.map(x => x.id)); render(); } }
   });
   window.addEventListener('voyager-tab', e => { if (e.detail === 'coleccion') render(); });
   window.addEventListener('voyager-fotos', () => { fotosCache = null; });

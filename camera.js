@@ -128,8 +128,13 @@
           else if (/^(bicycle|motorcycle)$/.test(o.class)) { s.bikes++; objs.push({ k: 'bici', sc: o.score, bb: o.bbox, ...at(1.1 * w / Math.max(1, h), w) }); }
           else if (o.class === 'traffic light') s.lights.push({ color: lightColor(v, o.bbox), size: h / H });
           else if (o.class === 'stop sign') s.stop = true;
-          else if (CURIO.test(o.class) && o.score >= 0.55) s.curio = (s.curio || []).concat({ c: o.class, sc: o.score, bb: o.bbox });   // v53: cosas curiosas para el álbum
+          else if (CURIO.test(o.class) && o.score >= 0.6) s.curio = (s.curio || []).concat({ c: o.class, sc: o.score, bb: o.bbox });   // v53: cosas curiosas para el álbum
         }
+        // v56 (Jesús 11/12: un gato y 4 trenes que no existían): fuera las cosas curiosas demasiado pequeñas para
+        // estar seguros y los «trenes» que en realidad son un autobús, un camión o una fila de coches (la cámara los
+        // confunde: si el «tren» se monta encima de alguno de ellos, no cuenta).
+        if (s.curio) s.curio = s.curio.filter(c => c.bb[2] >= 40 && c.bb[3] >= 40
+          && !(/^(train|boat|airplane)$/.test(c.c) && found.some(o => /^(car|truck|bus)$/.test(o.class) && overlap(o.bbox, c.bb) > 0.15)));
         Cam.found = found; Cam.W = W; Cam.H = H;
         s.boxes = found.length; s.ai = true;
         // v49: de noche, coches por sus parejas de luces (pilotos rojos = va delante en tu sentido; faros = de frente)
@@ -319,15 +324,21 @@
   thCv.width = 48; thCv.height = 48;
   // ---------------------------------------------------------------- Fotos para el álbum y los recuerdos (v53)
   // Cosas que la cámara conoce y que no se ven todos los días en la carretera
+  // Cuánto se montan dos recuadros (0 nada, 1 el mismo)
+  function overlap(a, b) {
+    const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]), h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+    if (w <= 0 || h <= 0) return 0; const i = w * h; return i / (a[2] * a[3] + b[2] * b[3] - i);
+  }
   const CURIO = /^(horse|sheep|cow|dog|cat|bird|bear|elephant|zebra|giraffe|train|airplane|boat|kite)$/;
   // Foto pequeña de la imagen de ahora, SOLO si no puede salir una cara ni una matrícula legible:
   // nada de personas dentro del recorte y ningún coche cerca (grande en la imagen). Si no, no hay foto.
   const snCv = document.createElement('canvas'), snG = snCv.getContext('2d');
-  function snap(bb, size = 320) {
+  // v56: con mark = true se dibuja un recuadro amarillo alrededor de lo que la cámara creyó ver (para comprobarlo)
+  function snap(bb, size = 320, mark = false) {
     const v = Cam.video; if (!Cam.on || !v || v.readyState < 2 || !Cam.found) return null;
     const W = Cam.W || v.videoWidth, H = Cam.H || v.videoHeight;
     let x = 0, y = 0, w = W, h = H;
-    if (bb) { const m = Math.max(bb[2], bb[3]) * 1.7; w = Math.min(W, m * 1.3); h = Math.min(H, m); x = Math.max(0, Math.min(W - w, bb[0] + bb[2] / 2 - w / 2)); y = Math.max(0, Math.min(H - h, bb[1] + bb[3] / 2 - h / 2)); }
+    if (bb) { const m = Math.max(bb[2], bb[3]) * (mark ? 2.4 : 1.7); w = Math.min(W, m * 1.3); h = Math.min(H, m); x = Math.max(0, Math.min(W - w, bb[0] + bb[2] / 2 - w / 2)); y = Math.max(0, Math.min(H - h, bb[1] + bb[3] / 2 - h / 2)); }
     const hit = o => o.bbox[0] < x + w && o.bbox[0] + o.bbox[2] > x && o.bbox[1] < y + h && o.bbox[1] + o.bbox[3] > y;
     for (const o of Cam.found) {
       if (o.class === 'person' && hit(o)) return null;
@@ -335,7 +346,11 @@
     }
     const k = Math.min(1, size / Math.max(w, h));
     snCv.width = Math.round(w * k); snCv.height = Math.round(h * k);
-    try { snG.drawImage(v, x, y, w, h, 0, 0, snCv.width, snCv.height); return snCv.toDataURL('image/jpeg', 0.7); } catch { return null; }
+    try {
+      snG.drawImage(v, x, y, w, h, 0, 0, snCv.width, snCv.height);
+      if (mark && bb) { snG.strokeStyle = '#ffd400'; snG.lineWidth = 2; snG.strokeRect((bb[0] - x) * k, (bb[1] - y) * k, bb[2] * k, bb[3] * k); }
+      return snCv.toDataURL('image/jpeg', 0.7);
+    } catch { return null; }
   }
   const KN = { coche: 'coche', camion: 'camión o autobús', persona: 'persona', bici: 'bici o moto', senal_ceda: 'señal de ceda el paso', senal_redonda: 'señal redonda (velocidad, prohibido…)', senal_peligro: 'señal de peligro (triángulo)' };
   function thr(k) {

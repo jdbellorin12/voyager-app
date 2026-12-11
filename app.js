@@ -1424,6 +1424,7 @@
     if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
     // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
     db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
+    (data.album || []).forEach(x => { if (x.chk) { const m = db.album.find(y => y.id === x.id); if (m) m.chk = 1; } });   // v56: pegatinas ya comprobadas
     if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { const m = db.places[k];
       if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img }); } } }
     if (data.tripGeo) db.tripGeo = Object.assign({}, data.tripGeo, db.tripGeo || {});

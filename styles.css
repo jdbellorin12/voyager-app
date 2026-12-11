@@ -492,6 +492,17 @@ h2.mem-h { font-size: 20px; color: var(--text); text-transform: none; letter-spa
 .alb-it img, .alb-nofoto { width: 140px; height: 105px; object-fit: cover; border-radius: 10px; background: #000; }
 .alb-nofoto { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 34px; background: var(--chip); text-align: center; }
 .alb-nofoto small { font-size: 10px; color: var(--muted); padding: 0 6px; }
+/* v56: comprobar pegatinas con su foto */
+.alb-pend { position: absolute; top: 6px; left: 8px; font-size: 12px; }
+.alb-it img { cursor: zoom-in; border: 2px solid transparent; }
+.alb-it.ok img { border-color: #3fa36b; }
+.alb-chk { margin-top: 2px; font-weight: 600; } .alb-it.ok .alb-chk { color: #3fa36b; }
+.alb-no { color: #c0392b; }
+.alb-view { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.95); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.alb-view-in { width: 100%; max-width: 640px; text-align: center; color: #fff; }
+.alb-view-in img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 12px; background: #000; }
+.alb-view-txt { margin: 10px 0; font-size: 16px; }
+.alb-view-in .row { justify-content: center; gap: 8px; flex-wrap: wrap; } .alb-view-in .button { min-height: 44px; }
 .alb-it .row { margin-top: 6px; gap: 6px; flex-wrap: wrap; } .alb-it .button, .alb-it button { min-height: 38px; padding: 6px 10px; font-size: 14px; }
 .post-f { flex-wrap: wrap; margin-bottom: 10px; } .post-f button { min-height: 36px; padding: 6px 12px; font-size: 14px; }
 .post-f button.a { background: var(--accent); color: #fff; border-color: transparent; }
