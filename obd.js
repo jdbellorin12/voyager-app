@@ -231,7 +231,12 @@ const OBD = (() => {
     { id: 'auto', label: 'automático', cmds: ['ATSP0'] },
     { id: 'vpw', label: 'J1850 VPW (Chrysler)', cmds: ['ATSP2'] },
     { id: 'iso', label: 'ISO 9141', cmds: ['ATSP3', 'ATKW0'] },
+    // v55 (11/12/2026): el adaptador dice que, cuando por fin contesta, el coche habla «ISO 9141» (protocolo 3),
+    // y Car Scanner conecta mucho más rápido con el mismo adaptador. Formas nuevas para probar y aprender:
+    { id: 'auto3', label: 'automático empezando por ISO 9141', cmds: ['ATSPA3'] },
+    { id: 'kwp4-z', label: 'KWP lento reiniciando el adaptador', cmds: ['ATSP4', 'ATKW0'], reset: true },
   ];
+  const KEEP = id => /^(kwp|iso$|auto3$)/.test(id);   // formas que se recuerdan para la próxima vez
   const SAVED = 'voyager.obdProto';
   async function tryProto(t) {
     try { await send('ATPC'); } catch {}
@@ -267,10 +272,10 @@ const OBD = (() => {
     let proto = ''; try { proto = (await send('ATDPN')).replace(/\s+/g, '').toUpperCase(); } catch {}
     // Solo se recuerda para la próxima vez una forma KWP (la que habla esta Voyager). Si contestó otra,
     // se usa ahora pero no se guarda: el 1/12 se quedó guardada «J1850» y la siguiente conexión fue más lenta.
-    if (t.id.startsWith('kwp')) try { localStorage.setItem(SAVED, t.id); if (/^A?[1-9A-C]$/.test(proto)) localStorage.setItem(SAVED + 'Dpn', proto); } catch {}
+    if (KEEP(t.id)) try { localStorage.setItem(SAVED, t.id); if (/^A?[1-9A-C]$/.test(proto)) localStorage.setItem(SAVED + 'Dpn', proto); } catch {}
     log('Protocolo final: ' + (proto || '?') + ' (forma ' + t.id + ')');
     emit('protocol', proto);
-    emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10, keep: t.id.startsWith('kwp') });
+    emit('learned', { id: t.id, dpn: proto, secs: Math.round((Date.now() - t0) / 100) / 10, keep: KEEP(t.id) });
   }
   // v43 (4/12/2026): las conexiones del 3 y 4/12 tardaron 5-25 s y siempre fallaba el primer saludo
   // («BUS INIT: ...ERROR»), luego se perdía tiempo con KWP rápido (nunca ha funcionado en esta Voyager) y
@@ -295,9 +300,14 @@ const OBD = (() => {
     { id: 's25', form: 'kwp4-st', pause: 2500, label: 'espera larga, 2,5 s' },
     { id: 'n5', form: 'kwp4', pause: 5000, label: 'normal, 5 s' },
     { id: 's5', form: 'kwp4-st', pause: 5000, label: 'espera larga, 5 s' },
+    { id: 'i3', form: 'iso', pause: 2500, label: 'ISO 9141, 2,5 s' },
+    { id: 'a3', form: 'auto3', pause: 2500, label: 'automático desde ISO 9141' },
+    { id: 'z4', form: 'kwp4-z', pause: 1500, label: 'reiniciando el adaptador' },
   ];
   const salStats = () => { try { return JSON.parse(localStorage.getItem(SAL)) || (hint && hint.sal) || {}; } catch { return {}; } };
-  const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 1) / (x.n + 2); };
+  // v55: una forma nueva vale 0,25 al principio: se prueba antes que las de siempre (~1 de cada 10), y si falla
+  // dos veces seguidas vuelve a la cola. Si acierta, se queda la primera.
+  const salScore = (st, v) => { const x = st[v.id] || { n: 0, ok: 0 }; return (x.ok + 0.5) / (x.n + 2); };
   async function slowTries(first, maxN = 7) {
     const st = salStats();
     if (first && first.id === 'kwp4-st' && !Object.keys(st).length) st.s25 = { n: 1, ok: 1 };   // sin datos: lo último que funcionó
@@ -306,9 +316,12 @@ const OBD = (() => {
       const v = VARS.slice().sort((x, y) => salScore(st, y) - salScore(st, x))[0], t = TRIES.find(x => x.id === v.form);
       emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
       if (i) await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(lastR) ? v.pause : 800);   // silencio para que el coche acepte otro saludo
-      if (t !== prev) { for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t; }
+      if (t !== prev || t.reset) {
+        if (t.reset) { try { await send('ATZ', 6000); } catch {} }
+        for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t;
+      }
       let r = '';
-      try { r = await send('0100', t.id === 'kwp4-st' ? 9000 : 7000); } catch (e) { r = '(' + e.message + ')'; }
+      try { r = await send('0100', t.id === 'auto3' ? 12000 : t.id === 'kwp4-st' ? 9000 : 7000); } catch (e) { r = '(' + e.message + ')'; }
       const ok = answered(r), x = st[v.id] = st[v.id] || { n: 0, ok: 0 }; x.n++; if (ok) x.ok++;
       try { localStorage.setItem(SAL, JSON.stringify(st)); } catch {}
       if (ok) { log('Saludo ' + v.label + ', intento ' + (i + 1) + ': responde ✓'); emit('saludo', st); return t; }
@@ -322,9 +335,14 @@ const OBD = (() => {
     ecuOk = false;
     let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
     if (!saved && hint && hint.id) saved = hint.id;
-    const form = saved && TRIES.find(t => t.id === saved && t.id.startsWith('kwp4')) || TRIES.find(t => t.id === 'kwp4');
+    const form = saved && TRIES.find(t => t.id === saved && KEEP(t.id) && t.id !== 'kwp5') || TRIES.find(t => t.id === 'kwp4');
     emit('status', 'Conectando con el coche…');
-    if (await askOnly()) { for (const c of BASE) { try { await send(c, 1500); } catch {} } await found(TRIES.find(t => t.id === (saved && saved.startsWith('kwp') ? saved : 'kwp4'))); return; }
+    // v55: preguntar sin preparar nada solo sirve si el adaptador sigue hablando con el coche (entonces dice que
+    // está en el protocolo 3). Si dice otra cosa, esa pregunta falla seguro y eran 3 s perdidos en cada conexión.
+    let dpn = ''; try { dpn = (await send('ATDPN', 1500)).replace(/\s+/g, '').toUpperCase(); } catch {}
+    const alive = !dpn || /^A?3$/.test(dpn);
+    log('El adaptador está en: ' + (dpn || '?') + (alive ? '' : ' → ya no habla con el coche, saludo directamente'));
+    if (alive && await askOnly()) { for (const c of BASE) { try { await send(c, 1500); } catch {} } await found(TRIES.find(t => t.id === (saved && KEEP(saved) ? saved : 'kwp4'))); return; }
     const t = await slowTries(form);
     if (t) { await found(t); return; }
     log('KWP lento no ha contestado: búsqueda completa');
@@ -347,7 +365,7 @@ const OBD = (() => {
     if (reviving) return reviving;
     reviving = (async () => {
       const id = raw._forma || 'kwp4';
-      const t = TRIES.find(x => x.id === id && x.id.startsWith('kwp')) || TRIES.find(x => x.id === 'kwp4');
+      const t = TRIES.find(x => x.id === id && KEEP(x.id)) || TRIES.find(x => x.id === 'kwp4');
       log('El coche no contesta: vuelvo a saludarle (' + t.label + ')');
       // v47: el 5/12 se perdieron las rpm 1,5 y 2 min seguidos: se saludaba cada 6 s sin dejar al coche el
       // silencio que necesita. Ahora, primero preguntar sin más (a veces basta) y si no, los saludos con pausa.

@@ -2,7 +2,7 @@
 // · «Conducir»: la calle en 3D a pantalla completa con la Voyager abajo y, encima, solo lo justo
 //   (velocidad, marcha y rpm; nombre de la calle, rumbo y tiempo a casa; gasolinera barata y Waze; el aviso
 //   de ahora). Deslizando (iPhone) o con «Conducir | Datos» (iPad) se pasa a los datos.
-// · Permisos al primer toque: micrófono (intermitente), movimiento (frenos, giros, baches) y pantalla encendida.
+// · INICIALIZAR (v55): OBD, movimiento, micrófono y cámara de uno en uno, solo cuando lo pulsas.
 // · Botón «gasolinera barata más cercana»: precios oficiales del Ministerio (gasóleo A) con tus descuentos,
 //   teniendo en cuenta lo que cuesta ir hasta ella, y abre Waze.
 // · Iconos de «Coche» y resumen de «Colección».
@@ -38,43 +38,68 @@
   window.addEventListener('resize', () => setPage(page, false));
   window.addEventListener('voyager-tab', e => { if (e.detail === 'conducir') setTimeout(() => setPage(page, false), 30); });
 
-  // ---------------------------------------------------------------- Permisos al primer toque
-  // iPhone y iPad solo dejan pedir el micrófono y el movimiento al tocar la pantalla. Con el primer toque
-  // (en cualquier sitio) se piden los dos; mientras falten, un aviso pequeño lo recuerda.
+  // ---------------------------------------------------------------- INICIALIZAR (v55, 11/12/2026)
+  // Antes cada parte de la app pedía su permiso con el primer toque, todas a la vez (movimiento, micrófono,
+  // cámara y Bluetooth): el iPhone solo enseña una ventana cada vez y las demás se perdían, así que había que
+  // cerrar y abrir la app varias veces. Ahora al abrir NO se pide nada (para mirar los datos sin agobios) y
+  // el botón INICIALIZAR hace los pasos de uno en uno: un toque por paso, primero el OBD porque es lo que
+  // más tarda (el coche se va saludando mientras tú das los otros permisos).
   const iosMotion = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
-  function needPerm() {
-    const T = window.VoyagerTurn, C = window.Car3D;
-    const ear = T && T.earWanted() && !T.ear().on && !T.ear().err;
-    const mot = iosMotion && C && C.motion && !C.motion().ok && !C.motion().asked;
-    return ear || mot;
-  }
-  function askAll() {
-    const T = window.VoyagerTurn, C = window.Car3D;
-    try { C && C.startMotion && C.startMotion(); } catch {}
-    try { T && T.gyroStart && T.gyroStart(true); } catch {}
-    if (T && T.earWanted() && !T.ear().on) T.earStart().then(permHint).catch(() => {});
-    setTimeout(permHint, 1500);
-  }
   const obdOff = () => typeof OBD !== 'undefined' && OBD.supported() && !OBD.isConnected() && !(OBD.connecting && OBD.connecting());
-  function permHint() {
-    const p = $('#dPerm'); if (!p) return;
-    p.hidden = dash.hidden || !needPerm();
-    if (!p.hidden) p.textContent = obdOff() ? 'Toca aquí para activar el micrófono, el movimiento y el OBD' : 'Toca la pantalla para activar el micrófono y el movimiento';
+  const STEPS = [
+    { id: 'obd', label: 'Conectar el OBD', why: 'Elige «OBDII» en la lista. El coche tarda unos segundos en contestar; mientras, sigue con lo demás.',
+      need: () => typeof OBD !== 'undefined' && OBD.supported(),
+      done: () => OBD.isConnected(), busy: () => typeof OBD !== 'undefined' && OBD.connecting && OBD.connecting(),
+      run: () => $('#btConnect').click() },
+    { id: 'mot', label: 'Movimiento (frenadas, giros, baches)', why: 'Pulsa «Permitir».',
+      need: () => iosMotion && window.Car3D && window.Car3D.motion,
+      done: () => { const m = window.Car3D.motion(); return m.ok || m.asked; },
+      run: () => { try { window.Car3D.startMotion(); } catch {} try { window.VoyagerTurn && window.VoyagerTurn.gyroStart(true); } catch {} } },
+    { id: 'mic', label: 'Micrófono (oír el intermitente)', why: 'Pulsa «Permitir».',
+      need: () => window.VoyagerTurn && window.VoyagerTurn.earWanted(),
+      done: () => { const e = window.VoyagerTurn.ear(); return e.on || !!e.err; },
+      run: () => window.VoyagerTurn.earStart() },
+    { id: 'cam', label: 'Cámara', why: 'Pulsa «Permitir». El iPhone tiene que mirar a la carretera.',
+      need: () => window.VoyagerCam && (() => { try { return +localStorage.getItem('voyager.cam') > 0; } catch { return false; } })(),
+      done: () => window.VoyagerCam.on() || !!window.VoyagerCam.err(),
+      run: () => window.VoyagerCam.start() },
+  ];
+  const pending = () => STEPS.filter(s => { try { return s.need() && !s.done(); } catch { return false; } });
+  const initDlg = document.createElement('dialog');
+  initDlg.id = 'initDlg'; initDlg.className = 'initdlg';
+  document.body.appendChild(initDlg);
+  function paintInit() {
+    if (!initDlg.open) return;
+    const list = STEPS.filter(s => { try { return s.need(); } catch { return false; } });
+    const next = pending().find(s => !(s.busy && s.busy()));
+    const row = s => { let st = '○', c = ''; try { if (s.busy && s.busy()) { st = '⏳'; c = 'busy'; } else if (s.done()) { st = '✓'; c = 'ok'; } } catch {}
+      return `<li class="${c}${s === next ? ' next' : ''}"><b>${st}</b> ${s.label}</li>`; };
+    const obdMsg = (() => { const t = $('#btStatus'); return t && !t.hidden && t.textContent ? t.textContent.split('\n')[0] : ''; })();
+    const html = `<h3>Inicializar</h3><ol class="initsteps">${list.map(row).join('')}</ol>`
+      + (obdMsg ? `<p class="initobd">${obdMsg}</p>` : '')
+      + (next ? `<p class="initwhy">${next.why}</p><button class="primary initgo">${next.label}</button>`
+              : `<p class="initwhy">${pending().length ? 'Esperando a que conteste el coche…' : 'Todo listo ✓'}</p>`)
+      + `<button class="initno">${pending().length ? 'Ahora no' : 'Cerrar'}</button>`;
+    if (html === initDlg._html) return;   // sin cambios: no rehacer (un toque a medias no se pierde)
+    initDlg._html = html; initDlg.innerHTML = html;
+    const go = initDlg.querySelector('.initgo');
+    if (go) go.addEventListener('click', () => { try { next.run(); } catch {} setTimeout(paintInit, 300); });
+    initDlg.querySelector('.initno').addEventListener('click', () => initDlg.close());
   }
-  document.addEventListener('pointerdown', () => { if (needPerm()) askAll(); }, true);
-  document.addEventListener('touchend', () => { if (needPerm()) askAll(); }, { capture: true, passive: true });
-  // Y el OBD: si no se ha conectado solo (el navegador no recuerda el adaptador), tocando el aviso se abre la lista
-  $('#dPerm').addEventListener('click', () => { askAll(); if (obdOff()) $('#btConnect').click(); });
-  setInterval(permHint, 2000);
-  // v43: si la app se ha recargado en pleno viaje (Bluefy la recarga a veces al volver de otra app: 4/12, dos
-  // veces en el mismo viaje) y el OBD no ha vuelto solo, el primer toque en cualquier sitio del salpicadero
-  // lo conecta (el navegador exige un toque para abrir la lista). Solo una vez por apertura.
-  let obdTouch = false;
-  document.addEventListener('click', e => {
-    if (obdTouch || dash.hidden || !obdOff() || !(window.VoyagerApp && VoyagerApp.trip())) return;
-    if (e.target.closest && e.target.closest('#btConnect, #dashObd, #dPerm')) return;
-    obdTouch = true; $('#btConnect').click();
-  }, true);
+  function openInit() { initDlg._html = null; if (!initDlg.open) initDlg.showModal(); paintInit(); }
+  function permHint() {
+    // donde no hace falta permiso (no es iPhone/iPad), el movimiento se enciende solo
+    if (!iosMotion && window.Car3D && window.Car3D.motion && !window.Car3D.motion().asked) { try { window.Car3D.startMotion(); window.VoyagerTurn && window.VoyagerTurn.gyroStart(); } catch {} }
+    const p = $('#dPerm'); if (!p) return;
+    const n = pending().length;
+    p.hidden = dash.hidden || !n;
+    if (!p.hidden) p.textContent = 'INICIALIZAR';
+    if (initDlg.open) { paintInit(); if (!n) setTimeout(() => { if (!pending().length) initDlg.close(); }, 1500); }
+  }
+  $('#dPerm').addEventListener('click', openInit);
+  if (typeof OBD !== 'undefined') OBD.on(() => setTimeout(permHint, 50));
+  setInterval(permHint, 1000);
+  window.VoyagerInit = { open: openInit, pending: () => pending().map(s => s.id) };
 
   // ---------------------------------------------------------------- Rumbo y tiempo a casa
   const DIRS = [['N', '↑'], ['NE', '↗'], ['E', '→'], ['SE', '↘'], ['S', '↓'], ['SO', '↙'], ['O', '←'], ['NO', '↖']];

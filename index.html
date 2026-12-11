@@ -10,14 +10,24 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=54">
+<link rel="stylesheet" href="styles.css?v=55">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 53;
+window.APP_V = 55;
 (function () {
+  // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
+  // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
+  function busy() {
+    try {
+      var A = window.VoyagerApp, O = typeof OBD !== 'undefined' ? OBD : null;
+      if (O && (O.isConnected() || O.connecting())) return true;
+      return !!(A && A.trip() && A.tripKm() > 0.2);
+    } catch (e) { return false; }
+  }
   function check() {
+    if (busy()) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j && j.v > window.APP_V) {
+      if (j && j.v > window.APP_V && !busy()) {
         var k = 'voyager.reloadTo';
         try { if (sessionStorage.getItem(k) == String(j.v)) return; sessionStorage.setItem(k, String(j.v)); } catch (e) {}
         location.replace(location.pathname + '?u=' + j.v + location.hash);
@@ -34,7 +44,7 @@ window.APP_V = 53;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 53</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 55</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -410,26 +420,26 @@ window.APP_V = 53;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=54"></script>
-<script src="obd.js?v=54"></script>
-<script src="guia.js?v=54"></script>
-<script src="vlog.js?v=54"></script>
-<script src="app.js?v=54"></script>
-<script src="turn.js?v=54"></script>
-<script src="extras.js?v=54"></script>
-<script src="sounds.js?v=54"></script>
-<script src="tyre.js?v=54"></script>
-<script src="trends.js?v=54"></script>
-<script src="dashedit.js?v=54"></script>
-<script src="ui.js?v=54"></script>
-<script src="camera.js?v=54"></script>
-<script src="predict.js?v=54"></script>
-<script src="calles.js?v=54"></script>
-<script src="viajecam.js?v=54"></script>
-<script src="fotos.js?v=54"></script>
-<script src="coleccion.js?v=54"></script>
-<script src="recuerdos.js?v=54"></script>
+<script src="dtc.js?v=55"></script>
+<script src="obd.js?v=55"></script>
+<script src="guia.js?v=55"></script>
+<script src="vlog.js?v=55"></script>
+<script src="app.js?v=55"></script>
+<script src="turn.js?v=55"></script>
+<script src="extras.js?v=55"></script>
+<script src="sounds.js?v=55"></script>
+<script src="tyre.js?v=55"></script>
+<script src="trends.js?v=55"></script>
+<script src="dashedit.js?v=55"></script>
+<script src="ui.js?v=55"></script>
+<script src="camera.js?v=55"></script>
+<script src="predict.js?v=55"></script>
+<script src="calles.js?v=55"></script>
+<script src="viajecam.js?v=55"></script>
+<script src="fotos.js?v=55"></script>
+<script src="coleccion.js?v=55"></script>
+<script src="recuerdos.js?v=55"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=54"></script>
+<script type="module" src="car3d.js?v=55"></script>
 </body>
 </html>
