@@ -1472,13 +1472,21 @@
   const syncOn = () => !!(syncCfg.repo && syncCfg.token);
   const apiUrl = () => `https://api.github.com/repos/${syncCfg.repo}/contents/voyager.json`;
   const ghHeaders = () => ({ Authorization: 'Bearer ' + syncCfg.token, Accept: 'application/vnd.github+json' });
+  // GitHub no manda el contenido de archivos de más de 1 MB (content vacío, encoding "none"): pedirlo en bruto
+  async function ghText(j, name) {
+    if (j.content && j.encoding === 'base64') return b64dec(j.content);
+    const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${encodeURIComponent(name)}?t=${Date.now()}`,
+      { headers: { ...ghHeaders(), Accept: 'application/vnd.github.raw' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('GitHub respondió ' + r.status);
+    return await r.text();
+  }
   // v57: otros archivos del repositorio privado (p. ej. viajes_antiguos.json con los viajes largos de antes de la app)
   window.VoyagerPriv = { on: syncOn, file: async name => {
     if (!syncOn() || !navigator.onLine) return null;
     const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${encodeURIComponent(name)}?t=${Date.now()}`, { headers: ghHeaders(), cache: 'no-store' });
     if (r.status === 404) return { missing: true };
     if (!r.ok) throw new Error('GitHub respondió ' + r.status);
-    return JSON.parse(b64dec((await r.json()).content));
+    return JSON.parse(await ghText(await r.json(), name));
   } };
   function setSyncState(msg) { syncState = msg; const el = $('#syncState'); if (el) el.textContent = msg; }
 
@@ -1488,7 +1496,7 @@
     if (r.status === 401 || r.status === 403) throw new Error('La clave no vale o no tiene permiso');
     if (!r.ok) throw new Error('GitHub respondió ' + r.status);
     const j = await r.json();
-    return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+    return { data: JSON.parse(await ghText(j, 'voyager.json')), sha: j.sha };
   }
   async function syncNow(reason) {
     if (!syncOn() || syncing || !navigator.onLine) { if (syncOn() && !navigator.onLine) setSyncState('Sin conexión: se sincronizará luego'); return; }
