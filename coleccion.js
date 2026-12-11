@@ -194,7 +194,7 @@
       // v59: si el recorrido entero cambió (Oporto 2025 salió de Las Navas y durmió en Vagos), se rehace desde cero
       // y se quitan las postales que solo venían del recorrido viejo
       if (G[id] && (G[id].geo || 1) !== (o.geo || 1)) {
-        for (const [k, p] of Object.entries(d.places || {})) if (p.est && p.via === o.name && (p.n || 0) <= 1) { delete d.places[k]; d.deleted = [...(d.deleted || []), 'place:' + k].slice(-500); }
+        for (const [k, p] of Object.entries(d.places || {})) if (p.est && (p.via === o.name || p.via === G[id].name) && (p.n || 0) <= 1) { delete d.places[k]; d.deleted = [...(d.deleted || []), 'place:' + k].slice(-500); }
         delete G[id]; save();
       }
       const g = G[id] = G[id] || { old: 1, name: o.name, when: o.when, roads: {}, towns: [], provs: [], regions: [], cn: {}, at: [], i: 0, start: o.pts[0][2], geo: o.geo || 1, rev: o.rev || 1 };
