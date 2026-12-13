@@ -909,10 +909,10 @@
     $('#dCoolant').parentElement.classList.toggle('nodata', dead.includes('coolant') && ct == null);
     $('#dIntake').parentElement.classList.toggle('nodata', dead.includes('intake') && it == null);
     // Neumáticos (v60): la última presión que apuntaste de la delantera derecha y cuánto hace
-    const tc = (db.car.tyreChecks || []).filter(c => c.p != null || c.fr != null).slice(-1)[0];
+    const tc = (db.car.tyreChecks || []).filter(c => c.p != null).slice(-1)[0];
     if (tc) {
       const days = Math.round((Date.now() - tc.t) / 864e5);
-      set('#dTyre', tc.p != null ? fmt1(tc.p) + ' bar' : fmt1(tc.fr) + ' mm', (tc.p != null && tc.p < 2.3) || (tc.fr != null && tc.fr <= 2.5) ? 'bad' : days > 30 ? 'warn' : '');
+      set('#dTyre', fmt1(tc.p) + ' bar', tc.p < 2.3 ? 'bad' : days > 30 ? 'warn' : '');
       $('#dTyreU').textContent = `rueda dcha. · hace ${days} d`;
     } else { set('#dTyre', null, 'warn'); $('#dTyreU').textContent = 'rueda dcha. · sin medir'; }
     // Consumo y dinero
