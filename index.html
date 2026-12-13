@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=59">
+<link rel="stylesheet" href="styles.css?v=61">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 60;
+window.APP_V = 61;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -44,7 +44,7 @@ window.APP_V = 60;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 59</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 61</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -112,22 +112,23 @@ window.APP_V = 60;
 
   <!-- COLECCIÓN -->
   <section id="tab-coleccion" class="tab">
-    <h2 hidden>Un día como hoy</h2>
-    <div class="card" id="colAnniv" hidden></div>
-    <h2>Este mes</h2>
-    <div class="card"><div id="colMonth"></div><div id="colMonthMore"></div></div>
-    <h2>Álbum de la carretera</h2>
-    <div class="card" id="colAlbum"></div>
-    <h2>Postales</h2>
-    <div class="card" id="colPost"></div>
-    <h2>Mapa de avistamientos</h2>
-    <div class="card"><div id="colMap" class="diary-map"></div><p class="hint" id="colMapInfo"></p></div>
-    <h2>Premios</h2>
-    <div class="card" id="colAwards"></div>
-    <h2>Ficha de la Voyager</h2>
-    <div class="card" id="colCard"></div>
-    <h2>Lo que has explorado</h2>
-    <div class="card" id="colExplore"></div>
+    <p class="hint fold-tip">Toca cada apartado para abrirlo.</p>
+    <details class="fold" data-fold="anniv" hidden><summary><span class="fold-ic">🎂</span><span class="fold-t"><b>Un día como hoy</b><small id="sum-anniv"></small></span><span class="fold-mini" id="mini-anniv"></span></summary>
+      <div class="fold-body"><div id="colAnniv"></div></div></details>
+    <details class="fold" data-fold="mes"><summary><span class="fold-ic">📊</span><span class="fold-t"><b>Este mes</b><small id="sum-mes"></small></span><span class="fold-mini" id="mini-mes"></span></summary>
+      <div class="fold-body"><div id="colMonth"></div><div id="colMonthMore"></div></div></details>
+    <details class="fold" data-fold="album"><summary><span class="fold-ic">📸</span><span class="fold-t"><b>Álbum de la carretera</b><small id="sum-album"></small></span><span class="fold-mini" id="mini-album"></span></summary>
+      <div class="fold-body"><div id="colAlbum"></div></div></details>
+    <details class="fold" data-fold="post"><summary><span class="fold-ic">📮</span><span class="fold-t"><b>Postales</b><small id="sum-post"></small></span><span class="fold-mini" id="mini-post"></span></summary>
+      <div class="fold-body"><div id="colPost"></div></div></details>
+    <details class="fold" data-fold="mapa"><summary><span class="fold-ic">🗺</span><span class="fold-t"><b>Mapa de avistamientos</b><small id="sum-mapa"></small></span><span class="fold-mini" id="mini-mapa"></span></summary>
+      <div class="fold-body"><div id="colMap" class="diary-map"></div><p class="hint" id="colMapInfo"></p></div></details>
+    <details class="fold" data-fold="premios"><summary><span class="fold-ic">🏆</span><span class="fold-t"><b>Premios</b><small id="sum-premios"></small></span><span class="fold-mini" id="mini-premios"></span></summary>
+      <div class="fold-body"><div id="colAwards"></div></div></details>
+    <details class="fold" data-fold="ficha"><summary><span class="fold-ic">🚐</span><span class="fold-t"><b>Ficha de la Voyager</b><small id="sum-ficha"></small></span><span class="fold-mini" id="mini-ficha"></span></summary>
+      <div class="fold-body"><div id="colCard"></div></div></details>
+    <details class="fold" data-fold="explora"><summary><span class="fold-ic">🧭</span><span class="fold-t"><b>Lo que has explorado</b><small id="sum-explora"></small></span><span class="fold-mini" id="mini-explora"></span></summary>
+      <div class="fold-body"><div id="colExplore"></div></div></details>
   </section>
 
   <!-- COCHE -->
@@ -429,14 +430,14 @@ window.APP_V = 60;
 <script src="tyre.js?v=59"></script>
 <script src="trends.js?v=59"></script>
 <script src="dashedit.js?v=59"></script>
-<script src="ui.js?v=59"></script>
+<script src="ui.js?v=61"></script>
 <script src="camera.js?v=59"></script>
 <script src="predict.js?v=59"></script>
 <script src="calles.js?v=59"></script>
 <script src="viajecam.js?v=59"></script>
 <script src="fotos.js?v=59"></script>
-<script src="coleccion.js?v=59"></script>
-<script src="recuerdos.js?v=59"></script>
+<script src="coleccion.js?v=61"></script>
+<script src="recuerdos.js?v=61"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module" src="car3d.js?v=59"></script>
 </body>

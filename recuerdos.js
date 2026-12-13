@@ -172,7 +172,9 @@
   }
   function renderAnniv(d) {
     const A = anniversaries(d), html = A.length ? A.map(x => `<div class="anniv">${x}</div>`).join('') : '';
-    for (const id of ['#memAnniv', '#colAnniv']) { const el = $(id); if (!el) continue; el.innerHTML = html; el.hidden = !html; const h = el.previousElementSibling; if (h && h.tagName === 'H2') h.hidden = !html; }
+    for (const id of ['#memAnniv', '#colAnniv']) { const el = $(id); if (!el) continue; el.innerHTML = html; el.hidden = !html; const h = el.previousElementSibling; if (h && h.tagName === 'H2') h.hidden = !html;
+      // v61: en Colección va plegado; el resumen dice cuántos recuerdos hay hoy
+      const f = el.closest('details.fold'); if (f) { f.hidden = !html; const s = f.querySelector('#sum-anniv'); if (s) s.textContent = A.length === 1 ? 'Tienes un recuerdo de hoy' : `Tienes ${A.length} recuerdos de hoy`; } }
   }
 
   // ---------------------------------------------------------------- Repetir un viaje en 3D

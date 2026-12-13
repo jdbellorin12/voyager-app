@@ -187,6 +187,10 @@
     x.innerHTML = all.size ? `<div class="dtiles">${tile(all.size, 'zonas de 1 km recorridas')}${tile(diary.length, 'viajes en el diario')}</div>
       <p class="hint">Cada zona de 1 km por la que pasas por primera vez cuenta como descubierta. El mapa de cada mes está en <b>Viajes › Diario</b>.</p>`
       : '<p class="hint" style="margin:0">Cuando termines recorridos, aquí irás viendo lo que has explorado.</p>';
+    // v61: resumen corto de cada apartado plegado
+    const sum = (k, t) => { const e = $('#sum-' + k); if (e) e.textContent = t; };
+    sum('mes', mine.length ? `${mine.length} ${mine.length === 1 ? 'viaje' : 'viajes'} · ${fmt1(km)} km · ${fresh.size} ${fresh.size === 1 ? 'zona nueva' : 'zonas nuevas'}` : 'Aún sin viajes en ' + mes);
+    sum('explora', all.size ? `${all.size.toLocaleString('es-ES')} zonas de 1 km · ${diary.length} viajes` : 'Aún nada');
   }
   renderCol(); topState();
 })();

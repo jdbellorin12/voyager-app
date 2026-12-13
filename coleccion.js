@@ -530,7 +530,7 @@
   // Mapa de avistamientos: pegatinas, postales y fotos de paisajes donde las conseguiste
   let map = null, layer = null, mapVis = false;
   function renderMap(d) {
-    const el = $('#colMap'); if (!el || !window.L || !mapVis) return;
+    const el = $('#colMap'); if (!el || !window.L || !mapVis || !el.offsetWidth) return;
     if (!map) { map = L.map(el, { zoomControl: true }); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map); }
     if (layer) layer.remove();
     const pts = [], icon = (e, cls = '') => L.divIcon({ className: 'col-pin ' + cls, html: e, iconSize: [30, 30], iconAnchor: [15, 15] });
@@ -547,11 +547,35 @@
     setTimeout(() => { map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 14 }); else map.setView([40.656, -4.7], 10); }, 60);
   }
 
+  // v61: Colección plegada. Cada apartado es una línea con su resumen; al tocarla se abre (y se cierran los demás)
+  const sum = (k, t, mini) => { const e = $('#sum-' + k); if (e) e.textContent = t; const m = $('#mini-' + k); if (m && mini != null) m.innerHTML = mini; };
+  function summaries(d) {
+    const A = d.album || [], ks = Object.keys(KINDS), got = new Set(A.map(x => x.k).filter(k => KINDS[k])), pend = A.filter(x => !x.chk).length;
+    const lastK = []; A.slice().sort((a, b) => b.t - a.t).forEach(x => { if (KINDS[x.k] && !lastK.includes(x.k) && lastK.length < 3) lastK.push(x.k); });
+    sum('album', A.length ? `${got.size} de ${ks.length} pegatinas${pend ? ` · ${pend} por comprobar` : ''}` : 'Aún sin pegatinas', lastK.map(k => KINDS[k].e).join(''));
+    const P = Object.values(d.places || {}), C = P.filter(p => p.kind === 'pais').sort((a, b) => a.first - b.first);
+    const last = P.filter(p => p.img).sort((a, b) => b.first - a.first)[0];
+    sum('post', P.length ? `${P.length} postales · ${C.length} ${C.length === 1 ? 'país' : 'países'} ${C.map(p => FLAG[p.c] || '').join('')}` : 'Aún sin postales',
+      last ? `<span class="fold-img" style="background-image:url('${esc(last.img)}')"></span>` : '');
+    const nMap = A.filter(x => x.lat != null).length + P.filter(p => p.kind !== 'provincia' && p.kind !== 'pais' && p.lat != null).length + (fotosCache || []).filter(f => f.kind !== 'curio' && f.lat != null).length;
+    sum('mapa', nMap ? `${nMap} ${nMap === 1 ? 'sitio marcado' : 'sitios marcados'}` : 'Aún vacío');
+    const W = awards(d), ok = W.filter(w => w.ok);
+    sum('premios', `${ok.length} de ${W.length} conseguidos`, ok.slice().sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 3).map(w => w.e).join(''));
+    const odo = window.VoyagerDB.km && window.VoyagerDB.km();
+    sum('ficha', odo ? `${Math.round(odo).toLocaleString('es-ES')} km en el cuentakilómetros` : '2002 · 2.5 CRD diésel · manual');
+  }
+  document.addEventListener('toggle', e => {
+    const f = e.target; if (!f.classList || !f.classList.contains('fold') || !f.open) return;
+    document.querySelectorAll('details.fold[open]').forEach(o => { if (o !== f) o.open = false; });
+    if (f.dataset.fold === 'mapa') { mapVis = true; renderMap(D()); }
+    setTimeout(() => { const r = f.getBoundingClientRect(); if (r.top < 60 || r.top > innerHeight * .4) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30);
+  }, true);
+
   let fotosCache = null;
   async function render() {
     const d = D(); if (!d || !$('#colAlbum')) return;
     fotosCache = window.VoyagerFotos ? await window.VoyagerFotos.list() : [];
-    renderMonth(d); renderCard(d); renderAlbum(d); renderPost(d); renderAwards(d); renderMap(d);
+    renderMonth(d); renderCard(d); renderAlbum(d); renderPost(d); renderAwards(d); renderMap(d); summaries(d);
   }
   document.addEventListener('click', e => {
     const cl = sel => e.target.closest && e.target.closest(sel);
