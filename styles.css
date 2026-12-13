@@ -113,6 +113,7 @@ body.dash-on { overflow: hidden; }
 .dstat { background: #11161e; border: 1px solid #222a36; border-radius: 14px; padding: 12px 14px; }
 .dstat span { display: block; font-size: min(7vw, 9vh); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .dstat small { color: #9aa4b2; font-size: 14px; }
+.dstat.nodata { display: none; }
 .dstat.warn span { color: #e3a008; } .dstat.bad span { color: #ff6b6b; }
 .dbottom { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .dbottom #dTrip { min-height: 56px; font-size: 18px; }

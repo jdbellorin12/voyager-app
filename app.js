@@ -904,6 +904,10 @@
     const ct = ok ? live.coolant : null, it = ok ? live.intake : null;
     set('#dCoolant', ct != null ? Math.round(ct) : null, ct > 105 ? 'bad' : ct > 100 ? 'warn' : '');
     set('#dIntake', it != null ? Math.round(it) : null, it > 60 ? 'warn' : '');
+    // Si la centralita no contesta a ese dato (apuntado en voyager.obdDead), el recuadro no se enseña
+    const dead = deadPids();
+    $('#dCoolant').parentElement.classList.toggle('nodata', dead.includes('coolant') && ct == null);
+    $('#dIntake').parentElement.classList.toggle('nodata', dead.includes('intake') && it == null);
     // Neumáticos (v60): la última presión que apuntaste de la delantera derecha y cuánto hace
     const tc = (db.car.tyreChecks || []).filter(c => c.p != null || c.fr != null).slice(-1)[0];
     if (tc) {
