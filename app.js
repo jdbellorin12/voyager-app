@@ -900,6 +900,17 @@
     else if (ok && rpm > 500 && speed != null && speed < 2 && trip && trip.st && trip.st.idleS > 60) hint = `parado ${Math.round(trip.st.idleS / 60)} min`;
     set('#dGear', g ? g + 'ª' : null, hint !== 'marcha' ? 'warn' : '');
     $('#dGearHint').textContent = hint;
+    // Temperaturas (v60): la del motor avisa si pasa de 100 °C (de 105, mal); la del aire que entra, si pasa de 60 °C
+    const ct = ok ? live.coolant : null, it = ok ? live.intake : null;
+    set('#dCoolant', ct != null ? Math.round(ct) : null, ct > 105 ? 'bad' : ct > 100 ? 'warn' : '');
+    set('#dIntake', it != null ? Math.round(it) : null, it > 60 ? 'warn' : '');
+    // Neumáticos (v60): la última presión que apuntaste de la delantera derecha y cuánto hace
+    const tc = (db.car.tyreChecks || []).filter(c => c.p != null || c.fr != null).slice(-1)[0];
+    if (tc) {
+      const days = Math.round((Date.now() - tc.t) / 864e5);
+      set('#dTyre', tc.p != null ? fmt1(tc.p) + ' bar' : fmt1(tc.fr) + ' mm', (tc.p != null && tc.p < 2.3) || (tc.fr != null && tc.fr <= 2.5) ? 'bad' : days > 30 ? 'warn' : '');
+      $('#dTyreU').textContent = `rueda dcha. · hace ${days} d`;
+    } else { set('#dTyre', null, 'warn'); $('#dTyreU').textContent = 'rueda dcha. · sin medir'; }
     // Consumo y dinero
     const price = fuelPrice().p;
     const moving = speed != null && speed > 5;
