@@ -1,10 +1,9 @@
 // Nueva organización y aspecto (v37, fase 1 del rediseño):
 // · «Conducir»: la calle en 3D a pantalla completa con la Voyager abajo y, encima, solo lo justo
-//   (velocidad, marcha y rpm; nombre de la calle, rumbo y tiempo a casa; gasolinera barata y Waze; el aviso
+//   (velocidad, marcha y rpm; nombre de la calle, rumbo y tiempo a casa; el aviso
 //   de ahora). Deslizando (iPhone) o con «Conducir | Datos» (iPad) se pasa a los datos.
 // · INICIALIZAR (v55): OBD, movimiento, micrófono y cámara de uno en uno, solo cuando lo pulsas.
-// · Botón «gasolinera barata más cercana»: precios oficiales del Ministerio (gasóleo A) con tus descuentos,
-//   teniendo en cuenta lo que cuesta ir hasta ella, y abre Waze.
+// · v60: fuera los botones de gasolinera barata y Waze (Jesús, 13/12/2026: con destino la app iba peor).
 // · Iconos de «Coche» y resumen de «Colección».
 (() => {
   const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -134,91 +133,6 @@
     const el = $('#dHead'), t = headText(); if (el.textContent !== t) el.textContent = t;
     const c = $('#dashCompass'); if (c && lastHead != null) c.style.transform = `rotate(${-lastHead}deg)`;
   }, 1000);
-
-  // ---------------------------------------------------------------- Gasolinera barata más cercana
-  const API = 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
-  const GAS_KEY = 'voyager.gasList';
-  const num = s => s ? parseFloat(String(s).replace(',', '.')) : NaN;
-  let gasMem = null, gasBusy = null;
-  const gasFresh = () => { const c = gasMem || (gasMem = lsGet(GAS_KEY, null)); return c && Date.now() - c.t < 3 * 3600000 ? c : null; };
-  async function gasLoad() {
-    if (gasFresh()) return gasFresh();
-    if (gasBusy) return gasBusy;
-    gasBusy = (async () => {
-      const r = await fetch(API, { headers: { Accept: 'application/json' } });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json();
-      // Solo lo necesario (gasóleo A) para guardarlo en el aparato unas horas
-      const list = (j.ListaEESSPrecio || []).map(s => [s['Rótulo'], +num(s['Latitud']).toFixed(5), +num(s['Longitud (WGS84)']).toFixed(5), num(s['Precio Gasoleo A']), s['Dirección'], s['Municipio']])
-        .filter(x => !isNaN(x[3]) && !isNaN(x[1]) && !isNaN(x[2]));
-      gasMem = { t: Date.now(), fecha: j.Fecha || '', list };
-      lsSet(GAS_KEY, gasMem);
-      return gasMem;
-    })();
-    try { return await gasBusy; } finally { gasBusy = null; }
-  }
-  // La mejor no es solo la más barata: se suma lo que cuesta ir y volver hasta ella (unos 8,5 L/100 km)
-  function bestGas(c, g) {
-    const app = A(), L = 40;
-    const near = c.list.map(x => {
-      const d = app.distKm(g.lat, g.lon, x[1], x[2]); if (d > 15) return null;
-      const disc = app.discount(x[0], x[3]);
-      const trip = d * 2 * 1.25 * 0.085 * disc.price;
-      return { name: x[0], lat: x[1], lon: x[2], p: x[3], final: disc.price, why: disc.why, addr: x[4], town: x[5], d, cost: disc.price * L + trip };
-    }).filter(Boolean).sort((a, b) => a.cost - b.cost);
-    return near;
-  }
-  const brand = n => String(n || '').toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase());
-  function openWaze(s) {
-    // se abre como un enlace de verdad para que la app apunte el destino (ruta e intermitentes)
-    const a = document.createElement('a'); a.href = A().wazeLL(s.lat, s.lon); a.target = '_blank'; a.rel = 'noopener';
-    document.body.appendChild(a); a.click(); a.remove();
-  }
-  function tip(html, ms = 9000) {
-    const el = $('#dTip'); el.innerHTML = html; el.hidden = false;
-    clearTimeout(tip.t); tip.t = setTimeout(() => { el.hidden = true; }, ms);
-  }
-  function sheet(html) {
-    const s = $('#dSheet'); s.innerHTML = `<div class="dsheet-in"><button class="dsheet-x" aria-label="Cerrar">✕</button>${html}</div>`; s.hidden = false;
-  }
-  $('#dSheet').addEventListener('click', e => {
-    if (e.target.id === 'dSheet' || e.target.closest('.dsheet-x') || e.target.closest('a[href*="waze.com"]')) setTimeout(() => { $('#dSheet').hidden = true; }, 50);
-    const b = e.target.closest('[data-gas]'); if (b && lastGas[+b.dataset.gas]) openWaze(lastGas[+b.dataset.gas]);
-  });
-  let lastGas = [];
-  const gasLine = (s, i) => `<button class="gasrow" data-gas="${i}"><b>${esc(brand(s.name))}</b><span>${s.final.toFixed(3).replace('.', ',')} €/L · ${fmt1(s.d)} km${s.why ? ' · ' + esc(s.why) : ''}</span></button>`;
-  $('#dCheap').addEventListener('click', async () => {
-    const g = A() && A().gps();
-    if (!g) { tip('⛽ Esperando al GPS para saber dónde estás…'); return; }
-    const c = gasFresh();
-    if (c) {
-      // Con los precios ya en el aparato: Waze al momento (en el mismo toque, para que el navegador lo deje abrir)
-      lastGas = bestGas(c, g);
-      if (!lastGas.length) { tip('⛽ No hay gasolineras con gasoil a menos de 15 km.'); return; }
-      const s = lastGas[0];
-      tip(`⛽ <b>${esc(brand(s.name))}</b> · ${s.final.toFixed(3).replace('.', ',')} € · ${fmt1(s.d)} km`);
-      saveNear(s); openWaze(s); return;
-    }
-    sheet('<p class="dsmall">Descargando los precios oficiales del Ministerio…</p>');
-    try {
-      const cc = await gasLoad(); lastGas = bestGas(cc, g);
-      if (!lastGas.length) { sheet('<p>No hay gasolineras con gasoil a menos de 15 km.</p>'); return; }
-      saveNear(lastGas[0]);
-      sheet(`<h3>Gasolinera barata más cercana</h3><p class="dsmall">Gasóleo A, precios del ${esc(cc.fecha)}, con tus descuentos y lo que cuesta ir hasta ella.</p>
-        <a class="button primary wazego" href="${A().wazeLL(lastGas[0].lat, lastGas[0].lon)}" target="_blank" rel="noopener">Ir con Waze a ${esc(brand(lastGas[0].name))} · ${lastGas[0].final.toFixed(3).replace('.', ',')} €</a>
-        <div class="gaslist">${lastGas.slice(1, 4).map((s, i) => gasLine(s, i + 1)).join('')}</div>`);
-    } catch {
-      sheet('<p>No se pudieron descargar los precios (¿cobertura?). Prueba otra vez en un momento.</p>');
-    }
-  });
-  function saveNear(s) { const d = D(); if (d && d.car) { d.car.fuelPriceNear = Math.round(s.final * 1000) / 1000; window.VoyagerDB.save(); } }
-
-  // ---------------------------------------------------------------- Waze: destinos
-  $('#dWaze').addEventListener('click', () => {
-    const d = D(), list = d ? d.destinations || [] : [];
-    if (!list.length) { sheet('<h3>Waze</h3><p>Añade tus destinos frecuentes en la pestaña <b>Viajes</b> y aquí los tendrás a un toque.</p>'); return; }
-    sheet(`<h3>¿A dónde vamos?</h3>${A().destHtml(false)}`);
-  });
 
   // ---------------------------------------------------------------- Estado arriba («Aparcada · OBD conectado»)
   function topState() {

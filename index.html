@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="styles.css?v=59">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 59;
+window.APP_V = 60;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -99,7 +99,7 @@ window.APP_V = 59;
     </div>
     <h2>Dudas de la cámara</h2>
     <div class="card" id="camDoubts"></div>
-    <h2>Destinos (Waze)</h2>
+    <h2>Destinos frecuentes</h2>
     <div class="card">
       <div id="destList"></div>
       <form id="destForm" class="row" style="margin-top:12px">
@@ -153,7 +153,7 @@ window.APP_V = 59;
     <div class="gauges" id="gauges"></div>
       <h2>Intermitentes</h2>
     <div class="card"><div id="turnInfo"></div>
-      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca de la ruta si abriste Waze desde aquí, del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
+      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
     </div>
     <h2>Ruidos y baches</h2>
     <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
@@ -338,10 +338,6 @@ window.APP_V = 59;
         <small id="dSpeedSrc">km/h</small><div id="dSub" class="dsub"></div>
       </div>
       <div class="dov dov-tr"><div id="dStreet" class="dstreet"></div><div id="dHead" class="dsub"></div></div>
-      <div class="dov dov-bl">
-        <button id="dCheap" class="dround" aria-label="Gasolinera barata más cercana"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M14 9h2a2 2 0 012 2v6a1.5 1.5 0 003 0V8l-3-3M7 7h4"/></svg><span>Barata</span></button>
-        <button id="dWaze" class="dround blue" aria-label="Destinos en Waze"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Waze</span></button>
-      </div>
       <div class="dov dov-br" id="dNotices">
         <span id="dAlert" class="dsmall dalert" hidden></span>
         <span id="dTurn" class="dsmall dturn" hidden></span>
@@ -387,6 +383,9 @@ window.APP_V = 59;
         <div class="dgrid">
       <div class="dstat" data-k="rpm"><span id="dRpm">—</span><small>rpm</small></div>
       <div class="dstat" data-k="gear"><span id="dGear">—</span><small id="dGearHint">marcha</small></div>
+      <div class="dstat" data-k="coolant"><span id="dCoolant">—</span><small>°C motor</small></div>
+      <div class="dstat" data-k="intake"><span id="dIntake">—</span><small>°C aire que entra</small></div>
+      <div class="dstat" data-k="tyre"><span id="dTyre">—</span><small id="dTyreU">rueda dcha.</small></div>
       <div class="dstat ipad-only" data-k="fuelNow"><span id="dFuelNow">—</span><small id="dFuelNowU">L/100 ahora</small></div>
       <div class="dstat" data-k="fuelAvg"><span id="dFuelAvg">—</span><small>L/100 media</small></div>
       <div class="dstat" data-k="eurNow"><span id="dEurNow">—</span><small>cént/km ahora (todo)</small></div>
@@ -398,7 +397,6 @@ window.APP_V = 59;
   </div>
       <div class="dbottom">
     <button id="dTrip" class="primary">● Empezar recorrido</button>
-    <div id="dDest"></div>
   </div>
     </div>
   </div>

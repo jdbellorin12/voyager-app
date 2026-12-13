@@ -167,7 +167,12 @@
 
   // ============================================================ 1. Ruta (cuando abres Waze desde la app)
   // Waze no comparte su ruta, así que se calcula una parecida con OSRM (gratis, mapa de OpenStreetMap).
-  const Route = { r: lsGet('voyager.route', null), busy: false, lastTry: 0, off: 0 };
+  // v60 (Jesús, 13/12/2026): RUTAS APAGADAS. Con destino los intermitentes y la app se volvían locos; sin destino
+  // van mejor. El lado sale solo del mapa, del giro y de la costumbre. El código de la ruta se queda para cuando
+  // se arregle la navegación (meta: usar la app como navegador fiable); para volver a probarla, ROUTES = true.
+  const ROUTES = false;
+  const Route = { r: ROUTES ? lsGet('voyager.route', null) : null, busy: false, lastTry: 0, off: 0 };
+  if (!ROUTES) lsSet('voyager.route', null);   // olvida una ruta vieja que se quedara guardada
   const GEO = 'voyager.geo';
   async function geocode(q) {
     const m = String(q).match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
@@ -181,6 +186,7 @@
   }
   // Al tocar un enlace de Waze se apunta el destino (la página se va a segundo plano enseguida)
   document.addEventListener('click', e => {
+    if (!ROUTES) return;
     const a = e.target.closest && e.target.closest('a[href*="waze.com/ul"]'); if (!a) return;
     const u = new URL(a.href), ll = u.searchParams.get('ll'), q = u.searchParams.get('q');
     Route.r = { dest: ll ? { q: ll } : { q }, t: NOW(), steps: null }; Route.lastTry = 0; lsSet('voyager.route', Route.r);
@@ -761,7 +767,7 @@
     if (G.last && G.last.heading != null && (!g.heading || g.speed < 5)) G.headBefore = G.last.heading;
     lastGps = g; G.last = g;
     gyroStart();
-    if (Route.r && !Route.r.steps) routeFetch(g);
+    if (ROUTES && Route.r && !Route.r.steps) routeFetch(g);
     if (Route.r && Route.r.t && NOW() - Route.r.t > 4 * 3600000) { Route.r = null; lsSet('voyager.route', null); }
     // ¿Sigues por la ruta? Si te sales (más de 50 m de la línea), deja de usarla enseguida (ni nombres de
     // calles ni lado del intermitente) y la recalcula desde donde estás, como hace Waze.

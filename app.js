@@ -868,7 +868,7 @@
   $('#dashMic').addEventListener('click', async () => {
     const T = window.VoyagerTurn; if (!T) return;
     if (T.ear().on) T.earStop(true);
-    else if (!await T.earStart(true)) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando la ruta de Waze o tu costumbre dicen que viene un giro.');
+    else if (!await T.earStart(true)) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando tu costumbre dice que viene un giro.');
     renderDash();
   });
   setInterval(() => { if (!$('#dash').hidden && window.VoyagerTurn) { const l = window.VoyagerTurn.label(), el = $('#dTurn'); if (el.textContent !== l) { el.textContent = l; el.hidden = !l; } } }, 500);
@@ -900,6 +900,21 @@
     else if (ok && rpm > 500 && speed != null && speed < 2 && trip && trip.st && trip.st.idleS > 60) hint = `parado ${Math.round(trip.st.idleS / 60)} min`;
     set('#dGear', g ? g + 'ª' : null, hint !== 'marcha' ? 'warn' : '');
     $('#dGearHint').textContent = hint;
+    // Temperaturas (v60): la del motor avisa si pasa de 100 °C (de 105, mal); la del aire que entra, si pasa de 60 °C
+    const ct = ok ? live.coolant : null, it = ok ? live.intake : null;
+    set('#dCoolant', ct != null ? Math.round(ct) : null, ct > 105 ? 'bad' : ct > 100 ? 'warn' : '');
+    set('#dIntake', it != null ? Math.round(it) : null, it > 60 ? 'warn' : '');
+    // Si la centralita no contesta a ese dato (apuntado en voyager.obdDead), el recuadro no se enseña
+    const dead = deadPids();
+    $('#dCoolant').parentElement.classList.toggle('nodata', dead.includes('coolant') && ct == null);
+    $('#dIntake').parentElement.classList.toggle('nodata', dead.includes('intake') && it == null);
+    // Neumáticos (v60): la última presión que apuntaste de la delantera derecha y cuánto hace
+    const tc = (db.car.tyreChecks || []).filter(c => c.p != null || c.fr != null).slice(-1)[0];
+    if (tc) {
+      const days = Math.round((Date.now() - tc.t) / 864e5);
+      set('#dTyre', tc.p != null ? fmt1(tc.p) + ' bar' : fmt1(tc.fr) + ' mm', (tc.p != null && tc.p < 2.3) || (tc.fr != null && tc.fr <= 2.5) ? 'bad' : days > 30 ? 'warn' : '');
+      $('#dTyreU').textContent = `rueda dcha. · hace ${days} d`;
+    } else { set('#dTyre', null, 'warn'); $('#dTyreU').textContent = 'rueda dcha. · sin medir'; }
     // Consumo y dinero
     const price = fuelPrice().p;
     const moving = speed != null && speed > 5;
@@ -926,7 +941,6 @@
     if (TT) { const l = TT.label(), el = $('#dTurn'); el.textContent = l; el.hidden = !l;
       const ea = TT.ear(), mb = $('#dashMic'); mb.classList.toggle('on', ea.on); mb.textContent = ea.on ? (ea.hearing ? '🎧 tic-tac' : '🎧 ✓') : '🎧'; mb.title = ea.err || 'Escuchar el intermitente'; }
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en Viajes</span>';
     // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
     $('#dSpeedSrc').textContent = 'km/h';
     const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
