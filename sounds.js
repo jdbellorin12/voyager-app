@@ -59,7 +59,15 @@
     // fuerte en un bache pequeño (el bache casi no se nota en el iPhone pero suena mucho).
     if (ev && loudKnock(ev)) {
       const bump = Math.abs(NOW() - ctx.bumpT) < 1500;
-      if (!bump && turning) return 'rotula';
+      if (!bump && turning) {
+        // 6/12/2026: los 5 «golpes» de la semana fueron al girar en cruces a 17-36 km/h, justo cuando se pisa el
+        // embrague o se cambia de marcha, y la huella aprendida se parece un 97 % a la del embrague. Si a la vez
+        // hay cambio de marcha o embrague, es el pedal o la caja, no la rótula.
+        const gc = gearChangeNear(t);
+        if (gc === null) return undefined;
+        const pedal = gc || Math.abs(NOW() - ctx.movedT) < 3000 || A.recent.some(x => (x.k === 'embrague' || x.k === 'cambio') && Math.abs(ev.t - x.t) < 2500);
+        return pedal ? 'pedal' : 'rotula';
+      }
       if (bump && ctx.bumpPeak != null && ctx.bumpPeak < 3) return 'rotula';
       if (bump) return 'bache';                                // el golpe del propio bache: ni se aprende ni se cuenta
     }
@@ -123,6 +131,8 @@
     const d = DB() && DB().db(); if (!d) return null;
     d.car.soundPrints = d.car.soundPrints || {};
     // v2 (30/11/2026): la huella de la rótula y sus golpes se aprendieron de baches normales: se borran
+    // v3 (6/12/2026): la huella de la rótula se aprendió de golpes de pedal al girar: se borra otra vez
+    if ((d.car.soundPrintsV || 1) === 2) { delete d.car.soundPrints.rotula; d.car.soundPrintsV = 3; DB().save(); }
     if ((d.car.soundPrintsV || 1) < 2) {
       delete d.car.soundPrints.rotula;
       if (d.car.knocks) d.car.knocks = d.car.knocks.filter(k => k.why !== 'bache');
@@ -158,7 +168,7 @@
       if (tries === 0 && loudKnock(ev)) return setTimeout(() => decide(1), 1200);   // el bache lo notan los sensores un poco después
       const c = context(ev.t, ev);
       if (c === undefined && tries < 4) return setTimeout(() => decide(tries + 1), 1000);   // esperar a las vueltas del motor
-      if (c === 'bache') return;
+      if (c === 'bache' || c === 'pedal') return;
       const guess = classify(v);
       // Un mismo frenazo o cambio da varios golpes de sonido seguidos: se cuenta (y se aprende) una vez
       const k0 = c || guess, dup = k0 && A.recent.some(x => x.k === k0 && ev.t - x.t < 2500 && ev.t >= x.t);
