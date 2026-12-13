@@ -908,13 +908,13 @@
     const dead = deadPids();
     $('#dCoolant').parentElement.classList.toggle('nodata', dead.includes('coolant') && ct == null);
     $('#dIntake').parentElement.classList.toggle('nodata', dead.includes('intake') && it == null);
-    // Neumáticos (v60): la última presión que apuntaste de la delantera derecha y cuánto hace
-    const tc = (db.car.tyreChecks || []).filter(c => c.p != null || c.fr != null).slice(-1)[0];
-    if (tc) {
-      const days = Math.round((Date.now() - tc.t) / 864e5);
-      set('#dTyre', tc.p != null ? fmt1(tc.p) + ' bar' : fmt1(tc.fr) + ' mm', (tc.p != null && tc.p < 2.3) || (tc.fr != null && tc.fr <= 2.5) ? 'bad' : days > 30 ? 'warn' : '');
-      $('#dTyreU').textContent = `rueda dcha. · hace ${days} d`;
-    } else { set('#dTyre', null, 'warn'); $('#dTyreU').textContent = 'rueda dcha. · sin medir'; }
+    // Neumáticos (v62): presión ESTIMADA de la rueda más baja desde la última vez que las hinchaste (tyre.js)
+    const te = window.VoyagerTyre && window.VoyagerTyre.estimate && window.VoyagerTyre.estimate();
+    if (te) {
+      const days = Math.round(te.days), lowK = Object.keys(te.w).find(k => te.w[k] === te.low);
+      set('#dTyre', '≈' + te.low.toFixed(1).replace('.', ',') + ' bar', te.low < 2.25 ? 'bad' : days > 21 ? 'warn' : '');
+      $('#dTyreU').textContent = `ruedas (estimada, ${{ fl: 'del. izq.', fr: 'del. dcha.', rl: 'tras. izq.', rr: 'tras. dcha.' }[lowK]}) · hace ${days} d`;
+    } else { set('#dTyre', null, 'warn'); $('#dTyreU').textContent = 'ruedas · sin apuntar'; }
     // Consumo y dinero
     const price = fuelPrice().p;
     const moving = speed != null && speed > 5;
