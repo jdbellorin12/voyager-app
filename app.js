@@ -868,7 +868,7 @@
   $('#dashMic').addEventListener('click', async () => {
     const T = window.VoyagerTurn; if (!T) return;
     if (T.ear().on) T.earStop(true);
-    else if (!await T.earStart(true)) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando la ruta de Waze o tu costumbre dicen que viene un giro.');
+    else if (!await T.earStart(true)) alert(T.ear().err + '.\n\nSin micrófono, el coche pone el intermitente solo cuando tu costumbre dice que viene un giro.');
     renderDash();
   });
   setInterval(() => { if (!$('#dash').hidden && window.VoyagerTurn) { const l = window.VoyagerTurn.label(), el = $('#dTurn'); if (el.textContent !== l) { el.textContent = l; el.hidden = !l; } } }, 500);
@@ -926,7 +926,6 @@
     if (TT) { const l = TT.label(), el = $('#dTurn'); el.textContent = l; el.hidden = !l;
       const ea = TT.ear(), mb = $('#dashMic'); mb.classList.toggle('on', ea.on); mb.textContent = ea.on ? (ea.hearing ? '🎧 tic-tac' : '🎧 ✓') : '🎧'; mb.title = ea.err || 'Escuchar el intermitente'; }
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    $('#dDest').innerHTML = db.destinations.length ? destHtml(false) : '<span class="dsmall">Añade destinos en Viajes</span>';
     // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
     $('#dSpeedSrc').textContent = 'km/h';
     const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
