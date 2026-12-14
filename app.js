@@ -85,7 +85,7 @@
 
   // ---------- Pestañas (v37): Conducir · Viajes · Colección · Coche ----------
   // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…) como iconos.
-  const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe'];
+  const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe', 'freno'];
   let curTab = null;
   function showSub(k) {
     if (!SUBS.includes(k)) k = 'panel';
@@ -582,6 +582,7 @@
     tripNote = '';
     trip = { start: Date.now(), auto: auto === true, lastT: null, obdDist: 0, gpsDist: 0, maxSpeed: 0, maxRpm: 0, maxTemp: -99, pts: [], usedObd: false, st: newStats() };
     persistTrip(); startGps(); renderTrip(); renderDash();
+    window.dispatchEvent(new Event('voyager-trip-start'));   // v66: «¿para qué sales?» (freno.js)
   }
   function stopTrip() {
     if (!trip) return;
@@ -1481,6 +1482,12 @@
       if (!mine) db.maint.push(m);
       else if (m.last && (!mine.last || m.last.date > mine.last.date)) mine.last = m.last;
     });
+    // v66 menos coche: reglas y rutinas, la copia más reciente; motivos, alternativas y paseos, todo junto
+    if (data.freno) { const a = db.freno || {}, b = data.freno, nw = (b.updated || 0) > (a.updated || 0);
+      db.freno = Object.assign({}, nw ? a : b, nw ? b : a);
+      db.freno.why = Object.assign({}, b.why, a.why); db.freno.walk = Object.assign({}, b.walk, a.walk); db.freno.split = Object.assign({}, b.split, a.split);
+      db.freno.alt = byId(a.alt, b.alt).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-1500);
+      db.freno.seenWeek = Math.max(a.seenWeek || 0, b.seenWeek || 0); }
     db.updated = Math.max(db.updated || 0, data.updated || 0);
     window.dispatchEvent(new Event('voyager-shape'));
   }
@@ -1727,6 +1734,7 @@
   function render() {
     renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); if (window.VoyagerTyre) window.VoyagerTyre.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderVig(); renderLibro();
     if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
+    if (window.VoyagerFreno) window.VoyagerFreno.render();
   }
   render();
   renderSync();
@@ -1766,7 +1774,7 @@
   try { showSub(localStorage.getItem('voyager.sub') || 'panel'); } catch { showSub('panel'); }
   window.VoyagerApp = { showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
     obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
-    live: () => live, trip: () => trip, tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
+    live: () => live, trip: () => trip, stopTrip: () => stopTrip(), tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
   showTab('conducir');
   // Y si el navegador recuerda el adaptador, se conecta solo, sin tocar nada
   // v43: si al abrir ya había un viaje a medias, la app se ha recargado (se apunta para saber cuántas veces pasa)
