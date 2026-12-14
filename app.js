@@ -968,10 +968,14 @@
     return { text: `Hecho ${fmtDate(m.last.date)}${m.last.km ? ' a ' + fmtKm(m.last.km) : ''} · ${parts.join(' · ')}`, cls, sort };
   }
 
+  // Última ITV: si salió desfavorable, manda el plazo para volver
+  function itvBad(c) { const r = c.itvResult; return r && r.result === 'desfavorable' && r.deadline ? r : null; }
+  function itvDueOf(c) { const r = itvBad(c); return r ? r.deadline : c.itvDue; }
+
   function renderSummary() {
     $('#carSub').textContent = ['2.5 CRD', db.car.plate].filter(Boolean).join(' · ');
     const c = db.car, l = lastKm(), est = estimatedKm();
-    const itvDays = daysBetween(today(), c.itvDue);
+    const itvDays = daysBetween(today(), itvDueOf(c)), itvR = itvBad(c);
     const insDays = daysBetween(today(), c.insuranceDue);
     const ms = db.maint.map(m => ({ m, s: maintStatus(m) }));
     const urgent = ms.filter(x => x.s.cls === 'bad').length, soon = ms.filter(x => x.s.cls === 'warn' && x.m.last);
@@ -981,8 +985,8 @@
       <div class="card"><div class="label">Kilómetros</div><div class="big">${fmtKm(est)}</div>
         <div class="hint">lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}${since.n ? ` + ${fmt1(since.km)} km de ${since.n} recorrido${since.n > 1 ? 's' : ''}` : ''}</div></div>`];
     if (itvDays < 45) cards.push(`
-      <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
-        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>`);
+      <div class="card"><div class="label">${itvR ? 'ITV desfavorable: volver' : 'ITV'}</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
+        <div class="hint">límite ${fmtDate(itvDueOf(c))}${itvR ? ` · ${(itvR.defects || []).length} defectos por arreglar` : ''}</div></div>`);
     if (insDays < 30) cards.push(`
       <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
         <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>`);
@@ -1015,14 +1019,34 @@
     ['papeles', 'Llevar permiso de circulación, ficha técnica y seguro', 'Y el informe de la ITV anterior.'],
   ];
   function renderItv() {
-    const c = db.car, d = daysBetween(today(), c.itvDue);
+    const c = db.car, r = c.itvResult, bad = itvBad(c), due = itvDueOf(c), d = daysBetween(today(), due);
     const from = addMonths(c.itvDue, -1);
-    $('#itvInfo').innerHTML = `<div class="label">Fecha límite</div>
-      <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(c.itvDue)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
-      <p class="hint">Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.</p>`;
+    const n2 = v => String(v).replace('.', ',');
+    let last = '';
+    if (r && r.date) {
+      const defs = (r.defects || []).map(x => `<li><b class="${x.level === 'grave' ? 'bad' : 'warn'}">${x.level === 'grave' ? 'Grave' : 'Leve'}</b> ${esc(x.text || '')}${x.code ? ` <small>(${esc(x.code)})</small>` : ''}</li>`).join('');
+      const extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
+      last = `<div class="label" style="margin-top:12px">Última ITV · ${fmtDate(r.date)}</div>
+        <div class="big ${bad ? 'bad' : ''}">${bad ? 'Desfavorable' : r.result === 'favorable' ? 'Favorable' : esc(r.result || '')}</div>
+        ${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
+        ${defs ? `<ul class="itvDefs">${defs}</ul>` : ''}
+        ${extra ? `<p class="hint">${extra}</p>` : ''}
+        ${bad ? '<button class="button" id="itvPassed">✅ Ya he pasado la ITV (favorable)</button>' : ''}`;
+    }
+    $('#itvInfo').innerHTML = `<div class="label">${bad ? 'Plazo para volver a la ITV' : 'Fecha límite'}</div>
+      <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(due)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
+      <p class="hint">${bad ? 'Arreglar los defectos y volver a la misma estación antes de esa fecha (la segunda inspección suele ser gratis o más barata).' : `Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.`}</p>${last}`;
     $('#itvList').innerHTML = ITV_ITEMS.map(([id, t, h, extra]) => { if (extra === 'opacity' && db.car.lastOpacity) h += ` Última medida: ${String(db.car.lastOpacity).replace('.', ',')} m⁻¹.`; return `<li><label><input type="checkbox" data-id="${id}" ${db.itvChecks[id] ? 'checked' : ''}><span>${esc(t)}${h ? `<small>${esc(h)}</small>` : ''}</span></label></li>`; }).join('');
   }
   $('#itvList').addEventListener('change', e => { const id = e.target.dataset.id; if (id) { db.itvChecks[id] = e.target.checked; save(); } });
+  $('#itvInfo').addEventListener('click', e => {
+    if (e.target.id !== 'itvPassed') return;
+    if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = '¿Seguro que la ITV salió favorable? Toca otra vez'; return; }
+    const r = db.car.itvResult || {};
+    db.car.itvResult = { date: today(), result: 'favorable', prev: { date: r.date, result: r.result, deadline: r.deadline } };
+    db.car.itvDue = addMonths(today(), 12); db.car.updated = Date.now();
+    save(); render(); if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
+  });
   $('#itvReset').addEventListener('click', () => { db.itvChecks = {}; save(); renderItv(); });
 
   let lastScan = null;
@@ -1633,7 +1657,9 @@
     L.push(`INFORME DEL COCHE · ${fmtDate(today())}`);
     L.push([c.model, c.plate, c.fuel].filter(Boolean).join(' · '));
     L.push(`Km: ${fmtKm(l?.km)} (lectura del ${fmtDate(l?.date)}), ahora aprox. ${fmtKm(estimatedKm())}`);
-    L.push(`ITV hasta: ${fmtDate(c.itvDue)}`);
+    const ir = itvBad(c);
+    L.push(ir ? `ITV DESFAVORABLE el ${fmtDate(ir.date)}: volver antes del ${fmtDate(ir.deadline)}` : `ITV hasta: ${fmtDate(c.itvDue)}`);
+    if (ir) (ir.defects || []).forEach(x => L.push(`  - ${x.level === 'grave' ? 'GRAVE' : 'leve'}: ${x.text}`));
     L.push('');
     const notes = $('#reportNotes').value.trim();
     if (notes) { L.push('LO QUE LE NOTO:'); L.push(notes); L.push(''); }
@@ -1700,10 +1726,42 @@
   }
   function render() {
     renderTurnInfo(); if (window.VoyagerExtras) window.VoyagerExtras.render(); if (window.VoyagerTyre) window.VoyagerTyre.render(); renderSummary(); renderGauges(); renderTrip(); renderDiary(); renderDest(); renderItv(); renderDtcHistory(); renderVig(); renderLibro();
+    if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
   }
   render();
   renderSync();
   syncNow('al abrir');
+
+  // ---------- Aviso de ITV desfavorable: no conducir salvo taller o ITV ----------
+  (function itvLock() {
+    const on = () => !!itvBad(db.car);
+    const msg = () => { const r = itvBad(db.car); const d = daysBetween(today(), r.deadline);
+      return `<b>ITV DESFAVORABLE · NO CONDUZCAS</b><span>Solo para ir al taller o a pasar la ITV. Nada más. ${d >= 0 ? `Volver antes del ${fmtDate(r.deadline)} (${d} días).` : 'El plazo ha vencido.'}</span>`; };
+    const bar = document.createElement('div'); bar.id = 'itvLockBar'; document.body.prepend(bar);
+    const modal = document.createElement('div'); modal.id = 'itvLockModal'; document.body.append(modal);
+    function show() {
+      if (!on()) { modal.hidden = true; return; }
+      const r = itvBad(db.car);
+      modal.innerHTML = `<div class="box"><div class="lockic">⛔</div><h2>No conduzcas</h2>
+        <p>La ITV del ${fmtDate(r.date)} salió <b>desfavorable</b>. Hasta pasarla, la Voyager <b>solo</b> puede ir al <b>taller</b> o a <b>pasar la ITV</b>.</p>
+        <p>Cualquier otro viaje es arriesgarse a una multa (y el seguro puede ponerte pegas).</p>
+        <p class="hint">Plazo para volver: ${fmtDate(r.deadline)}.</p>
+        <button class="button" data-ok="taller">Voy al taller</button>
+        <button class="button" data-ok="itv">Voy a pasar la ITV</button>
+        <button class="button ghost" data-ok="no">No salgo</button></div>`;
+      modal.hidden = false;
+    }
+    modal.addEventListener('click', e => { const k = e.target.dataset.ok; if (!k) return; modal.hidden = true;
+      try { localStorage.setItem('voyager.itvLockOk', JSON.stringify({ k, t: Date.now() })); } catch {} });
+    function paint() { bar.hidden = !on(); if (on()) bar.innerHTML = msg(); document.body.classList.toggle('itvLock', on()); }
+    paint(); show();
+    // Si te pones en marcha tras 10 min parado, vuelve a preguntar
+    let stillSince = Date.now(), moving = false;
+    window.addEventListener('voyager-gps', e => { const v = (e.detail && e.detail.speed) || 0; const kmh = v;
+      if (kmh < 3) { if (moving) { moving = false; stillSince = Date.now(); } return; }
+      if (!moving && kmh > 10) { moving = true; if (on() && Date.now() - stillSince > 10 * 60e3) show(); } });
+    window.VoyagerItvLock = { paint, show };
+  })();
   // La app se abre siempre en «Conducir» (el salpicadero). El resto, en la barra de abajo.
   try { showSub(localStorage.getItem('voyager.sub') || 'panel'); } catch { showSub('panel'); }
   window.VoyagerApp = { showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),

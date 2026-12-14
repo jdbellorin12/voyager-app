@@ -128,6 +128,46 @@
       add({ p: isFinite(v) ? v : null, all: true, note });
     };
   }
-  window.VoyagerTyre = { render, warnings, sum, estimate };
+  // ---------------------------------------------------------------- Apuntar «hinchadas» en un toque (v64)
+  // Jesús (14/12/2026): con prisas en la calle no encontraba dónde apuntarlo. Ahora:
+  //  · en «Coche», arriba, el icono de las ruedas: un toque pregunta y el segundo lo apunta;
+  //  · en «Conducir», parado en una gasolinera (o parado cuando ya toca mirarlas), sale un botón grande.
+  function quickFull() {
+    const d = db(); if (!d) return false;
+    const T = tempNow(), c = Object.assign({ t: NOW(), km: Math.round(DB().km() || 0) || null, p: PRESSURE, all: true }, T != null ? { temp: Math.round(T) } : {});
+    d.car.tyreChecks = [...(d.car.tyreChecks || []), c].slice(-100); DB().save(); render(); return true;
+  }
+  function due() {
+    const e = estimate(); if (!e) return true;
+    return e.days >= CHECK_DAYS || e.low < PRESSURE - 0.2;
+  }
+  let chip = null, stopT = 0, hideUntil = 0, shownAt = 0;
+  function chipEl() {
+    if (chip) return chip;
+    const dash = $('#dash'); if (!dash) return null;
+    chip = document.createElement('div'); chip.id = 'tyQuick'; chip.hidden = true;
+    chip.innerHTML = '<button type="button" class="tyq-ok">🛞 ✅ Ruedas hinchadas a 2,5</button><button type="button" class="tyq-x" aria-label="Ahora no">✕</button>';
+    dash.appendChild(chip);
+    chip.querySelector('.tyq-ok').onclick = () => { quickFull(); chip.querySelector('.tyq-ok').textContent = '✅ Apuntado'; hideUntil = NOW() + 6 * 3600e3; setTimeout(() => { chip.hidden = true; chip.querySelector('.tyq-ok').textContent = '🛞 ✅ Ruedas hinchadas a 2,5'; }, 1800); };
+    chip.querySelector('.tyq-x').onclick = () => { chip.hidden = true; hideUntil = NOW() + 2 * 3600e3; };
+    return chip;
+  }
+  window.addEventListener('voyager-gps', e => {
+    const g = e.detail; if (!g) return;
+    const kmh = g.speed != null ? g.speed : (g.ms != null ? g.ms * 3.6 : null); if (kmh == null) return;
+    const el = chipEl(); if (!el) return;
+    if (kmh > 8) { stopT = 0; if (!el.hidden && NOW() - shownAt > 3000) el.hidden = true; return; }
+    if (kmh > 2) return;
+    if (!stopT) stopT = NOW();
+    if (!el.hidden || NOW() < hideUntil) return;
+    const station = window.Car3D && window.Car3D.road && window.Car3D.road() === 'gasolinera';
+    const still = (NOW() - stopT) / 1000;
+    if ((station && still >= 15) || (due() && still >= 25)) {
+      el.querySelector('.tyq-ok').textContent = station ? '🛞 ✅ Ruedas hinchadas a 2,5' : '🛞 ¿Ya las has hinchado? ✅ Sí, a 2,5';
+      el.hidden = false; shownAt = NOW();
+    }
+  });
+
+  window.VoyagerTyre = { render, warnings, sum, estimate, quickFull, due };
   if (DB()) DB().render();   // la app ya pintó antes de cargar esto
 })();
