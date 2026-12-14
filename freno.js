@@ -104,11 +104,27 @@
   function weekAlts(ws = weekStart()) { const f = F(); return f ? f.alt.filter(a => a.t >= ws && a.t < ws + 7 * 864e5) : []; }
   const libres = ws => weekTrips(ws).filter(x => !justified(x.why)).length;
 
+  // Días sostenibles: días de trabajo ya terminados en los que no hubo ningún viaje en coche (Jesús abre la app
+  // siempre que coge el coche, así que fue andando, en bus o en bici). Los días sin clase van en cfg.offDays.
+  function susDays(from, to = Date.now()) {
+    const f = F(), d = db(); if (!f || !d) return [];
+    const work = f.cfg.workDays || [1, 2, 3, 4, 5], off = new Set(f.cfg.offDays || []), out = [];
+    const car = new Set((d.diary || []).map(x => ymd(x.start)));
+    const t0 = new Date(Math.max(from, f.since || 0)); t0.setHours(0, 0, 0, 0);
+    const today0 = new Date(to); today0.setHours(0, 0, 0, 0);
+    for (let t = t0.getTime(); t < today0.getTime(); t += 864e5) {
+      const k = ymd(t + 12 * 3600e3), dow = new Date(t + 12 * 3600e3).getDay();
+      if (work.includes(dow) && !off.has(k) && !car.has(k)) out.push(k);
+    }
+    return out;
+  }
   // Planta: crece con bus, andando y bici; los viajes sin motivo le quitan hojas; nunca se muere.
   function plant() {
     const f = F(); if (!f) return { level: 1, pts: 0 };
     const now = Date.now(), from = Math.max(weekStart(now) - 3 * 7 * 864e5, weekStart(f.since)); let pts = 0;
+    const altDays = new Set(f.alt.filter(a => a.t >= from).map(a => ymd(a.t)));
     pts += f.alt.filter(a => a.t >= from).length;
+    pts += susDays(from).filter(k => !altDays.has(k)).length;   // día de trabajo sin coche (sin apuntar cómo fuiste)
     for (let w = from; w <= weekStart(now); w += 7 * 864e5) {
       const L = libres(w), q = f.cfg.quota, done = w < weekStart(now);
       pts -= L * 0.25 + Math.max(0, L - q);
@@ -325,6 +341,7 @@
       <div class="fbar"><i style="width:${Math.min(100, L.length / q * 100)}%;background:${L.length > q ? 'var(--bad)' : L.length > q * .7 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
       <div class="fsub small">${Object.entries(by).map(([k, n]) => esc(k) + ' ' + n).join(' · ') || 'Aún sin viajes justificados'}${L.length ? ' · Libres ' + L.length : ''}</div>
       <div class="fdays">${perDay.map((n, i) => `<div><i style="height:${Math.round(n / mx * 60) + 3}px;background:${n ? 'var(--accent)' : 'var(--ok)'}"></i>${'LMXJVSD'[i]}</div>`).join('')}</div>
+      ${(() => { const S = susDays(ws, Math.min(Date.now(), ws + 7 * 864e5)); return S.length ? `<div class="fsub">🌿 ${S.length} día${S.length > 1 ? 's' : ''} de trabajo sin coche (${S.map(k => 'LMXJVSD'[(new Date(k + 'T12:00').getDay() + 6) % 7]).join(' ')})</div>` : ''; })()}
       ${A.length ? `<div class="fsub">🌱 ${A.length} veces sin coche (${Object.entries(A.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + 1, o), {})).map(([k, n]) => (ALT[k] || k).split(' ')[0] + ' ' + n).join(' · ')}) · ahorrado ${eur(saved)}</div>` : ''}
       ${shortFree.length ? `<div class="fsub">🥾 ${shortFree.length} viaje${shortFree.length > 1 ? 's' : ''} libre${shortFree.length > 1 ? 's' : ''} de menos de ${f.cfg.walkKm} km: ${eur(shortFree.reduce((a, x) => a + (x.km || 0) * 2 * perKm(), 0) / 2)} y unos ${Math.round(shortFree.reduce((a, x) => a + (x.km || 0) * 1.3 / f.cfg.walkKmh * 60, 0))} min de paseo.</div>` : ''}</div>`;
   }
@@ -336,7 +353,7 @@
     if (box) {
       const p = plant(), T = weekTrips().filter(x => x.why !== 'antes').sort((a, b) => b.start - a.start);
       box.innerHTML = `<h2>Menos coche</h2><div class="card fcard">
-        <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando y bici</div>
+        <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando, bici y días de trabajo sin coche</div>
         <div class="fsub small">Hucha de la bici: <b>${eur(savings())}</b></div></div></div>
         ${weekHtml(weekStart(), 'Esta semana')}
         ${busHtml()}
@@ -399,7 +416,7 @@
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, busMonth, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: () => { cur = cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }; ask(); }, sunday };
+  window.VoyagerFreno = { render, busMonth, susDays, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: () => { cur = cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }; ask(); }, sunday };
   const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); };
   boot();
   window.addEventListener('voyager-tab', () => render());
