@@ -680,4 +680,6 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
   padding: 10px 14px; font-size: 15px; box-shadow: 0 6px 24px rgba(0,0,0,.4); max-width: 520px; margin: 0 auto; }
 #frenoBar[hidden] { display: none; } #frenoBar b { display: block; } #frenoBar span { display: block; font-size: 14px; color: #cfd6e0; }
 #frenoBar .btns { display: flex; gap: 8px; margin-top: 8px; } #frenoBar .btns button { min-height: 38px; padding: 6px 12px; }
+.fcold { background: rgba(120,190,255,.12); border: 1px solid rgba(120,190,255,.4); border-radius: 12px; padding: 8px 10px; margin: 6px 0; font-size: 14px; line-height: 1.35; }
+.fcold b { color: #bfe0ff; } #frenoBar span.warn { color: #ffcf70; }
 #frenoBar b.warn { color: #e3a008; }
