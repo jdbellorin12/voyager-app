@@ -289,11 +289,17 @@
     <div id="navMap" class="navmap" hidden></div>
     <div class="dov dov-bl"><button id="navGo" class="dround blue" aria-label="Ir a un destino"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Ir a</span></button></div>`);
   const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap');
+  // Monovolumen visto desde arriba: morro arriba, parabrisas, techo largo y luna trasera
+  const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
+    + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
+    + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
+  let lastHead = null;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
     dash.classList.toggle('nav-on', on);
     ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R;
+    dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
@@ -331,8 +337,11 @@
     }
     if (!line || line._r !== N.R) { if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R; }
     if (g) {
-      if (!me) me = L.circleMarker([g.lat, g.lon], { radius: 7, color: '#fff', weight: 3, fillColor: '#2f8bff', fillOpacity: 1 }).addTo(map);
+      // tu Voyager vista desde arriba (gris oscuro como la de verdad), girada hacia donde vas
+      if (!me) me = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'navme', iconSize: [26, 44], iconAnchor: [13, 22], html: VOY }), interactive: false, keyboard: false }).addTo(map);
       me.setLatLng([g.lat, g.lon]);
+      if (g.heading != null && (g.speed || 0) > 3) lastHead = g.heading;
+      const el = me.getElement && me.getElement(), car = el && el.firstElementChild; if (car) car.style.transform = `rotate(${lastHead || 0}deg)`;
       const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
       if (!map._lastPan || NOW() - map._lastPan > 1500) { map.setView([g.lat, g.lon], z, { animate: false }); map._lastPan = NOW(); }
     }

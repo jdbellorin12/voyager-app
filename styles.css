@@ -698,17 +698,20 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 .navln svg { width: 30px; height: 30px; }
 .navthen { background: #0b4f99; padding: 6px 14px 8px; font-size: 15px; display: flex; align-items: center; gap: 6px; }
 .navthen .navarw { width: 22px; height: 22px; }
-.navbot { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); background: rgba(22,24,28,.94); }
+.navbot { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: rgba(22,24,28,.94); }
 .naveta b { font-size: 24px; font-variant-numeric: tabular-nums; }
 .naveta span { display: block; color: #aab3c7; font-size: 14px; }
 #dash .navbtn { min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background: #3a3f47; color: #fff; font-size: 15px; }
 #dash .navbtn:first-of-type { margin-left: auto; }
 #dash .navbtn.red { background: #8a2c2c; }
-.navmap { position: absolute; z-index: 5; left: 10px; bottom: 84px; width: min(42%, 230px); aspect-ratio: 1; border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
+.navmap { position: absolute; z-index: 5; right: 10px; bottom: 70px; width: min(34%, 210px); height: min(32%, 210px, 30vw); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
 #dash.nav-on .dov-tr { display: none; }
 #dash.nav-on .dov-tl { top: calc(var(--navh, 120px) + 16px + env(safe-area-inset-top)); }
 #dash.nav-on .dov-bl { display: none; }
-#dash.nav-on .dov-br { bottom: 84px; }
+#dash.nav-on .dov-br { bottom: calc(78px + min(32%, 210px, 30vw)); }
+#dash.nav-on.nav-nomap .dov-br { bottom: 72px; }
+.navme { background: none; border: none; }
+.navme svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); transition: transform .4s; }
 .navsheet .navq { display: flex; gap: 8px; margin: 6px 0 10px; }
 .navsheet .navq input { flex: 1; min-width: 0; font-size: 16px; }
 .navsheet .navgrp { color: #9aa3ad; font-size: 13px; margin: 12px 2px 4px; text-transform: uppercase; letter-spacing: .04em; }
