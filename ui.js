@@ -148,6 +148,7 @@
     fuel: '<path d="M12 3c3 4 6 7 6 11a6 6 0 01-12 0c0-4 3-7 6-11z"/>',
     km: '<path d="M4 18a8 8 0 1116 0M12 18l4-6"/>',
     temp: '<path d="M10 14V4a2 2 0 014 0v10a4 4 0 11-4 0z"/>',
+    tyre: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M12 15.5V21M3 12h5.5M15.5 12H21"/>',
     ok: '<path d="M5 12l5 5 9-10"/>', bad: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
   };
   const svg = p => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
@@ -161,11 +162,25 @@
     const html = [
       [ICON.fuel, K > 5 ? fmt1(L / K * 100) + ' L/100' : '— L/100'],
       [ICON.km, km != null ? Math.round(km).toLocaleString('es-ES') + ' km' : '— km'],
-      [ICON.temp, temp != null ? temp + '° motor' : '— motor'],
+      [ICON.tyre, tyreTxt()],
       [bad ? ICON.bad : ICON.ok, bad ? `${bad} avería${bad > 1 ? 's' : ''}` : 'Sin averías'],
-    ].map(([p, t], i) => `<div class="${i === 3 && bad ? 'warn' : ''}">${svg(p)}<span>${t}</span></div>`).join('');
+    ].map(([p, t], i) => `<div class="${i === 3 && bad ? 'warn' : ''}${i === 2 ? ' tyq' + (tyreArm ? ' arm' : '') + (TY() && TY().due() ? ' warn' : '') : ''}"${i === 2 ? ' data-act="tyre" role="button"' : ''}>${svg(p)}<span>${t}</span></div>`).join('');
     if (box.innerHTML !== html) box.innerHTML = html;
   }
+  // Ruedas (v64): un toque pregunta, el segundo apunta «hinchadas a 2,5 bar» (sustituye a la temperatura del motor, que el coche no da)
+  const TY = () => window.VoyagerTyre;
+  let tyreArm = 0, tyreDone = 0;
+  function tyreTxt() {
+    if (Date.now() - tyreDone < 4000) return '✅ Apuntado';
+    if (Date.now() - tyreArm < 4000) return '¿Hinchadas a 2,5? Toca otra vez';
+    const e = TY() && TY().estimate(); return e ? `Ruedas ~${fmt1(e.low)} bar` : 'Ruedas: apuntar';
+  }
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest && ev.target.closest('#carIcons [data-act="tyre"]'); if (!b || !TY()) return;
+    if (Date.now() - tyreArm < 4000) { tyreArm = 0; if (TY().quickFull()) tyreDone = Date.now(); }
+    else tyreArm = Date.now();
+    topState(); setTimeout(topState, 4100);
+  });
   setInterval(topState, 3000);
   window.addEventListener('voyager-tab', () => { topState(); renderCol(); });
 

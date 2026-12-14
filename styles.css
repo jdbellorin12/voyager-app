@@ -620,3 +620,11 @@ body.replaying .tabs, body.replaying header.top { display: none; }
 .tyw b { font-size: 22px; } .tyw small { opacity: .75; }
 .tyw.warn b { color: #e3a008; } .tyw.bad b { color: #ff6b6b; }
 #tyFull { margin: 6px 0 10px; }
+/* v64: apuntar «ruedas hinchadas» en un toque */
+#carIcons .tyq { cursor: pointer; }
+#carIcons .tyq.arm { outline: 2px solid var(--accent, #3aa0ff); border-radius: 12px; }
+#tyQuick { position: absolute; left: 50%; transform: translateX(-50%); top: 34%; width: max-content; max-width: calc(100vw - 24px); z-index: 40; display: flex; gap: 8px; align-items: center; }
+#tyQuick[hidden] { display: none; }
+#tyQuick .tyq-ok { font-size: 17px; font-weight: 700; padding: 12px 18px; border-radius: 22px; line-height: 1.25; border: 0; background: #1f8f5f; color: #fff; box-shadow: 0 6px 20px #0008; }
+#tyQuick .tyq-x { font-size: 18px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: #000a; color: #fff; }
+#tyQuick .tyq-x { flex: none; }
