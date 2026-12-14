@@ -685,7 +685,6 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 /* v68: navegador propio (nav.js), al estilo de Apple Maps, sin voz */
 .navban { position: absolute; z-index: 6; left: 10px; right: 10px; top: calc(8px + env(safe-area-inset-top)); border-radius: 18px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.45); background: #0f6fd6; color: #fff; }
 .navmain { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
-.navmain.gray { background: #4a505a; }
 .navico { flex: none; width: 64px; height: 64px; }
 .navarw { width: 64px; height: 64px; display: block; }
 .navtx { min-width: 0; }
@@ -716,3 +715,23 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 #dash .navsheet .navrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; min-height: 52px; border-radius: 14px; margin-bottom: 6px; justify-content: flex-start; }
 .navsheet .navrow small { color: #9aa3ad; margin-left: 6px; }
 .navsheet .navi { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid #8fd3ff; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+/* v68: el cartel imita las señales españolas: azul en autopista/autovía, blanco en carretera y ciudad */
+.navban[data-k="blue"] { background: #1d4fa0; color: #fff; }
+.navban[data-k="white"] { background: #f6f6f2; color: #111; }
+.navban[data-k="gray"] { background: #4a505a; color: #fff; }
+.navban::after { content: ''; position: absolute; inset: 4px; border: 2.5px solid currentColor; border-radius: 14px; pointer-events: none; opacity: .9; }
+.navban[data-k="gray"]::after { display: none; }
+.navban[data-k="white"] .navlanes, .navban[data-k="white"] .navthen { background: #e4e4de; }
+.navban[data-k="white"] .navln { color: rgba(0,0,0,.3); border-color: rgba(0,0,0,.25); }
+.navban[data-k="white"] .navln.on { background: #111; color: #fff; border-color: #111; }
+.navban[data-k="blue"] .navlanes, .navban[data-k="blue"] .navthen { background: #163f82; }
+.navban[data-k="white"] .navhint { background: rgba(0,0,0,.08); color: #111; }
+.navname { margin-top: 4px; font-size: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.navref { display: inline-block; font-size: 14px; font-weight: 800; padding: 1px 7px; border-radius: 5px; border: 1.5px solid rgba(0,0,0,.35); letter-spacing: .02em; }
+.navref.bl { background: #1d4fa0; color: #fff; border-color: #fff; }
+.navref.rd { background: #d81e1e; color: #fff; border-color: #fff; }
+.navref.gr { background: #1a9c3a; color: #fff; border-color: #fff; }
+.navref.or { background: #f39200; color: #111; }
+.navref.ye { background: #f7d21c; color: #111; }
+.navexit { margin-left: 10px; font-size: 13px; font-weight: 800; vertical-align: middle; background: #f7d21c; color: #111; padding: 2px 6px; border-radius: 4px; }
+.navlanes, .navthen { margin: 0 4px 4px; border-radius: 0 0 12px 12px; }

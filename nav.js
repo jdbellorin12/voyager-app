@@ -57,7 +57,8 @@
       const m = s.maneuver || {}, in0 = s.intersections && s.intersections[0];
       steps.push({ at: at * k, t: tt, type: m.type || '', mod: m.modifier || '', exit: m.exit || null,
         lat: m.location ? m.location[1] : null, lon: m.location ? m.location[0] : null,
-        name: s.name || '', ref: s.ref || '', dest: s.destinations || '', rotary: s.rotary_name || '',
+        name: s.name || '', ref: s.ref || '', dest: s.destinations || '', rotary: s.rotary_name || '', exits: s.exits || '',
+        cls: (in0 && in0.classes) || (s.intersections || []).reduce((a, x) => a.concat(x.classes || []), []),
         lanes: in0 && in0.lanes && in0.lanes.length > 1 ? in0.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid })) : null,
         // carriles de los cruces de antes de llegar (por si el giro dice poco): el último cruce del paso anterior
         dist: s.distance || 0, dur: s.duration || 0 });
@@ -67,7 +68,7 @@
     leg.steps.forEach((s, i) => {
       if (i + 1 >= steps.length || steps[i + 1].lanes) return;
       const xs = s.intersections || [], last = xs[xs.length - 1];
-      if (last && last.lanes && last.lanes.length > 1 && last.location && steps[i + 1].lat != null && distM(last.location[1], last.location[0], steps[i + 1].lat, steps[i + 1].lon) < 60)
+      if (xs.length > 1 && last && last.lanes && last.lanes.length > 1 && last.location && steps[i + 1].lat != null && distM(last.location[1], last.location[0], steps[i + 1].lat, steps[i + 1].lon) < 60)
         steps[i + 1].lanes = last.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid }));
     });
     return { pts, cum, total, dur: r.duration || tt, steps, src, got: NOW() };
@@ -167,6 +168,30 @@
     else body = ARW.straight;
     return `<svg viewBox="0 0 64 64" class="navarw" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"${flip ? ' style="transform:scaleX(-1)"' : ''}>${body}</svg>`;
   }
+  // ---------------------------------------------------------------- Señales como las de las carreteras españolas
+  // Fondo del cartel (norma 8.1-IC): AZUL si vas por una autopista o autovía o vas a entrar en una;
+  // BLANCO en carreteras convencionales y en ciudad. Los números de carretera, con su color de placa:
+  // A-/AP- azul, N- rojo, E- verde, CL- (Junta) naranja, provinciales (AV-, SA-, SG-…) amarillo.
+  const isFast = r => /(^|;)\s*(AP?|AG|AS|AC|AM|AV?)-?\d{1,3}\b/.test(r) && /(^|;)\s*(A|AP)-\d/.test(r);
+  function signKind(R, s) {
+    const i = R.steps.indexOf(s), prev = i > 0 ? R.steps[i - 1] : null, next = R.steps[i + 1];
+    const mot = x => x && ((x.cls || []).includes('motorway') || isFast(x.ref || ''));
+    if (s.type === 'off ramp' || s.type === 'fork') return mot(prev) || mot(s) ? 'blue' : 'white';
+    if (mot(s) || (s.type === 'on ramp' && mot(next))) return 'blue';
+    return 'white';
+  }
+  function plate(ref) {
+    const r = String(ref).trim(); if (!r) return '';
+    let c = 'or';
+    if (/^(A|AP)-?\d/i.test(r)) c = 'bl';
+    else if (/^N-?\d/i.test(r)) c = 'rd';
+    else if (/^E-?\d/i.test(r)) c = 'gr';
+    else if (/^CL-?\d/i.test(r)) c = 'or';
+    else if (/^[A-Z]{1,2}-?[A-Z]?\d/i.test(r)) c = 'ye';
+    return `<span class="navref ${c}">${esc(r)}</span>`;
+  }
+  const plates = ref => String(ref || '').split(/;\s*/).filter(Boolean).slice(0, 2).map(plate).join('');
+
   // Carriles: cada uno con sus flechas dibujadas (no letras, que en el iPhone pueden salir raras)
   function laneSvg(inds) {
     const one = i => {
@@ -270,7 +295,7 @@
     dash.classList.toggle('nav-on', on);
     ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R;
     if (!on) { lastHtml = ''; return; }
-    let html;
+    let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
     if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`;
     else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
@@ -279,8 +304,10 @@
       if (!s) html = '';
       else {
         const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '', hint = d < 400 ? laneHint(s) : '';
-        html = `<div class="navmain${N.msg ? ' gray' : ''}"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}</div>`
-          + `<div class="navs">${esc(tx.t)}${tx.n ? ' · <b>' + esc(tx.n) + '</b>' : ''}</div>${hint ? `<div class="navhint">${esc(hint)}</div>` : ''}</div></div>`
+        kind = N.msg ? 'gray' : signKind(R, s);
+        const refs = plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
+        html = `<div class="navmain"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
+          + `<div class="navs">${esc(tx.t)}</div>${tx.n || refs ? `<div class="navname">${refs}${tx.n && tx.n !== s.ref ? '<b>' + esc(tx.n) + '</b>' : ''}</div>` : ''}${hint ? `<div class="navhint">${esc(hint)}</div>` : ''}</div></div>`
           + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
       }
@@ -289,6 +316,8 @@
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }
+    if (N.arrivedT) kind = 'white';
+    if (ban.dataset.k !== kind) ban.dataset.k = kind;
     if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; dash.style.setProperty('--navh', ban.offsetHeight + 'px'); }
     paintMap();
   }
