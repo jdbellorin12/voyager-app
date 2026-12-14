@@ -196,12 +196,34 @@
     if (note !== false) {
       const L = libres() + (justified(w) ? 0 : (isSaved(id) ? 0 : 1)), q = f.cfg.quota;
       if (justified(w)) toast(`<b>${esc(whyLabel(w))}</b> · no cuenta`, 4500);
+      else if (isSaved(id)) costToast(id);
       else if (L > q) toast(`<b class="warn">⚠️ ${L} de ${q} viajes libres</b><span>Te has pasado esta semana. Solo te aviso: el contador vuelve a 0 el lunes.</span>`, 9000);
       else toast(`<b>${esc(whyLabel(w))}</b> · viaje libre ${L} de ${q}`, 5000);
     }
     render();
   }
   const isSaved = id => !!((db() || {}).diary || []).find(x => x.id === id);
+
+  // Motor en frío (idea de Jesús, 14/12): un viaje corto con el motor frío es el que más gasta (unos 12 L/100 frente
+  // a 8,5 de media) y el que más ensucia el motor. Frío = lleva 3 horas o más parado (o es el primero del día).
+  const COLD_H = 3, COLD_KM = 3;
+  function coldShort(t0, dest, w) {
+    if (!dest || !(dest.km > 0) || dest.km > COLD_KM) return null;
+    const prev = ((db() || {}).diary || []).find(x => x.start < t0 - 60e3);
+    const h = prev ? (t0 - (prev.start + (prev.mins || 0) * 60e3)) / 3.6e6 : 99;
+    if (h < COLD_H) return null;
+    return { h: Math.round(h), temp: w && w.temp != null ? Math.round(w.temp) : null };
+  }
+  const coldHtml = c => !c ? '' : `<div class="fcold">❄️ <b>Motor frío${c.h < 24 ? ' (parado ' + c.h + ' h)' : ''} y viaje corto.</b> Es cuando más gasta, casi la mitad más (unos 12 L/100 en vez de 8,5), y cuando más ensucia el motor.${c.temp != null && c.temp <= 8 ? ' Y hoy hace ' + c.temp + ' °C.' : ''}</div>`;
+
+  // Lo que te ha costado un viaje (el gasoil y lo que se lleva el coche por cada km), para verlo al aparcar
+  const tripEur = x => x ? (x.eur != null ? x.eur : (x.km || 0) * perKm()) : 0;
+  function costToast(id) {
+    const f = F(), x = ((db() || {}).diary || []).find(y => y.id === id); if (!f || !x) return;
+    const ws = weekStart(x.start), L = weekTrips(ws).filter(y => !justified(y.why)), q = f.cfg.quota;
+    const sum = L.reduce((a, y) => a + tripEur(y), 0);
+    toast(`<b>💸 Este viaje: ${eur(tripEur(x))}</b><span>${fmt(x.km || 0)} km sin motivo. Esta semana, en viajes libres: ${eur(sum)} (${L.length} de ${q}).</span>${L.length > q ? '<span class="warn">⚠️ Te has pasado del cupo. Solo te aviso.</span>' : ''}`, 10000);
+  }
 
   async function onStart() {
     const f = F(); if (!f) return;
@@ -223,7 +245,7 @@
     if (w && w.hard) return setWhy(id, 'lluvia');
     const dest = guessDest(h, t0);
     if (dest && dest.sure && dest.km > 0.3 && dest.walkMin * 2 > Math.max(0, f.cfg.walkMaxMin - walkedToday())) return setWhy(id, 'andar1h');
-    cur = { id, t: t0, here: h, dest, rain: w };
+    cur = { id, t: t0, here: h, dest, rain: w, cold: coldShort(t0, dest, w) };
     if (speed() > 8) { cur.late = true; return; }       // ya vas conduciendo: te pregunto al llegar
     ask();
   }
@@ -237,6 +259,7 @@
       <div class="fhead"><b>${late ? '¿Para qué has salido?' : '¿Para qué sales?'}</b><span class="pill">Libres: ${L} de ${q}</span></div>
       <div class="fsub">${DAYN[d.getDay()][0].toUpperCase() + DAYN[d.getDay()].slice(1)}, ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}${cur.dest && cur.dest.name ? ' · Parece que vas a <b>' + esc(cur.dest.name) + '</b>' : ''}</div>
       <div class="fsub small">${wxl}Hoy andando: ${walkedToday()} de ${f.cfg.walkMaxMin} min</div>
+      ${late ? '' : coldHtml(cur.cold)}
       ${asks.map(r => opt('rutina:' + r.id, r.icon || '🔁', r.name, r.note || 'Rutina · no cuenta')).join('')}
       ${opt('carga', '📦', 'Llevo carga', 'Instrumentos, compra grande… · no cuenta')}
       ${opt('coche', '⛽', 'Cosas del coche', 'Repostar, lavarlo, taller… · no cuenta')}
@@ -266,6 +289,7 @@
     out.push(`<button class="wide${f.cfg.hasEbike ? '' : ' dim'}" data-a="ebici">⚡ Voy en bici eléctrica${f.cfg.hasEbike ? '' : ' (cuando la tengas)'}</button>`);
     sheet.innerHTML = `<div class="fs"><div class="grab"></div><div class="fhead"><b>¿Y si no vas en coche?</b></div>
       <div class="fsub">${esc(whyLabel(w))}${dest && dest.name ? ' · a ' + esc(dest.name) : ''}</div>
+      ${coldHtml(c.cold)}
       ${c.rain && c.rain.dryHours >= 2 ? `<div class="fsub small">🌤️ Sin lluvia en las próximas ${c.rain.dryHours} horas</div>` : ''}
       ${out.join('')}<button class="wide" data-a="coche">Voy en coche igualmente</button></div>`;
     sheet.dataset.w = w;
@@ -304,6 +328,7 @@
       const end = last.line && last.line.length ? last.line[last.line.length - 1] : null, pr = placeRoutine(end);
       if (pr && !justified(f.why[last.id])) setWhy(last.id, 'rutina:' + pr.id);
       else if (cur && cur.id === last.id && cur.late && !f.why[last.id]) ask(true);
+      else if (last.start >= f.since && !justified(f.why[last.id]) && (last.km || 0) >= 0.3) costToast(last.id);
     }
     if (!sheet.hidden && cur && !isSaved(cur.id) && !sheet.dataset.late) {}   // sigue abierto: puede que no saliera
     render();
@@ -341,6 +366,7 @@
       <div class="fbar"><i style="width:${Math.min(100, L.length / q * 100)}%;background:${L.length > q ? 'var(--bad)' : L.length > q * .7 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
       <div class="fsub small">${Object.entries(by).map(([k, n]) => esc(k) + ' ' + n).join(' · ') || 'Aún sin viajes justificados'}${L.length ? ' · Libres ' + L.length : ''}</div>
       <div class="fdays">${perDay.map((n, i) => `<div><i style="height:${Math.round(n / mx * 60) + 3}px;background:${n ? 'var(--accent)' : 'var(--ok)'}"></i>${'LMXJVSD'[i]}</div>`).join('')}</div>
+      ${L.length ? `<div class="fsub">💸 Viajes libres: <b>${eur(L.reduce((a, x) => a + tripEur(x), 0))}</b> esta semana</div>` : ''}
       ${(() => { const S = susDays(ws, Math.min(Date.now(), ws + 7 * 864e5)); return S.length ? `<div class="fsub">🌿 ${S.length} día${S.length > 1 ? 's' : ''} de trabajo sin coche (${S.map(k => 'LMXJVSD'[(new Date(k + 'T12:00').getDay() + 6) % 7]).join(' ')})</div>` : ''; })()}
       ${A.length ? `<div class="fsub">🌱 ${A.length} veces sin coche (${Object.entries(A.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + 1, o), {})).map(([k, n]) => (ALT[k] || k).split(' ')[0] + ' ' + n).join(' · ')}) · ahorrado ${eur(saved)}</div>` : ''}
       ${shortFree.length ? `<div class="fsub">🥾 ${shortFree.length} viaje${shortFree.length > 1 ? 's' : ''} libre${shortFree.length > 1 ? 's' : ''} de menos de ${f.cfg.walkKm} km: ${eur(shortFree.reduce((a, x) => a + (x.km || 0) * 2 * perKm(), 0) / 2)} y unos ${Math.round(shortFree.reduce((a, x) => a + (x.km || 0) * 1.3 / f.cfg.walkKmh * 60, 0))} min de paseo.</div>` : ''}</div>`;
@@ -416,7 +442,7 @@
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, busMonth, susDays, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: () => { cur = cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }; ask(); }, sunday };
+  window.VoyagerFreno = { render, busMonth, susDays, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast };
   const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); };
   boot();
   window.addEventListener('voyager-tab', () => render());
