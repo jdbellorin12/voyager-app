@@ -17,7 +17,7 @@
   const fmt = (n, d = 1) => Number(n).toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
   const DAYN = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   const DAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
-  const OK_WHY = { carga: '📦 Carga', gente: '👥 Llevo a alguien', malo: '🤒 Estoy malo', lluvia: '🌧️ Llueve fuerte', taller: '🔧 Taller o ITV', andar1h: '🥾 Andando pasaría de tu hora diaria' };
+  const OK_WHY = { carga: '📦 Carga', coche: '⛽ Cosas del coche', gente: '👥 Llevo a alguien', malo: '🤒 Estoy malo', lluvia: '🌧️ Llueve fuerte', taller: '🔧 Taller o ITV', andar1h: '🥾 Andando pasaría de tu hora diaria' };
   const FREE_WHY = { cansado: '😮‍💨 Muy cansado', otro: '🙋 Otro motivo', '': 'Sin contestar' };
   const ALT = { bus: '🚌 Bus', andar: '🥾 Andando', bici: '🚲 Bici', ebici: '⚡ Bici eléctrica' };
   const DEF = { quota: 10, walkMaxMin: 60, walkKm: 3, walkKmh: 5, busPrice: 0.7, ebikePrice: 1200, hasEbike: false };
@@ -204,7 +204,7 @@
       <div class="fsub small">${wxl}Hoy andando: ${walkedToday()} de ${f.cfg.walkMaxMin} min</div>
       ${asks.map(r => opt('rutina:' + r.id, r.icon || '🔁', r.name, r.note || 'Rutina · no cuenta')).join('')}
       ${opt('carga', '📦', 'Llevo carga', 'Instrumentos, compra grande… · no cuenta')}
-      ${opt('gente', '👥', 'Llevo a alguien', 'No cuenta')}
+      ${opt('coche', '⛽', 'Cosas del coche', 'Repostar, lavarlo, taller… · no cuenta')}
       ${opt('cansado', '😮‍💨', 'Estoy muy cansado', late ? 'Cuenta como libre' : 'Te propongo el bus · cuenta como libre')}
       ${opt('malo', '🤒', 'Estoy malo', 'No cuenta')}
       ${opt('otro', '🙋', 'Otro motivo', 'Cuenta como viaje libre')}
@@ -321,7 +321,7 @@
         <div class="fsub small">Hucha de la bici: <b>${eur(savings())}</b></div></div></div>
         ${weekHtml(weekStart(), 'Esta semana')}
         ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
-          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
+          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
         <p class="hint">Rutinas, cupo y bici en Coche › Menos coche.</p></div>`;
     }
     renderCfg();
