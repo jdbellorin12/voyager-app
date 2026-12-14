@@ -968,10 +968,14 @@
     return { text: `Hecho ${fmtDate(m.last.date)}${m.last.km ? ' a ' + fmtKm(m.last.km) : ''} · ${parts.join(' · ')}`, cls, sort };
   }
 
+  // Última ITV: si salió desfavorable, manda el plazo para volver
+  function itvBad(c) { const r = c.itvResult; return r && r.result === 'desfavorable' && r.deadline ? r : null; }
+  function itvDueOf(c) { const r = itvBad(c); return r ? r.deadline : c.itvDue; }
+
   function renderSummary() {
     $('#carSub').textContent = ['2.5 CRD', db.car.plate].filter(Boolean).join(' · ');
     const c = db.car, l = lastKm(), est = estimatedKm();
-    const itvDays = daysBetween(today(), c.itvDue);
+    const itvDays = daysBetween(today(), itvDueOf(c)), itvR = itvBad(c);
     const insDays = daysBetween(today(), c.insuranceDue);
     const ms = db.maint.map(m => ({ m, s: maintStatus(m) }));
     const urgent = ms.filter(x => x.s.cls === 'bad').length, soon = ms.filter(x => x.s.cls === 'warn' && x.m.last);
@@ -981,8 +985,8 @@
       <div class="card"><div class="label">Kilómetros</div><div class="big">${fmtKm(est)}</div>
         <div class="hint">lectura ${fmtKm(l?.km)} el ${fmtDate(l?.date)}${since.n ? ` + ${fmt1(since.km)} km de ${since.n} recorrido${since.n > 1 ? 's' : ''}` : ''}</div></div>`];
     if (itvDays < 45) cards.push(`
-      <div class="card"><div class="label">ITV</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
-        <div class="hint">límite ${fmtDate(c.itvDue)}</div></div>`);
+      <div class="card"><div class="label">${itvR ? 'ITV desfavorable: volver' : 'ITV'}</div><div class="big ${itvDays < 0 ? 'bad' : itvDays < 30 ? 'warn' : ''}">${itvDays < 0 ? 'Caducada' : itvDays + ' días'}</div>
+        <div class="hint">límite ${fmtDate(itvDueOf(c))}${itvR ? ` · ${(itvR.defects || []).length} defectos por arreglar` : ''}</div></div>`);
     if (insDays < 30) cards.push(`
       <div class="card"><div class="label">Seguro${c.insurer ? ' (' + esc(c.insurer) + ')' : ''}</div><div class="big ${insDays < 30 ? 'warn' : ''}">${insDays} días</div>
         <div class="hint">vence ${fmtDate(c.insuranceDue)}${c.assistPhone ? ` · asistencia <a href="tel:${esc(c.assistPhone.replace(/\s/g, ''))}">${esc(c.assistPhone)}</a>` : ''}</div></div>`);
@@ -1015,11 +1019,22 @@
     ['papeles', 'Llevar permiso de circulación, ficha técnica y seguro', 'Y el informe de la ITV anterior.'],
   ];
   function renderItv() {
-    const c = db.car, d = daysBetween(today(), c.itvDue);
+    const c = db.car, r = c.itvResult, bad = itvBad(c), due = itvDueOf(c), d = daysBetween(today(), due);
     const from = addMonths(c.itvDue, -1);
-    $('#itvInfo').innerHTML = `<div class="label">Fecha límite</div>
-      <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(c.itvDue)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
-      <p class="hint">Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.</p>`;
+    const n2 = v => String(v).replace('.', ',');
+    let last = '';
+    if (r && r.date) {
+      const defs = (r.defects || []).map(x => `<li><b class="${x.level === 'grave' ? 'bad' : 'warn'}">${x.level === 'grave' ? 'Grave' : 'Leve'}</b> ${esc(x.text || '')}${x.code ? ` <small>(${esc(x.code)})</small>` : ''}</li>`).join('');
+      const extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
+      last = `<div class="label" style="margin-top:12px">Última ITV · ${fmtDate(r.date)}</div>
+        <div class="big ${bad ? 'bad' : ''}">${bad ? 'Desfavorable' : r.result === 'favorable' ? 'Favorable' : esc(r.result || '')}</div>
+        ${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
+        ${defs ? `<ul class="itvDefs">${defs}</ul>` : ''}
+        ${extra ? `<p class="hint">${extra}</p>` : ''}`;
+    }
+    $('#itvInfo').innerHTML = `<div class="label">${bad ? 'Plazo para volver a la ITV' : 'Fecha límite'}</div>
+      <div class="big ${d < 0 ? 'bad' : d < 30 ? 'warn' : ''}">${fmtDate(due)} · ${d < 0 ? 'caducada' : 'quedan ' + d + ' días'}</div>
+      <p class="hint">${bad ? 'Arreglar los defectos y volver a la misma estación antes de esa fecha (la segunda inspección suele ser gratis o más barata).' : `Se puede pasar desde el ${fmtDate(from)} sin perder la fecha. Periodicidad anual. Presupuesto previsto: 60 €.`}</p>${last}`;
     $('#itvList').innerHTML = ITV_ITEMS.map(([id, t, h, extra]) => { if (extra === 'opacity' && db.car.lastOpacity) h += ` Última medida: ${String(db.car.lastOpacity).replace('.', ',')} m⁻¹.`; return `<li><label><input type="checkbox" data-id="${id}" ${db.itvChecks[id] ? 'checked' : ''}><span>${esc(t)}${h ? `<small>${esc(h)}</small>` : ''}</span></label></li>`; }).join('');
   }
   $('#itvList').addEventListener('change', e => { const id = e.target.dataset.id; if (id) { db.itvChecks[id] = e.target.checked; save(); } });
@@ -1633,7 +1648,9 @@
     L.push(`INFORME DEL COCHE · ${fmtDate(today())}`);
     L.push([c.model, c.plate, c.fuel].filter(Boolean).join(' · '));
     L.push(`Km: ${fmtKm(l?.km)} (lectura del ${fmtDate(l?.date)}), ahora aprox. ${fmtKm(estimatedKm())}`);
-    L.push(`ITV hasta: ${fmtDate(c.itvDue)}`);
+    const ir = itvBad(c);
+    L.push(ir ? `ITV DESFAVORABLE el ${fmtDate(ir.date)}: volver antes del ${fmtDate(ir.deadline)}` : `ITV hasta: ${fmtDate(c.itvDue)}`);
+    if (ir) (ir.defects || []).forEach(x => L.push(`  - ${x.level === 'grave' ? 'GRAVE' : 'leve'}: ${x.text}`));
     L.push('');
     const notes = $('#reportNotes').value.trim();
     if (notes) { L.push('LO QUE LE NOTO:'); L.push(notes); L.push(''); }
