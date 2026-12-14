@@ -242,13 +242,14 @@
   const N = { to: null, R: null, along: null, off: 0, offT: 0, busy: false, lastTry: 0, err: '', arrivedT: 0, msg: '' };
   function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
-  async function start(to) {
-    N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0;
+  async function start(to, R, P) {
+    N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW() });
     recentAdd(to);
+    if (R) { N.R = R; N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
   }
-  function stop() { N.to = null; N.R = null; N.along = null; lsSet(KEY, null); paint(); }
+  function stop() { N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
   function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
   async function reroute(first) {
     const g = gpsNow(); if (!N.to || N.busy) return;
@@ -274,7 +275,7 @@
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
     const left = N.R.total - (N.along || 0);
     if (!N.arrivedT && N.along != null && (left < 30 || distM(g.lat, g.lon, N.to.lat, N.to.lon) < 35)) { N.arrivedT = NOW(); stat('llegada'); }
-    if (N.arrivedT && NOW() - N.arrivedT > 15000) stop();
+    if (N.arrivedT && NOW() - N.arrivedT > 60000) stop();
     paint();
   }
   window.addEventListener('voyager-gps', e => { try { onGps(e.detail); } catch {} });
@@ -293,7 +294,7 @@
   const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
-  let lastHead = null;
+  let lastHead = null, parkLayer = null;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
@@ -303,7 +304,8 @@
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
-    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`;
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`
+      + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
     else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
     else {
       const [s, s2] = nextSteps(R, along);
@@ -324,7 +326,12 @@
     }
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
-    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; dash.style.setProperty('--navh', ban.offsetHeight + 'px'); }
+    // el aviso rojo de la ITV va pegado arriba: el cartel se pone justo debajo para que no lo tape
+    const lb = document.getElementById('itvLockBar'), off = lb && !lb.hidden ? Math.max(0, lb.getBoundingClientRect().bottom - view.getBoundingClientRect().top) : 0;
+    const top = off ? off + 6 + 'px' : '';
+    if (ban.style.top !== top) ban.style.top = top;
+    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; }
+    const nh = ban.offsetHeight + off + 'px'; if (dash.style.getPropertyValue('--navh') !== nh) dash.style.setProperty('--navh', nh);
     paintMap();
   }
   function paintMap() {
@@ -336,6 +343,13 @@
       map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
     }
     if (!line || line._r !== N.R) { if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R; }
+    if (N.park && !parkLayer) {
+      parkLayer = L.layerGroup().addTo(map);
+      const pin = (p, cls) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'navme', iconSize: [20, 20], iconAnchor: [10, 10], html: `<span class="navp ${cls}">P</span>` }), interactive: false }).addTo(parkLayer);
+      if (N.park.last) pin(N.park.last, 'last');
+      for (const p of N.park.list || []) pin(p, '');
+      L.circleMarker([N.to.lat, N.to.lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#d81e1e', fillOpacity: 1 }).addTo(parkLayer);
+    }
     if (g) {
       // tu Voyager vista desde arriba (gris oscuro como la de verdad), girada hacia donde vas
       if (!me) me = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'navme', iconSize: [26, 44], iconAnchor: [13, 22], html: VOY }), interactive: false, keyboard: false }).addTo(map);
@@ -357,15 +371,132 @@
     r.unshift({ name: to.name, lat: to.lat, lon: to.lon }); lsSet(RECENT, r.slice(0, 6));
   }
   const sheet = $('#dSheet');
+  const fmtE = n => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const hhmm = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const FR = () => Object.assign({ walkKm: 3, walkKmh: 5 }, ((D() || {}).freno || {}).cfg || {});
+
+  // ---------------------------------------------------------------- 4) Destinos según el día y la hora
+  // Cuenta cuántas veces has terminado un viaje cerca de cada destino el mismo día de la semana y a una hora
+  // parecida (diario de viajes). Los que más, arriba, con «Sueles ir a esta hora».
+  const geoCache = () => lsGet('voyager.geo', {});
+  function habitScore(ll, t = NOW()) {
+    const d = D(); if (!d || !ll) return { s: 0, n: 0 };
+    const dow = new Date(t).getDay(), m = new Date(t).getHours() * 60 + new Date(t).getMinutes();
+    let s = 0, n = 0;
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2 || !x.start) continue;
+      const b = L[L.length - 1]; if (distM(b[0], b[1], ll.lat, ll.lon) > 350) continue;
+      n++;
+      const z = new Date(x.start), dm = Math.abs(z.getHours() * 60 + z.getMinutes() - m), same = z.getDay() === dow;
+      if (dm <= 90) s += same ? 3 : 1;
+    }
+    return { s, n };
+  }
+  // Las direcciones guardadas se buscan una vez y se quedan en el aparato; se van buscando poco a poco
+  async function geoAll(dests) {
+    for (const x of dests) { if (geoCache()[x.query]) continue; try { await window.VoyagerTurn.geocode(x.query); } catch {} await new Promise(r => setTimeout(r, 1100)); }
+  }
+
+  // ---------------------------------------------------------------- 7) Aparcar al llegar
+  function lastPark(to) {
+    const d = D(); if (!d) return null; let best = null;
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2) continue;
+      const b = L[L.length - 1], dd = distM(b[0], b[1], to.lat, to.lon);
+      if (dd <= 400 && (!best || x.start > best.t)) best = { lat: b[0], lon: b[1], t: x.start, d: dd };
+    }
+    return best;
+  }
+  async function parkings(to) {
+    if (!window.VoyagerOSM) return [];
+    try {
+      const j = await window.VoyagerOSM.post(`[out:json][timeout:12];nwr["amenity"="parking"](around:600,${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center 30;`, 12000);
+      return (j.elements || []).map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon), t: e.tags || {} }))
+        .filter(p => p.lat != null && !/^(private|no|customers)$/.test(p.t.access || '') && !/^(street_side|lane)$/.test(p.t.parking || ''))
+        .map(p => ({ lat: p.lat, lon: p.lon, d: distM(p.lat, p.lon, to.lat, to.lon), name: p.t.name || (p.t.parking === 'underground' ? 'Parking subterráneo' : 'Aparcamiento'), fee: p.t.fee === 'yes' ? 'de pago' : p.t.fee === 'no' ? 'gratis' : '' }))
+        .sort((a, b) => a.d - b.d).slice(0, 3);
+    } catch { return []; }
+  }
+  function parkHtml(P) {
+    if (!P) return '';
+    const out = [];
+    if (P.last) out.push(`<div class="navpk"><span class="navp last">P</span>La última vez aparcaste a ${fmtD(P.last.d)} del destino <small>(${new Date(P.last.t).toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' })})</small></div>`);
+    for (const p of P.list || []) out.push(`<div class="navpk"><span class="navp">P</span>${esc(p.name)} · a ${fmtD(p.d)}${p.fee ? ' · ' + p.fee : ''}</div>`);
+    return out.join('');
+  }
+
+  // ---------------------------------------------------------------- 3) Lo que cuesta el viaje (de tus cuentas)
+  // Con los últimos viajes del diario: gasoil por km y coste total por km (gasoil + seguro, taller, ITV,
+  // pérdida de valor… de Money Lover, como el resto de la app).
+  function costPerKm() {
+    const d = D(), xs = ((d && d.diary) || []).filter(x => x.km > 0.3 && x.eur != null).slice(-40);
+    const km = xs.reduce((a, x) => a + x.km, 0);
+    if (km > 5) return { fuel: xs.reduce((a, x) => a + (x.fuelEur || 0), 0) / km, all: xs.reduce((a, x) => a + x.eur, 0) / km };
+    let p = 1.5; try { p = A().fuelPrice().p || p; } catch {}
+    return { fuel: p * 0.09, all: p * 0.09 + 0.15, guess: true };
+  }
+
+  // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
+  async function preview(to) {
+    sheet.hidden = false;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3><div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
+    sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    const box = sheet.querySelector('.navprev'), g = gpsNow();
+    if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
+    let R = null; try { R = await routeFrom(g, to); } catch {}
+    if (sheet.hidden) return;
+    const P = { last: lastPark(to), list: [] };
+    const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
+    const min = R ? Math.max(1, Math.round(R.dur * 1.15 / 60)) : null;
+    const c = costPerKm(), f = FR();
+    const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
+    const walk = walkKm <= f.walkKm;
+    const draw = () => {
+      box.innerHTML = `<div class="navsum"><b>${min != null ? min + ' min' : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
+        + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
+        + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all)}</b> <small>(${fmtE(km * c.fuel)} de gasoil${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
+        + (walk ? `<div class="navwalk">🥾 Andando son <b>${walkMin} min</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
+        + parkHtml(P)
+        + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}<button class="primary navgo">Vamos</button></div>`;
+      box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P); };
+      const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
+    };
+    draw();
+    P.list = await parkings(to); if (!sheet.hidden && box.isConnected) draw();
+    if (N.park === P && parkLayer) { parkLayer.remove(); parkLayer = null; }
+  }
+  // «Voy andando»: se apunta como alternativa al coche (cuenta para la planta y el ahorro de «Menos coche»)
+  function walked(to, km, walkMin) {
+    try {
+      const d = D(), f = d && d.freno;
+      if (f) {
+        let p = 1.5; try { p = A().fuelPrice().p || p; } catch {}
+        const e = km * 2 * (p * 0.10 + 0.07);   // ida y vuelta, igual que «Menos coche»
+        f.alt = f.alt || []; f.alt.push({ id: 'a' + NOW(), t: NOW(), k: 'andar', km: Math.round(km * 10) / 10, eur: Math.round(e * 100) / 100 });
+        const z = new Date(), day = new Date(z - z.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+        f.walk = f.walk || {}; f.walk[day] = (f.walk[day] || 0) + walkMin * 2;
+        f.updated = NOW(); window.VoyagerDB.save();
+      }
+      const t = A() && A().trip(); if (t && A().tripKm() < 0.2) A().stopTrip();   // el coche no se ha movido: fuera el recorrido
+    } catch {}
+    try { window.VoyagerFreno && window.VoyagerFreno.render(); } catch {}
+  }
+
   function openSheet() {
-    const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []);
+    const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []), gc = geoCache(), g = gpsNow();
+    // puntuación por costumbre: los habituales a esta hora, arriba
+    const scored = dests.map((x, i) => { const ll = gc[x.query]; const h = habitScore(ll); const near = ll && g ? distM(g.lat, g.lon, ll.lat, ll.lon) : null; return { x, i, h, near }; })
+      .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
+      .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
+    const row = o => `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3>
       <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
       <div class="navres"></div>
-      ${dests.length ? '<div class="navgrp">Tus destinos</div>' + dests.map((x, i) => `<button class="navrow" data-d="${i}"><span class="navi">${/casa/i.test(x.name) ? '⌂' : '★'}</span><span>${esc(x.name)}</span></button>`).join('') : ''}
+      ${scored.length ? '<div class="navgrp">Tus destinos</div>' + scored.map(row).join('') : ''}
       ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
       ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Tus destinos guardados (en Coche) también salen aquí.</p>' : ''}</div>`;
     sheet.hidden = false;
+    if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
     const res = sheet.querySelector('.navres');
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
@@ -374,13 +505,13 @@
       const q = sheet.querySelector('.navq input').value.trim(); if (!q) return;
       res.innerHTML = '<p class="hint">Buscando…</p>';
       try {
-        const g = gpsNow(), vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
+        const vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
         const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
         if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
-        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 3).join(','), lat: +x.lat, lon: +x.lon }));
+        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon }));
         if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
         res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}</span></button>`).join('');
-        res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { sheet.hidden = true; start(list[+b.dataset.s]); });
+        res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => preview(list[+b.dataset.s]));
       } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
     };
     sheet.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
@@ -388,10 +519,10 @@
       try {
         const p = window.VoyagerTurn && await window.VoyagerTurn.geocode(x.query);
         if (!p) { b.disabled = false; res.innerHTML = '<p class="bad">No encuentro esa dirección.</p>'; return; }
-        sheet.hidden = true; start({ name: x.name, lat: p.lat, lon: p.lon, saved: true });
+        preview({ name: x.name, lat: p.lat, lon: p.lon, saved: true });
       } catch { b.disabled = false; res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
     });
-    sheet.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { sheet.hidden = true; start(rec[+b.dataset.r]); });
+    sheet.querySelectorAll('[data-r]').forEach(b => b.onclick = () => preview(rec[+b.dataset.r]));
   }
   $('#navGo').addEventListener('click', openSheet);
 

@@ -738,3 +738,17 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 .navref.ye { background: #f7d21c; color: #111; }
 .navexit { margin-left: 10px; font-size: 13px; font-weight: 800; vertical-align: middle; background: #f7d21c; color: #111; padding: 2px 6px; border-radius: 4px; }
 .navlanes, .navthen { margin: 0 4px 4px; border-radius: 0 0 12px 12px; }
+.navsheet .navhab { color: #8fd3ff !important; font-weight: 600; }
+.navprev .navsum { font-size: 18px; margin: 2px 0 10px; }
+.navprev .navsum b { font-size: 24px; }
+.navcost, .navwalk { background: #2a2d33; border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 15px; line-height: 1.35; }
+.navcost small { color: #9aa3ad; }
+.navwalk { background: #1f3a2a; }
+.navpk { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 6px 2px; }
+.navpk small { color: #9aa3ad; }
+.navp { display: inline-flex; width: 20px; height: 20px; border-radius: 4px; background: #1d4fa0; color: #fff; font-weight: 800; font-size: 13px; align-items: center; justify-content: center; border: 1.5px solid #fff; flex: none; }
+.navp.last { background: #7a3fc4; }
+.navbtns { display: flex; gap: 8px; margin-top: 14px; }
+.navbtns button { flex: 1; min-height: 48px; border-radius: 14px; font-size: 16px; }
+.navparks { margin: 0 4px 4px; padding: 6px 10px; border-radius: 0 0 12px 12px; background: rgba(0,0,0,.06); }
+.navban[data-k="blue"] .navparks { background: #163f82; }
