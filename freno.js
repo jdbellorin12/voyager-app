@@ -1,0 +1,383 @@
+// Menos coche (v66): un poco de freno antes de coger la Voyager para trayectos que se pueden hacer de otra forma.
+// Reglas pedidas por Jesús (14/12/2026):
+//  - Andando hasta ~3 km, pero nunca más de 1 hora andando al día (cansancio).
+//  - El coche está justificado con carga, si llevas a alguien, si estás malo o si llueve fuerte (lo mira la app sola).
+//  - «Estoy muy cansado» y «Otro motivo» cuentan como viaje libre. Máximo 10 libres por semana; si te pasas, solo un aviso.
+//  - Las rutinas (días y sitios en los que siempre hace falta el coche) no cuentan y no preguntan.
+//  - Alternativas: bus, andando, bici normal y, cuando la tenga, bici eléctrica. Lo que no se gasta va a una hucha.
+//  - Una planta que crece cuando eliges bien y se marchita (sin morir nunca) si usas el coche sin motivo.
+// Las rutinas, el bus y todo lo apuntado van SOLO a tus datos privados (db.freno), nunca al código.
+(() => {
+  const $ = s => document.querySelector(s);
+  const DB = () => window.VoyagerDB;
+  const APP = () => window.VoyagerApp;
+  const db = () => DB() && DB().db();
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const eur = n => Number(n || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+  const fmt = (n, d = 1) => Number(n).toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
+  const DAYN = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const DAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+  const OK_WHY = { carga: '📦 Carga', gente: '👥 Llevo a alguien', malo: '🤒 Estoy malo', lluvia: '🌧️ Llueve fuerte', taller: '🔧 Taller o ITV', andar1h: '🥾 Andando pasaría de tu hora diaria' };
+  const FREE_WHY = { cansado: '😮‍💨 Muy cansado', otro: '🙋 Otro motivo', '': 'Sin contestar' };
+  const ALT = { bus: '🚌 Bus', andar: '🥾 Andando', bici: '🚲 Bici', ebici: '⚡ Bici eléctrica' };
+  const DEF = { quota: 10, walkMaxMin: 60, walkKm: 3, walkKmh: 5, busPrice: 0.7, ebikePrice: 1200, hasEbike: false };
+
+  function F() {
+    const d = db(); if (!d) return null;
+    const f = d.freno || (d.freno = {});
+    f.cfg = Object.assign({}, DEF, f.cfg || {});
+    if (!f.since) f.since = Date.now();   // lo de antes de estrenar esto no cuenta
+    f.routines = f.routines || []; f.why = f.why || {}; f.alt = f.alt || []; f.walk = f.walk || {}; f.split = f.split || {};
+    return f;
+  }
+  const save = (touch) => { const f = F(); if (touch && f) f.updated = Date.now(); DB().save(); };
+  const ymd = (t = Date.now()) => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const mins = hhmm => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+  const nowMin = (t = Date.now()) => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+  const weekStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+  const distKm = (a, b) => { const R = 6371, r = Math.PI / 180, dl = (b[0] - a[0]) * r, dn = (b[1] - a[1]) * r;
+    const x = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
+  // Coste del coche que de verdad te ahorras al no cogerlo: gasoil de un viaje corto (~10 L/100) + desgaste.
+  // El seguro y los impuestos se pagan igual, así que no cuentan.
+  const perKm = () => { let p = 1.5; try { p = APP().fuelPrice().p || p; } catch {} return p * 0.10 + 0.07; };
+
+  // ---------------------------------------------------------------- Rutinas
+  const inWindow = (r, t) => { const d = new Date(t).getDay(); if (r.days && !r.days.includes(d)) return false;
+    const m = nowMin(t); return m >= mins(r.from || '00:00') && m <= mins(r.to || '23:59'); };
+  const routines = () => (F() ? F().routines.filter(r => r.on !== false) : []);
+  const autoRoutine = t => routines().find(r => r.mode === 'auto' && inWindow(r, t));
+  const askRoutines = t => routines().filter(r => (r.mode === 'ask' || r.mode === 'place') && inWindow(r, t));
+  const splitRoutine = t => routines().find(r => r.mode === 'split' && inWindow(r, t));
+  const placeRoutine = ll => ll && routines().find(r => r.mode === 'place' && r.place && distKm(ll, r.place) * 1000 <= (r.r || 300));
+  const rName = id => { const r = (F() ? F().routines : []).find(x => x.id === id); return r ? (r.icon ? r.icon + ' ' : '') + r.name : 'Rutina'; };
+
+  // ¿Justifica el motivo el viaje? Rutinas y motivos «buenos», sí. Cansado, otro o sin contestar = viaje libre.
+  const justified = w => !!w && (w === 'antes' || w.startsWith('rutina:') || w.startsWith('alt:') || w in OK_WHY);
+  const whyLabel = w => !w ? FREE_WHY[''] : w === 'antes' ? 'Antes de estrenar esto' : w.startsWith('rutina:') ? '🔁 ' + rName(w.slice(7)) : w.startsWith('alt:') ? ALT[w.slice(4)] || w : OK_WHY[w] || FREE_WHY[w] || w;
+
+  // ---------------------------------------------------------------- A dónde vas (adivinado por tus viajes)
+  // Mira los viajes que salieron cerca de aquí el mismo día de la semana a una hora parecida y se queda con el destino más repetido.
+  function guessDest(here, t = Date.now()) {
+    const d = db(); if (!d || !here) return null;
+    const dow = new Date(t).getDay(), m = nowMin(t), cand = [];
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2 || !x.start) continue;
+      const a = L[0], b = L[L.length - 1];
+      if (distKm(here, a) > 0.4 || distKm(a, b) < 0.3) continue;
+      const dm = Math.abs(nowMin(x.start) - m), sameDay = new Date(x.start).getDay() === dow;
+      if (dm > (sameDay ? 120 : 75)) continue;
+      cand.push({ b, w: (sameDay ? 2 : 1) });
+    }
+    if (!cand.length) return null;
+    let best = null;
+    for (const c of cand) { const s = cand.filter(o => distKm(o.b, c.b) < 0.3).reduce((a, o) => a + o.w, 0); if (!best || s > best.s) best = { ll: c.b, s }; }
+    const km = distKm(here, best.ll);
+    const pr = placeRoutine(best.ll);
+    return { ll: best.ll, km, walkMin: Math.round(km * 1.3 / F().cfg.walkKmh * 60), name: pr ? rName(pr.id) : null, sure: best.s >= 3 };
+  }
+  const walkedToday = () => (F() ? F().walk[ymd()] || 0 : 0);
+
+  // ---------------------------------------------------------------- Lluvia fuerte (open-meteo, como el tiempo del 3D)
+  let wx = null;
+  async function rainNow(here) {
+    if (!here) return null;
+    if (wx && Date.now() - wx.t < 15 * 60e3) return wx;
+    try {
+      const ctl = new AbortController(); setTimeout(() => ctl.abort(), 4000);
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${here[0].toFixed(3)}&longitude=${here[1].toFixed(3)}&current=precipitation,weather_code,temperature_2m&hourly=precipitation&forecast_hours=4&timezone=auto`;
+      const j = await (await fetch(u, { signal: ctl.signal })).json();
+      const c = j.current || {}, code = c.weather_code;
+      const hard = (c.precipitation || 0) >= 2 || [63, 65, 66, 67, 81, 82, 95, 96, 99].includes(code);
+      const dryH = ((j.hourly || {}).precipitation || []).findIndex(p => p > 0.2);
+      wx = { t: Date.now(), hard, rain: c.precipitation || 0, temp: c.temperature_2m, dryHours: dryH < 0 ? 4 : dryH };
+      return wx;
+    } catch { return null; }
+  }
+  const here = () => { try { const g = APP().gps(); return g && g.lat != null ? [g.lat, g.lon] : null; } catch { return null; } };
+  const speed = () => { try { const g = APP().gps(); return (g && g.speed) || 0; } catch { return 0; } };
+
+  // ---------------------------------------------------------------- Cuentas de la semana
+  function weekTrips(ws = weekStart()) {
+    const d = db(), f = F(); if (!d || !f) return [];
+    return (d.diary || []).filter(x => x.start >= ws && x.start < ws + 7 * 864e5).map(x => ({ ...x, why: f.why[x.id] || (x.start < f.since ? 'antes' : '') }));
+  }
+  function weekAlts(ws = weekStart()) { const f = F(); return f ? f.alt.filter(a => a.t >= ws && a.t < ws + 7 * 864e5) : []; }
+  const libres = ws => weekTrips(ws).filter(x => !justified(x.why)).length;
+
+  // Planta: crece con bus, andando y bici; los viajes sin motivo le quitan hojas; nunca se muere.
+  function plant() {
+    const f = F(); if (!f) return { level: 1, pts: 0 };
+    const now = Date.now(), from = Math.max(weekStart(now) - 3 * 7 * 864e5, weekStart(f.since)); let pts = 0;
+    pts += f.alt.filter(a => a.t >= from).length;
+    for (let w = from; w <= weekStart(now); w += 7 * 864e5) {
+      const L = libres(w), q = f.cfg.quota, done = w < weekStart(now);
+      pts -= L * 0.25 + Math.max(0, L - q);
+      if (done && weekTrips(w).some(x => x.why !== 'antes') && L <= q) pts += 2;      // semana dentro del cupo
+    }
+    const level = Math.max(1, Math.min(6, 1 + Math.floor(pts / 2)));
+    return { level, pts, wilt: libres() > f.cfg.quota };
+  }
+  function plantSvg(p, size = 150) {
+    const L = p.level, wilt = p.wilt, g = wilt ? '#b5a642' : '#4fb35c', g2 = wilt ? '#c9b85a' : '#6ad478';
+    const top = 150 - L * 17, bend = wilt ? 14 : 0;
+    let leaves = '';
+    for (let i = 0; i < L; i++) { const y = 148 - (i + 1) * 15, s = i % 2 ? 1 : -1, w = 22 + i * 2;
+      leaves += `<path d="M${115 + bend * i / 6} ${y} C${115 + s * w * .6} ${y - 4} ${115 + s * w} ${y - 14} ${115 + s * w} ${y - 22} C${115 + s * w * .4} ${y - 18} ${116} ${y - 10} ${115 + bend * i / 6} ${y}Z" fill="${i % 2 ? g2 : g}"/>`; }
+    const flower = L >= 6 && !wilt ? `<circle cx="${115 + bend}" cy="${top - 6}" r="10" fill="#f2c94c"/><circle cx="${115 + bend}" cy="${top - 6}" r="4.5" fill="#e08a1e"/>`
+      : L >= 5 && !wilt ? `<ellipse cx="${115 + bend}" cy="${top - 4}" rx="5" ry="8" fill="#9bd18f"/>` : '';
+    return `<svg width="${size}" height="${size}" viewBox="40 ${Math.min(30, top - 24)} 150 ${210 - Math.min(30, top - 24)}" aria-hidden="true">
+      <ellipse cx="115" cy="212" rx="62" ry="8" fill="rgba(0,0,0,.35)"/>
+      <path d="M75 168 L155 168 L146 212 L84 212 Z" fill="#b5653a"/><rect x="69" y="160" width="92" height="13" rx="4" fill="#c97445"/>
+      <path d="M115 162 Q${115 + bend * .4} ${(162 + top) / 2} ${115 + bend} ${top}" stroke="${wilt ? '#8a8a3a' : '#3f8f4a'}" stroke-width="5" fill="none" stroke-linecap="round"/>
+      ${leaves}${flower}</svg>`;
+  }
+  const PLANT_TXT = ['', 'Una semillita que asoma', 'Brote con dos hojas', 'Planta pequeña', 'Planta crecida', 'Le sale un capullo', '¡Ha florecido!'];
+
+  // Hucha de la bici eléctrica
+  function savings() { const f = F(); return f ? f.alt.reduce((a, x) => a + (x.eur || 0), 0) : 0; }
+  function bikeCalc() {
+    const d = db(), f = F(); if (!d || !f) return null;
+    const from = Date.now() - 28 * 864e5, T = (d.diary || []).filter(x => x.start >= from);
+    if (!T.length) return null;
+    const short = T.filter(x => (x.km || 0) <= 5);
+    const weeks = Math.max(1, (Date.now() - Math.min(...T.map(x => x.start))) / (7 * 864e5));
+    const kmWeek = short.reduce((a, x) => a + (x.km || 0), 0) / weeks;
+    const yearEur = kmWeek * 0.5 * perKm() * 52;
+    const s = savings(), price = f.cfg.ebikePrice || 1200;
+    return { pct: Math.round(short.length / T.length * 100), kmWeek, yearEur, saved: s, price, months: yearEur > 0 ? Math.max(0, Math.round((price - s) / (yearEur / 12))) : null };
+  }
+
+  // ---------------------------------------------------------------- Lo que pasa al arrancar
+  const sheet = document.createElement('div'); sheet.id = 'frenoSheet'; sheet.hidden = true; document.body.append(sheet);
+  const bar = document.createElement('div'); bar.id = 'frenoBar'; bar.hidden = true; document.body.append(bar);
+  function toast(html, ms = 7000) { bar.innerHTML = html; bar.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { bar.hidden = true; }, ms); }
+  bar.addEventListener('click', e => { const k = e.target.dataset.bus; if (k) busAnswer(k); bar.hidden = true; });
+
+  let cur = null;   // { id, t, here, dest, rain }
+  function setWhy(id, w, note) {
+    const f = F(); if (!f || !id) return;
+    const was = f.why[id]; f.why[id] = w; save();
+    if (was === w) { render(); return; }
+    if (note !== false) {
+      const L = libres() + (justified(w) ? 0 : (isSaved(id) ? 0 : 1)), q = f.cfg.quota;
+      if (justified(w)) toast(`<b>${esc(whyLabel(w))}</b> · no cuenta`, 4500);
+      else if (L > q) toast(`<b class="warn">⚠️ ${L} de ${q} viajes libres</b><span>Te has pasado esta semana. Solo te aviso: el contador vuelve a 0 el lunes.</span>`, 9000);
+      else toast(`<b>${esc(whyLabel(w))}</b> · viaje libre ${L} de ${q}`, 5000);
+    }
+    render();
+  }
+  const isSaved = id => !!((db() || {}).diary || []).find(x => x.id === id);
+
+  async function onStart() {
+    const f = F(); if (!f) return;
+    const t0 = Date.now(), tr = APP().trip(); if (!tr) return;
+    const id = 't' + tr.start;
+    if (f.why[id]) return;
+    // Si está a la vista el aviso de la ITV, espera a que lo contestes
+    for (let i = 0; i < 120 && $('#itvLockModal') && !$('#itvLockModal').hidden; i++) await new Promise(r => setTimeout(r, 1000));
+    try { const ok = JSON.parse(localStorage.getItem('voyager.itvLockOk') || 'null'); if (ok && /taller|itv/.test(ok.k) && Date.now() - ok.t < 15 * 60e3) return setWhy(id, 'taller'); } catch {}
+    const r = autoRoutine(t0);
+    if (r) return setWhy(id, 'rutina:' + r.id);
+    const sp = splitRoutine(t0);
+    if (sp) { const half = nowMin(t0) < 14 * 60 + 30 ? 'm' : 't', k = ymd(t0);
+      if (!f.split[k]) { f.split[k] = half; save(); }
+      if (f.split[k] === half) return setWhy(id, 'rutina:' + sp.id); }
+    let h = here();
+    for (let i = 0; i < 8 && !h; i++) { await new Promise(r => setTimeout(r, 1000)); h = here(); }
+    const w = await rainNow(h);
+    if (w && w.hard) return setWhy(id, 'lluvia');
+    const dest = guessDest(h, t0);
+    if (dest && dest.sure && dest.km > 0.3 && dest.walkMin * 2 > Math.max(0, f.cfg.walkMaxMin - walkedToday())) return setWhy(id, 'andar1h');
+    cur = { id, t: t0, here: h, dest, rain: w };
+    if (speed() > 8) { cur.late = true; return; }       // ya vas conduciendo: te pregunto al llegar
+    ask();
+  }
+  function ask(late) {
+    const f = F(); if (!cur || !f) return;
+    const L = libres(), q = f.cfg.quota, d = new Date(cur.t);
+    const asks = askRoutines(cur.t);
+    const opt = (k, ic, t, s) => `<button class="fopt" data-w="${k}"><span class="i">${ic}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></button>`;
+    const wxl = cur.rain ? `${cur.rain.rain > 0 ? '🌦️ Llovizna, no fuerte' : '🌤️ No llueve'}${cur.rain.temp != null ? ' · ' + Math.round(cur.rain.temp) + ' °C' : ''} · ` : '';
+    sheet.innerHTML = `<div class="fs"><div class="grab"></div>
+      <div class="fhead"><b>${late ? '¿Para qué has salido?' : '¿Para qué sales?'}</b><span class="pill">Libres: ${L} de ${q}</span></div>
+      <div class="fsub">${DAYN[d.getDay()][0].toUpperCase() + DAYN[d.getDay()].slice(1)}, ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}${cur.dest && cur.dest.name ? ' · Parece que vas a <b>' + esc(cur.dest.name) + '</b>' : ''}</div>
+      <div class="fsub small">${wxl}Hoy andando: ${walkedToday()} de ${f.cfg.walkMaxMin} min</div>
+      ${asks.map(r => opt('rutina:' + r.id, r.icon || '🔁', r.name, r.note || 'Rutina · no cuenta')).join('')}
+      ${opt('carga', '📦', 'Llevo carga', 'Instrumentos, compra grande… · no cuenta')}
+      ${opt('gente', '👥', 'Llevo a alguien', 'No cuenta')}
+      ${opt('cansado', '😮‍💨', 'Estoy muy cansado', late ? 'Cuenta como libre' : 'Te propongo el bus · cuenta como libre')}
+      ${opt('malo', '🤒', 'Estoy malo', 'No cuenta')}
+      ${opt('otro', '🙋', 'Otro motivo', 'Cuenta como viaje libre')}
+      <button class="flink" data-w="later">Ahora no</button></div>`;
+    sheet.hidden = false; sheet.dataset.late = late ? '1' : '';
+  }
+  function alternatives(w) {
+    const f = F(), c = cur; if (!f || !c) return;
+    const now = Date.now(), dest = c.dest, out = [];
+    const bus = f.cfg.bus;
+    if (bus && bus.time && (!bus.days || bus.days.includes(new Date(now).getDay()))) {
+      const left = mins(bus.time) - nowMin(now) - (bus.stopMin || 0);
+      if (left >= -1 && left <= 25) out.push(`<div class="fbus"><b>🚌 ${bus.line ? 'Línea ' + esc(bus.line) + ' · ' : ''}${esc(bus.time)}</b><span class="pill">${left <= 0 ? 'sal ya' : 'sal en ' + left + ' min'}</span><small>Parada a ${bus.stopMin || 0} min andando · ${eur(f.cfg.busPrice)} la ida</small></div>`
+        + `<button class="primary wide" data-a="bus">Voy en bus</button>`);
+    }
+    const walkLeft = f.cfg.walkMaxMin - walkedToday();
+    if (dest && dest.km <= f.cfg.walkKm) {
+      const carEur = dest.km * 2 * perKm();
+      out.unshift(`<div class="fnums"><div><b>${fmt(dest.km)}</b><small>km</small></div><div><b class="ok">${dest.walkMin}</b><small>min andando</small></div><div><b class="warn">${fmt(carEur, 2)}</b><small>€ ida y vuelta en coche</small></div></div>`);
+      if (dest.walkMin * 2 <= walkLeft) out.push(`<button class="okbtn wide" data-a="andar">Voy andando</button>`);
+      else out.push(`<p class="fsub small">Andando, ida y vuelta (${dest.walkMin * 2} min), pasarías de tu hora diaria.</p>`);
+    } else out.push(`<button class="okbtn wide" data-a="andar">Voy andando</button>`);
+    out.push(`<button class="wide" data-a="bici">🚲 Voy en bici</button>`);
+    out.push(`<button class="wide${f.cfg.hasEbike ? '' : ' dim'}" data-a="ebici">⚡ Voy en bici eléctrica${f.cfg.hasEbike ? '' : ' (cuando la tengas)'}</button>`);
+    sheet.innerHTML = `<div class="fs"><div class="grab"></div><div class="fhead"><b>¿Y si no vas en coche?</b></div>
+      <div class="fsub">${esc(whyLabel(w))}${dest && dest.name ? ' · a ' + esc(dest.name) : ''}</div>
+      ${c.rain && c.rain.dryHours >= 2 ? `<div class="fsub small">🌤️ Sin lluvia en las próximas ${c.rain.dryHours} horas</div>` : ''}
+      ${out.join('')}<button class="wide" data-a="coche">Voy en coche igualmente</button></div>`;
+    sheet.dataset.w = w;
+  }
+  function chooseAlt(k) {
+    const f = F(), c = cur; if (!f || !c) return;
+    const km = c.dest ? c.dest.km : 2.5;
+    const e = Math.max(0, km * 2 * perKm() - (k === 'bus' ? f.cfg.busPrice * 2 : 0));
+    f.alt.push({ id: 'a' + Date.now(), t: Date.now(), k, km: Math.round(km * 10) / 10, eur: Math.round(e * 100) / 100 });
+    if (f.alt.length > 1500) f.alt.splice(0, f.alt.length - 1500);
+    if (k === 'andar' && c.dest) { const d = ymd(); f.walk[d] = (f.walk[d] || 0) + c.dest.walkMin * 2; }
+    f.why[c.id] = 'alt:' + k; save();
+    sheet.hidden = true; cur = null;
+    // El coche no se mueve: el recorrido se descarta solo
+    try { APP().stopTrip(); } catch {}
+    toast(`<b>${ALT[k]} 🌱</b><span>Tu planta lo agradece. A la hucha: ${eur(e)}${k === 'andar' ? ' · y ganas en salud' : ''}.</span>`, 7000);
+    render();
+  }
+  sheet.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !cur) return;
+    if (b.dataset.w) {
+      const w = b.dataset.w;
+      if (w === 'later') { sheet.hidden = true; return; }
+      if ((w === 'cansado' || w === 'otro') && !sheet.dataset.late) { setWhy(cur.id, w, false); alternatives(w); return; }
+      setWhy(cur.id, w); sheet.hidden = true; cur = null; return;
+    }
+    if (b.dataset.a === 'coche') { const w = sheet.dataset.w; sheet.hidden = true; setWhy(cur.id, w); cur = null; return; }
+    if (b.classList.contains('dim')) return;
+    if (b.dataset.a) chooseAlt(b.dataset.a);
+  });
+  window.addEventListener('voyager-trip-start', () => { onStart().catch(() => {}); });
+  window.addEventListener('voyager-trip-end', () => {
+    const f = F(); if (!f) return;
+    const d = db(), last = (d.diary || [])[0];
+    if (last && Date.now() - (last.start + (last.mins || 0) * 60e3) < 5 * 60e3) {
+      const end = last.line && last.line.length ? last.line[last.line.length - 1] : null, pr = placeRoutine(end);
+      if (pr && !justified(f.why[last.id])) setWhy(last.id, 'rutina:' + pr.id);
+      else if (cur && cur.id === last.id && cur.late && !f.why[last.id]) ask(true);
+    }
+    if (!sheet.hidden && cur && !isSaved(cur.id) && !sheet.dataset.late) {}   // sigue abierto: puede que no saliera
+    render();
+  });
+  // Si ibas conduciendo al empezar, te pregunto cuando pares un rato
+  let stopT = 0;
+  window.addEventListener('voyager-gps', e => { const v = (e.detail && e.detail.speed) || 0;
+    if (!cur || !cur.late || !sheet.hidden) return;
+    if (v < 3) { if (!stopT) stopT = Date.now(); else if (Date.now() - stopT > 20000) { cur.late = false; ask(true); } } else stopT = 0; });
+
+  // ---------------------------------------------------------------- Aviso del bus con la app abierta
+  function busAnswer(k) { const f = F(); if (!f) return; f.busSeen = ymd(); save();
+    if (k === 'bus') { cur = cur || { id: 'nobus' + Date.now(), t: Date.now(), here: here(), dest: guessDest(here()) }; chooseAlt('bus'); } }
+  setInterval(() => {
+    const f = F(); if (!f || !f.cfg.bus || f.busSeen === ymd()) return;
+    const b = f.cfg.bus, now = Date.now(), dow = new Date(now).getDay();
+    if (b.days && !b.days.includes(dow)) return;
+    if (autoRoutine(mins(b.time) * 60e3 + new Date(new Date(now).setHours(0, 0, 0, 0)).getTime())) return;   // ese día vas en coche por rutina
+    const left = mins(b.time) - nowMin(now) - (b.stopMin || 0);
+    if (left > 8 || left < 0 || speed() > 5) return;
+    f.busSeen = ymd(); save();
+    toast(`<b>🚌 Tu bus pasa a las ${esc(b.time)}</b><span>${b.line ? 'Línea ' + esc(b.line) + '. ' : ''}Sal en ${left} min para llegar a la parada.</span><span class="btns"><button data-bus="bus">Voy en bus</button><button data-bus="no">Hoy no</button></span>`, 120000);
+  }, 30000);
+
+  // ---------------------------------------------------------------- Pantallas: Viajes (tu semana) y Coche (rutinas)
+  function weekHtml(ws, title) {
+    const f = F(), T = weekTrips(ws), A = weekAlts(ws), q = f.cfg.quota;
+    const L = T.filter(x => !justified(x.why)), km = T.reduce((a, x) => a + (x.km || 0), 0), cost = T.reduce((a, x) => a + (x.eur || 0), 0);
+    const by = {}; T.filter(x => justified(x.why) && x.why !== 'antes').forEach(x => { const k = x.why.startsWith('rutina:') ? 'Rutina' : (OK_WHY[x.why] || '').replace(/^\S+\s/, ''); by[k] = (by[k] || 0) + 1; });
+    const perDay = Array.from({ length: 7 }, (_, i) => T.filter(x => (new Date(x.start).getDay() + 6) % 7 === i).length);
+    const mx = Math.max(3, ...perDay), saved = A.reduce((a, x) => a + (x.eur || 0), 0);
+    const shortFree = L.filter(x => (x.km || 0) <= f.cfg.walkKm);
+    return `<div class="fweek"><div class="fnums big3"><div><b>${T.length}</b><small>viajes</small></div><div><b>${Math.round(km)}</b><small>km</small></div><div><b class="warn">${Math.round(cost)} €</b><small>coste</small></div></div>
+      <div class="row2"><b>Viajes libres</b><b class="${L.length > q ? 'bad' : L.length > q * .7 ? 'warn' : 'ok'}">${L.length} de ${q}</b></div>
+      <div class="fbar"><i style="width:${Math.min(100, L.length / q * 100)}%;background:${L.length > q ? 'var(--bad)' : L.length > q * .7 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
+      <div class="fsub small">${Object.entries(by).map(([k, n]) => esc(k) + ' ' + n).join(' · ') || 'Aún sin viajes justificados'}${L.length ? ' · Libres ' + L.length : ''}</div>
+      <div class="fdays">${perDay.map((n, i) => `<div><i style="height:${Math.round(n / mx * 60) + 3}px;background:${n ? 'var(--accent)' : 'var(--ok)'}"></i>${'LMXJVSD'[i]}</div>`).join('')}</div>
+      ${A.length ? `<div class="fsub">🌱 ${A.length} veces sin coche (${Object.entries(A.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + 1, o), {})).map(([k, n]) => (ALT[k] || k).split(' ')[0] + ' ' + n).join(' · ')}) · ahorrado ${eur(saved)}</div>` : ''}
+      ${shortFree.length ? `<div class="fsub">🥾 ${shortFree.length} viaje${shortFree.length > 1 ? 's' : ''} libre${shortFree.length > 1 ? 's' : ''} de menos de ${f.cfg.walkKm} km: ${eur(shortFree.reduce((a, x) => a + (x.km || 0) * 2 * perKm(), 0) / 2)} y unos ${Math.round(shortFree.reduce((a, x) => a + (x.km || 0) * 1.3 / f.cfg.walkKmh * 60, 0))} min de paseo.</div>` : ''}</div>`;
+  }
+  function render() {
+    const f = F(); if (!f) return;
+    let box = $('#frenoWeek');
+    const vt = $('#tab-viajes');
+    if (!box && vt) { box = document.createElement('div'); box.id = 'frenoWeek'; vt.prepend(box); }
+    if (box) {
+      const p = plant(), T = weekTrips().filter(x => x.why !== 'antes').sort((a, b) => b.start - a.start);
+      box.innerHTML = `<h2>Menos coche</h2><div class="card fcard">
+        <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando y bici</div>
+        <div class="fsub small">Hucha de la bici: <b>${eur(savings())}</b></div></div></div>
+        ${weekHtml(weekStart(), 'Esta semana')}
+        ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
+          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
+        <p class="hint">Rutinas, cupo y bici en Coche › Menos coche.</p></div>`;
+    }
+    renderCfg();
+  }
+  document.addEventListener('change', e => {
+    const s = e.target.closest('#frenoWeek select[data-trip]'); if (s) { setWhy(s.dataset.trip, s.value, false); return; }
+    const c = e.target.closest('#frenoCfg [data-cfg]'); if (c) { const f = F(), k = c.dataset.cfg;
+      f.cfg[k] = c.type === 'checkbox' ? c.checked : Number(String(c.value).replace(',', '.')) || DEF[k]; save(true); render(); return; }
+    const r = e.target.closest('#frenoCfg [data-rt]'); if (r) { const f = F(), x = f.routines.find(y => y.id === r.dataset.rt); if (x) { x.on = r.checked; save(true); render(); } }
+  });
+  function renderCfg() {
+    const box = $('#frenoCfg'), f = F(); if (!box || !f) return;
+    const dd = r => (r.days || []).map(d => DAYS[d]).join(' ');
+    const modeTxt = { auto: 'No pregunta', ask: 'Lo marcas al salir', split: 'Coche en una de las dos mitades del día', place: 'Al llegar allí no cuenta' };
+    const b = bikeCalc(), bus = f.cfg.bus;
+    box.innerHTML = `<div class="card"><h3>Tus rutinas</h3><p class="hint" style="margin-top:0">Viajes que no cuentan y en los que no te pregunta.</p>
+      ${f.routines.length ? f.routines.map(r => `<label class="frt"><span><b>${esc((r.icon || '🔁') + ' ' + r.name)}</b><small>${esc([dd(r), r.from && r.to && !(r.from === '00:00' && r.to === '23:59') ? r.from + '–' + r.to : '', modeTxt[r.mode] || ''].filter(Boolean).join(' · '))}${r.note ? ' · ' + esc(r.note) : ''}</small></span><input type="checkbox" class="tog" data-rt="${esc(r.id)}"${r.on !== false ? ' checked' : ''}></label>`).join('')
+        : '<p class="hint">Aún no hay rutinas guardadas. Se guardan en tus datos privados.</p>'}
+      ${bus ? `<div class="frt"><span><b>🚌 Tu bus</b><small>${bus.line ? 'Línea ' + esc(bus.line) + ' · ' : ''}${(bus.days || []).map(d => DAYS[d]).join(' ')} ${esc(bus.time)} · parada a ${bus.stopMin || 0} min · ${eur(f.cfg.busPrice)} la ida</small></span></div>` : ''}</div>
+      <div class="card"><h3>Reglas</h3>
+      <label class="frow">Viajes libres por semana<input type="number" min="1" max="50" data-cfg="quota" value="${f.cfg.quota}"></label>
+      <label class="frow">Andando, máximo al día (min)<input type="number" min="0" max="300" data-cfg="walkMaxMin" value="${f.cfg.walkMaxMin}"></label>
+      <label class="frow">Andando si es menos de (km)<input type="number" min="0" max="20" step="0.5" data-cfg="walkKm" value="${f.cfg.walkKm}"></label>
+      <label class="frow">Bus, precio de la ida (€)<input type="number" min="0" max="10" step="0.05" data-cfg="busPrice" value="${f.cfg.busPrice}"></label></div>
+      <div class="card"><h3>¿Me compro la bici eléctrica?</h3>
+      ${b ? `<div class="fnums"><div><b>${b.pct} %</b><small>de tus viajes son de menos de 5 km</small></div><div><b class="ok">${eur(Math.round(b.yearEur))}</b><small>al año si haces la mitad en bici</small></div></div>
+        <div class="fbar" style="height:14px"><i style="width:${Math.min(100, b.saved / b.price * 100)}%;background:var(--ok)"></i></div>
+        <div class="row2 fsub small"><span>Llevas ${eur(b.saved)} en la hucha</span><span>${b.months != null ? 'pagada en ~' + b.months + ' meses' : ''}</span></div>`
+        : '<p class="hint">Cuando haya viajes de las últimas 4 semanas, aquí verás cuánto te ahorraría.</p>'}
+      <div class="fsub small">${Object.entries(f.alt.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + (a.eur || 0), o), {})).map(([k, v]) => esc(ALT[k] || k) + ' +' + eur(v)).join(' · ')}</div>
+      <label class="frow">Precio de la bici (€)<input type="number" min="0" max="10000" step="50" data-cfg="ebikePrice" value="${f.cfg.ebikePrice}"></label>
+      <label class="frow">Ya la tengo<input type="checkbox" class="tog" data-cfg="hasEbike"${f.cfg.hasEbike ? ' checked' : ''}></label>
+      <p class="hint">Lo ahorrado = gasoil y desgaste del viaje en coche (unos ${fmt(perKm(), 2)} €/km; el seguro y los impuestos se pagan igual), menos el bus si vas en bus.</p></div>`;
+  }
+
+  // ---------------------------------------------------------------- Resumen del domingo (una vez por semana)
+  function sunday() {
+    const f = F(); if (!f) return;
+    const now = new Date(), ws = weekStart();
+    const isSun = now.getDay() === 0 && now.getHours() >= 18;
+    const target = isSun ? ws : ws - 7 * 864e5;           // el domingo por la tarde, esta semana; si no, la pasada
+    if ((f.seenWeek || 0) >= target || !weekTrips(target).some(x => x.why !== 'antes')) return;
+    if (!isSun && now.getDay() > 2) return;               // la pasada solo se enseña hasta el martes
+    f.seenWeek = target; save();
+    const p = plant(), e = new Date(target + 6 * 864e5);
+    sheet.innerHTML = `<div class="fs"><div class="grab"></div><div class="fhead"><b>Tu semana</b></div>
+      <div class="fsub">${new Date(target).getDate()} al ${e.getDate()} de ${e.toLocaleDateString('es-ES', { month: 'long' })}</div>
+      ${weekHtml(target)}<div class="fplant">${plantSvg(p, 90)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Meta de la semana que viene: ${f.cfg.quota} libres como mucho.</div></div></div>
+      <button class="primary wide" data-close="1">Vale</button></div>`;
+    sheet.hidden = false; cur = null;
+  }
+  sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
+
+  // Para el panel de datos y para probar
+  window.VoyagerFreno = { render, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: () => { cur = cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }; ask(); }, sunday };
+  const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); };
+  boot();
+  window.addEventListener('voyager-tab', () => render());
+})();
