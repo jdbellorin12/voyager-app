@@ -1,0 +1,366 @@
+// v68 (Jesús, 14/12/2026): NAVEGADOR PROPIO, sencillo pero fiable, al estilo de Apple Maps y SIN VOZ.
+// · Eliges destino (tus destinos guardados, que siguen solo en tus datos privados, o buscas uno) y la app te guía
+//   ella sola: flecha grande con la distancia y la calle, los carriles buenos en blanco, el giro siguiente y
+//   la hora de llegada. Mapa pequeño con la ruta en azul.
+// · Por qué la ruta de antes se volvía loca: Waze no deja ver su ruta y la app la ADIVINABA con otro servicio;
+//   cuando no coincidía, los intermitentes salían del lado contrario y la app recalculaba sin parar. Además
+//   la ruta encendía el intermitente sola en cualquier curva. Ahora la ruta es la que tú ves en pantalla y
+//   NUNCA toca los intermitentes (turn.js sigue con ROUTES = false: el lado lo deciden el coche y el mapa).
+// · La ruta sale de Valhalla (servidor gratuito de FOSSGIS, el que usa la web de OpenStreetMap) y, si falla,
+//   de OSRM. Una vez calculada, el seguimiento va en el aparato: no hace falta conexión salvo para recalcular.
+// · El avance se mide a lo largo de la línea de la ruta (no «paso a paso» como antes), así un GPS que baila
+//   no salta giros ni se queda pegado en uno. Para recalcular hace falta estar fuera de la ruta varias veces
+//   seguidas y unos segundos.
+(() => {
+  const $ = s => document.querySelector(s);
+  const NOW = () => Date.now();
+  const A = () => window.VoyagerApp, D = () => window.VoyagerDB && window.VoyagerDB.db();
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const rad = x => x * Math.PI / 180;
+  function distM(a, b, c, d) {
+    const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  }
+  const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+  function bearing(a, b, c, d) {
+    const y = Math.sin(rad(d - b)) * Math.cos(rad(c)), x = Math.cos(rad(a)) * Math.sin(rad(c)) - Math.sin(rad(a)) * Math.cos(rad(c)) * Math.cos(rad(d - b));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  // ============================================================ 1. Leer la ruta (formato OSRM; Valhalla lo da igual)
+  function decodePoly(str, prec) {
+    const f = Math.pow(10, prec), out = []; let i = 0, lat = 0, lon = 0;
+    while (i < str.length) {
+      for (const k of [0, 1]) {
+        let b, sh = 0, r = 0;
+        do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < str.length);
+        const v = (r & 1) ? ~(r >> 1) : (r >> 1);
+        if (k === 0) lat += v; else lon += v;
+      }
+      out.push([lat / f, lon / f]);
+    }
+    return out;
+  }
+  const geomPts = (g, prec) => !g ? [] : typeof g === 'string' ? decodePoly(g, prec) : (g.coordinates || []).map(([lon, lat]) => [lat, lon]);
+  function parseRoute(j, prec, src) {
+    const r = j && j.routes && j.routes[0], leg = r && r.legs && r.legs[0]; if (!leg || !leg.steps) return null;
+    let pts = geomPts(r.geometry, prec);
+    if (pts.length < 2) { pts = []; for (const s of leg.steps) for (const p of geomPts(s.geometry, prec)) { const q = pts[pts.length - 1]; if (!q || q[0] !== p[0] || q[1] !== p[1]) pts.push(p); } }
+    if (pts.length < 2) return null;
+    const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distM(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    const total = cum[cum.length - 1];
+    const sumD = leg.steps.reduce((s, x) => s + (x.distance || 0), 0) || total, k = total / sumD;
+    const steps = []; let at = 0, tt = 0;
+    for (const s of leg.steps) {
+      const m = s.maneuver || {}, in0 = s.intersections && s.intersections[0];
+      steps.push({ at: at * k, t: tt, type: m.type || '', mod: m.modifier || '', exit: m.exit || null,
+        lat: m.location ? m.location[1] : null, lon: m.location ? m.location[0] : null,
+        name: s.name || '', ref: s.ref || '', dest: s.destinations || '', rotary: s.rotary_name || '',
+        lanes: in0 && in0.lanes && in0.lanes.length > 1 ? in0.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid })) : null,
+        // carriles de los cruces de antes de llegar (por si el giro dice poco): el último cruce del paso anterior
+        dist: s.distance || 0, dur: s.duration || 0 });
+      at += s.distance || 0; tt += s.duration || 0;
+    }
+    // los carriles de un giro a veces vienen en el último cruce del tramo anterior
+    leg.steps.forEach((s, i) => {
+      if (i + 1 >= steps.length || steps[i + 1].lanes) return;
+      const xs = s.intersections || [], last = xs[xs.length - 1];
+      if (last && last.lanes && last.lanes.length > 1 && last.location && steps[i + 1].lat != null && distM(last.location[1], last.location[0], steps[i + 1].lat, steps[i + 1].lon) < 60)
+        steps[i + 1].lanes = last.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid }));
+    });
+    return { pts, cum, total, dur: r.duration || tt, steps, src, got: NOW() };
+  }
+
+  // ============================================================ 2. ¿Por dónde vas de la ruta?
+  // Se busca el punto de la línea más cercano, solo un poco por detrás y por delante de donde ibas,
+  // para que una calle que pasa dos veces cerca (ida y vuelta) no te mande a otro trozo.
+  function locate(R, g, prevAlong) {
+    const kx = 111320 * Math.cos(rad(g.lat)), ky = 110540, near = 22 + Math.min(25, g.acc || 0);
+    const scan = (lo, hi) => {
+      let best = null;
+      for (let i = 1; i < R.pts.length; i++) {
+        if (R.cum[i] < lo || R.cum[i - 1] > hi) continue;
+        const [la, oa] = R.pts[i - 1], [lb, ob] = R.pts[i];
+        const ax = (oa - g.lon) * kx, ay = (la - g.lat) * ky, bx = (ob - g.lon) * kx, by = (lb - g.lat) * ky;
+        const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+        const d = Math.hypot(ax + t * dx, ay + t * dy);
+        // ir en contra del sentido de la ruta cuenta como más lejos (evita pegarse a la vuelta por la misma calle)
+        let pen = 0;
+        if (g.heading != null && (g.speed || 0) > 8) { const sb = bearing(la, oa, lb, ob); if (Math.abs(angDiff(g.heading, sb)) > 100) pen = 25; }
+        const c = { score: d + pen, d, along: R.cum[i - 1] + t * (R.cum[i] - R.cum[i - 1]), seg: i };
+        if (!best || c.score < best.score) best = c;
+      }
+      return best;
+    };
+    if (prevAlong == null) return scan(-1, Infinity);
+    // primero, solo un poco por delante de donde ibas: si la ruta vuelve luego por la misma calle no se salta lo de en medio
+    const a = scan(prevAlong - 30, prevAlong + 120 + (g.speed || 0) * 2);
+    if (a && a.score < near) return a;
+    const b = scan(prevAlong - 60, prevAlong + 400 + (g.speed || 0) * 4);
+    if (b && b.score < near) return b;
+    const c = scan(-1, Infinity);
+    return c && c.score < near ? c : (a || b || c);
+  }
+  // Pasos que no cambian nada para ti (sigue recto, cambia el nombre de la calle): no se enseñan como giro
+  const quiet = s => s.type === 'depart' || s.type === 'new name' || s.type === 'notification'
+    || ((s.type === 'continue' || s.type === 'turn') && (s.mod === 'straight' || !s.mod));
+  function nextSteps(R, along) {
+    const out = [];
+    for (const s of R.steps) { if (s.at <= along + 4 || quiet(s)) continue; out.push(s); if (out.length >= 2) break; }
+    return out;
+  }
+  function remainSec(R, along) {
+    const st = R.steps; let i = 0; while (i + 1 < st.length && st[i + 1].at <= along) i++;
+    const s = st[i], len = (st[i + 1] ? st[i + 1].at : R.total) - s.at, f = len > 0 ? Math.min(1, Math.max(0, (along - s.at) / len)) : 0;
+    return Math.max(0, R.dur - (s.t + f * s.dur));
+  }
+
+  // ============================================================ 3. Textos y flechas (en español, sin tecnicismos)
+  const SIDE = m => /left/.test(m) ? 'izquierda' : /right/.test(m) ? 'derecha' : '';
+  const ord = n => n + '.ª';
+  function stepText(s) {
+    const side = SIDE(s.mod), onto = s.name || s.ref || '';
+    switch (s.type) {
+      case 'arrive': return { t: 'Llegas a tu destino', n: '' };
+      case 'roundabout': case 'rotary': case 'roundabout turn':
+        return { t: s.exit ? `En la rotonda, toma la ${ord(s.exit)} salida` : 'Entra en la rotonda', n: onto };
+      case 'exit roundabout': case 'exit rotary': return { t: 'Sal de la rotonda', n: onto };
+      case 'fork': return { t: side ? `Mantente a la ${side}` : 'Sigue recto en la bifurcación', n: onto || s.dest };
+      case 'off ramp': return { t: side ? `Toma la salida de la ${side}` : 'Toma la salida', n: s.dest || onto };
+      case 'on ramp': return { t: 'Toma la entrada', n: onto || s.dest };
+      case 'merge': return { t: 'Incorpórate', n: onto };
+      case 'end of road': return { t: side ? `Al final, gira a la ${side}` : 'Al final de la calle', n: onto };
+      case 'continue': return { t: side ? `Sigue a la ${side}` : 'Sigue recto', n: onto };
+      default:
+        if (s.mod === 'uturn') return { t: 'Cambia de sentido', n: onto };
+        if (/sharp/.test(s.mod)) return { t: `Gira cerrado a la ${side}`, n: onto };
+        if (/slight/.test(s.mod)) return { t: `Ligeramente a la ${side}`, n: onto };
+        if (side) return { t: `Gira a la ${side}`, n: onto };
+        return { t: 'Sigue recto', n: onto };
+    }
+  }
+  // Flecha grande (dibujo de línea, como en Apple Maps). Las de la izquierda son las de la derecha en espejo.
+  const ARW = {
+    straight: '<path d="M32 56V10M18 24l14-14 14 14"/>',
+    right: '<path d="M22 56V30a8 8 0 018-8h22M40 10l12 12-12 12"/>',
+    slight: '<path d="M24 56V36c0-6 3-10 8-14l14-11M34 9h13v13"/>',
+    sharp: '<path d="M18 10v24a10 10 0 0017 7l14-14M49 41V27H35"/>',
+    uturn: '<path d="M42 56V24a12 12 0 00-24 0v10M8 26l10 10 10-10"/>',
+    arrive: '<path d="M18 58V8M18 10h28l-6 9 6 9H18"/>',
+  };
+  function roSvg(exit) {
+    // rotonda: círculo, entrada abajo y la salida marcada (en España se gira a la izquierda: 1.ª = derecha)
+    const n = Math.max(1, Math.min(6, exit || 1)), a = rad(90 - (n - 1) * 90 + 0) ; // 1.ª derecha, 2.ª recto, 3.ª izquierda…
+    const ex = 32 + 14 * Math.cos(a), ey = 30 - 14 * Math.sin(a), ox = 32 + 26 * Math.cos(a), oy = 30 - 26 * Math.sin(a);
+    return `<circle cx="32" cy="30" r="14" opacity=".45"/><path d="M32 58V44"/><path d="M${ex.toFixed(1)} ${ey.toFixed(1)}L${ox.toFixed(1)} ${oy.toFixed(1)}"/><text x="32" y="36" text-anchor="middle" font-size="16" stroke="none" fill="currentColor" font-weight="700">${n}</text>`;
+  }
+  function arrowSvg(s) {
+    let body, flip = /left/.test(s.mod);
+    if (/roundabout|rotary/.test(s.type) && !/^exit/.test(s.type)) { body = roSvg(s.exit); flip = false; }
+    else if (s.type === 'arrive') { body = ARW.arrive; flip = false; }
+    else if (s.mod === 'uturn') { body = ARW.uturn; flip = false; }
+    else if (/sharp/.test(s.mod)) body = ARW.sharp;
+    else if (/slight/.test(s.mod) || s.type === 'fork' || s.type === 'off ramp' || s.type === 'on ramp' || s.type === 'merge') body = /left|right/.test(s.mod) ? ARW.slight : ARW.straight;
+    else if (/left|right/.test(s.mod)) body = ARW.right;
+    else body = ARW.straight;
+    return `<svg viewBox="0 0 64 64" class="navarw" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"${flip ? ' style="transform:scaleX(-1)"' : ''}>${body}</svg>`;
+  }
+  // Carriles: cada uno con sus flechas dibujadas (no letras, que en el iPhone pueden salir raras)
+  function laneSvg(inds) {
+    const one = i => {
+      const flip = /left/.test(i) ? ' transform="translate(64 0) scale(-1 1)"' : '';
+      const b = /uturn/.test(i) ? ARW.uturn : /sharp/.test(i) ? ARW.sharp : /slight/.test(i) ? ARW.slight : /left|right/.test(i) ? ARW.right : ARW.straight;
+      return `<g${/uturn/.test(i) ? '' : flip}>${b}</g>`;
+    };
+    return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">${(inds.length ? inds : ['straight']).map(i => one(i === 'none' ? 'straight' : i)).join('')}</svg>`;
+  }
+  function lanesHtml(s) {
+    if (!s || !s.lanes) return '';
+    return s.lanes.map(l => `<span class="navln${l.ok ? ' on' : ''}">${laneSvg(l.ind)}</span>`).join('');
+  }
+  // Sin carriles en el mapa: una pista sencilla para giros de verdad (no en rotondas)
+  function laneHint(s) {
+    if (!s || s.lanes) return '';
+    if (/roundabout|rotary|arrive/.test(s.type)) return '';
+    if (s.type === 'off ramp' || s.type === 'fork') return SIDE(s.mod) ? `Ve por la ${SIDE(s.mod)}` : '';
+    if (/^(left|right|sharp left|sharp right)$/.test(s.mod)) return `Ponte a la ${SIDE(s.mod)}`;
+    return '';
+  }
+  const fmtD = m => m < 1000 ? (m < 100 ? Math.max(10, Math.round(m / 10) * 10) : Math.round(m / 50) * 50) + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km';
+
+  // ============================================================ 4. Calcular la ruta
+  async function fetchJ(url, ms = 12000) {
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), ms);
+    try { const r = await fetch(url, ac ? { signal: ac.signal } : {}); if (!r.ok) throw new Error('ruta ' + r.status); return await r.json(); }
+    finally { if (to) clearTimeout(to); }
+  }
+  async function routeFrom(g, to) {
+    const head = g.heading != null && (g.speed || 0) > 5 ? Math.round(g.heading) : null;
+    // 1) Valhalla (FOSSGIS): sale en el sentido en el que ya vas (no te manda a dar la vuelta)
+    try {
+      const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), { lat: to.lat, lon: to.lon }],
+        costing: 'auto', directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
+      const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
+      const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
+    } catch (e) { stat('fail'); }
+    // 2) OSRM de reserva
+    const b = head != null ? `&bearings=${head},45;` : '';
+    const j = await fetchJ(`https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(6)},${g.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}?steps=true&overview=full&geometries=geojson${b}`);
+    const R = parseRoute(j, 5, 'osrm'); if (!R) throw new Error('sin ruta');
+    return R;
+  }
+
+  // ============================================================ 5. Estado del viaje guiado
+  const KEY = 'voyager.nav';
+  const N = { to: null, R: null, along: null, off: 0, offT: 0, busy: false, lastTry: 0, err: '', arrivedT: 0, msg: '' };
+  function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
+  function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
+  async function start(to) {
+    N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0;
+    lsSet(KEY, { to, t: NOW() });
+    recentAdd(to);
+    paint(); await reroute(true);
+  }
+  function stop() { N.to = null; N.R = null; N.along = null; lsSet(KEY, null); paint(); }
+  function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
+  async function reroute(first) {
+    const g = gpsNow(); if (!N.to || N.busy) return;
+    if (!g) { N.err = 'Esperando al GPS…'; paint(); return; }
+    if (NOW() - N.lastTry < (first ? 0 : 8000)) return;
+    N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
+    try {
+      const R = await routeFrom(g, N.to);
+      N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
+      stat(first ? 'rutas' : 'recalc');
+    } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
+    finally { N.busy = false; paint(); }
+  }
+  function onGps(g) {
+    if (!N.to) return;
+    if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
+    const L = locate(N.R, g, N.along); if (!L) return;
+    const tol = 35 + Math.min(40, g.acc || 0);
+    if (L.d > tol && (g.speed == null || g.speed > 3)) {
+      if (!N.off) N.offT = NOW(); N.off++;
+      // fuera de la ruta de verdad: 3 veces seguidas y al menos 5 s (un salto del GPS no cuenta)
+      if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
+    } else { N.off = 0; N.msg = ''; N.along = L.along; }
+    const left = N.R.total - (N.along || 0);
+    if (!N.arrivedT && N.along != null && (left < 30 || distM(g.lat, g.lon, N.to.lat, N.to.lon) < 35)) { N.arrivedT = NOW(); stat('llegada'); }
+    if (N.arrivedT && NOW() - N.arrivedT > 15000) stop();
+    paint();
+  }
+  window.addEventListener('voyager-gps', e => { try { onGps(e.detail); } catch {} });
+
+  // ============================================================ 6. Pantalla
+  const dash = $('#dash'), view = $('#dash .dview');
+  if (!dash || !view) return;
+  view.insertAdjacentHTML('beforeend', `
+    <div id="navBan" class="navban" hidden></div>
+    <div id="navBot" class="navbot" hidden><div class="naveta"><b id="navEta"></b><span id="navLeft"></span></div>
+      <button id="navMapBtn" class="navbtn" aria-label="Mapa">🗺</button><button id="navEnd" class="navbtn red">Terminar</button></div>
+    <div id="navMap" class="navmap" hidden></div>
+    <div class="dov dov-bl"><button id="navGo" class="dround blue" aria-label="Ir a un destino"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Ir a</span></button></div>`);
+  const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap');
+  let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
+  function paint() {
+    const on = !!N.to;
+    dash.classList.toggle('nav-on', on);
+    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R;
+    if (!on) { lastHtml = ''; return; }
+    let html;
+    const R = N.R, along = N.along ?? 0;
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`;
+    else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
+    else {
+      const [s, s2] = nextSteps(R, along);
+      if (!s) html = '';
+      else {
+        const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '', hint = d < 400 ? laneHint(s) : '';
+        html = `<div class="navmain${N.msg ? ' gray' : ''}"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}</div>`
+          + `<div class="navs">${esc(tx.t)}${tx.n ? ' · <b>' + esc(tx.n) + '</b>' : ''}</div>${hint ? `<div class="navhint">${esc(hint)}</div>` : ''}</div></div>`
+          + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
+          + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
+      }
+      const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
+      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${Math.max(1, Math.round(sec * 1.15 / 60))} min · ${fmtD(left)}${N.to.name ? ' · ' + N.to.name : ''}`;
+      if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
+      if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
+    }
+    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; dash.style.setProperty('--navh', ban.offsetHeight + 'px'); }
+    paintMap();
+  }
+  function paintMap() {
+    if (mapEl.hidden || typeof L === 'undefined') return;
+    const g = gpsNow();
+    if (!map) {
+      map = L.map(mapEl, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
+    }
+    if (!line || line._r !== N.R) { if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R; }
+    if (g) {
+      if (!me) me = L.circleMarker([g.lat, g.lon], { radius: 7, color: '#fff', weight: 3, fillColor: '#2f8bff', fillOpacity: 1 }).addTo(map);
+      me.setLatLng([g.lat, g.lon]);
+      const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
+      if (!map._lastPan || NOW() - map._lastPan > 1500) { map.setView([g.lat, g.lon], z, { animate: false }); map._lastPan = NOW(); }
+    }
+  }
+  $('#navEnd').addEventListener('click', stop);
+  $('#navMapBtn').addEventListener('click', () => { mapOn = !mapOn; lsSet('voyager.navMap', mapOn); paint(); if (map) setTimeout(() => map.invalidateSize(), 50); });
+
+  // ---------------------------------------------------------------- Elegir destino
+  const RECENT = 'voyager.navRecent';
+  function recentAdd(to) {
+    if (to.saved) return;   // los guardados ya salen arriba
+    const r = lsGet(RECENT, []).filter(x => Math.abs(x.lat - to.lat) > 1e-4 || Math.abs(x.lon - to.lon) > 1e-4);
+    r.unshift({ name: to.name, lat: to.lat, lon: to.lon }); lsSet(RECENT, r.slice(0, 6));
+  }
+  const sheet = $('#dSheet');
+  function openSheet() {
+    const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []);
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3>
+      <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
+      <div class="navres"></div>
+      ${dests.length ? '<div class="navgrp">Tus destinos</div>' + dests.map((x, i) => `<button class="navrow" data-d="${i}"><span class="navi">${/casa/i.test(x.name) ? '⌂' : '★'}</span><span>${esc(x.name)}</span></button>`).join('') : ''}
+      ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
+      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Tus destinos guardados (en Coche) también salen aquí.</p>' : ''}</div>`;
+    sheet.hidden = false;
+    const res = sheet.querySelector('.navres');
+    sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
+    sheet.querySelector('.navq').onsubmit = async ev => {
+      ev.preventDefault();
+      const q = sheet.querySelector('.navq input').value.trim(); if (!q) return;
+      res.innerHTML = '<p class="hint">Buscando…</p>';
+      try {
+        const g = gpsNow(), vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
+        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
+        if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
+        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 3).join(','), lat: +x.lat, lon: +x.lon }));
+        if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
+        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}</span></button>`).join('');
+        res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { sheet.hidden = true; start(list[+b.dataset.s]); });
+      } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
+    };
+    sheet.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
+      const x = dests[+b.dataset.d]; b.disabled = true;
+      try {
+        const p = window.VoyagerTurn && await window.VoyagerTurn.geocode(x.query);
+        if (!p) { b.disabled = false; res.innerHTML = '<p class="bad">No encuentro esa dirección.</p>'; return; }
+        sheet.hidden = true; start({ name: x.name, lat: p.lat, lon: p.lon, saved: true });
+      } catch { b.disabled = false; res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
+    });
+    sheet.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { sheet.hidden = true; start(rec[+b.dataset.r]); });
+  }
+  $('#navGo').addEventListener('click', openSheet);
+
+  // Si la app se recarga a mitad de camino, sigue guiando
+  const s0 = saved(); if (s0) { N.to = s0.to; paint(); }
+  setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
+
+  window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
+    _t: { parseRoute, locate, nextSteps, stepText, laneHint, remainSec, decodePoly, N, onGps } };
+})();

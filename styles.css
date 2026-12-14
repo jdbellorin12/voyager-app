@@ -681,3 +681,38 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 #frenoBar[hidden] { display: none; } #frenoBar b { display: block; } #frenoBar span { display: block; font-size: 14px; color: #cfd6e0; }
 #frenoBar .btns { display: flex; gap: 8px; margin-top: 8px; } #frenoBar .btns button { min-height: 38px; padding: 6px 12px; }
 #frenoBar b.warn { color: #e3a008; }
+
+/* v68: navegador propio (nav.js), al estilo de Apple Maps, sin voz */
+.navban { position: absolute; z-index: 6; left: 10px; right: 10px; top: calc(8px + env(safe-area-inset-top)); border-radius: 18px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.45); background: #0f6fd6; color: #fff; }
+.navmain { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.navmain.gray { background: #4a505a; }
+.navico { flex: none; width: 64px; height: 64px; }
+.navarw { width: 64px; height: 64px; display: block; }
+.navtx { min-width: 0; }
+.navd { font-size: 32px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.navs { font-size: 17px; line-height: 1.25; margin-top: 2px; }
+.navs b { font-weight: 700; }
+.navhint { font-size: 15px; font-weight: 700; margin-top: 4px; color: #fff; background: rgba(0,0,0,.22); display: inline-block; padding: 2px 8px; border-radius: 8px; }
+.navlanes { display: flex; justify-content: center; gap: 8px; padding: 8px 10px; background: #0b4f99; }
+.navln { width: 46px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: rgba(255,255,255,.35); border: 1.5px solid rgba(255,255,255,.25); }
+.navln.on { background: #fff; color: #0b4f99; border-color: #fff; }
+.navln svg { width: 30px; height: 30px; }
+.navthen { background: #0b4f99; padding: 6px 14px 8px; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+.navthen .navarw { width: 22px; height: 22px; }
+.navbot { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); background: rgba(22,24,28,.94); }
+.naveta b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.naveta span { display: block; color: #aab3c7; font-size: 14px; }
+#dash .navbtn { min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background: #3a3f47; color: #fff; font-size: 15px; }
+#dash .navbtn:first-of-type { margin-left: auto; }
+#dash .navbtn.red { background: #8a2c2c; }
+.navmap { position: absolute; z-index: 5; left: 10px; bottom: 84px; width: min(42%, 230px); aspect-ratio: 1; border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
+#dash.nav-on .dov-tr { display: none; }
+#dash.nav-on .dov-tl { top: calc(var(--navh, 120px) + 16px + env(safe-area-inset-top)); }
+#dash.nav-on .dov-bl { display: none; }
+#dash.nav-on .dov-br { bottom: 84px; }
+.navsheet .navq { display: flex; gap: 8px; margin: 6px 0 10px; }
+.navsheet .navq input { flex: 1; min-width: 0; font-size: 16px; }
+.navsheet .navgrp { color: #9aa3ad; font-size: 13px; margin: 12px 2px 4px; text-transform: uppercase; letter-spacing: .04em; }
+#dash .navsheet .navrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; min-height: 52px; border-radius: 14px; margin-bottom: 6px; justify-content: flex-start; }
+.navsheet .navrow small { color: #9aa3ad; margin-left: 6px; }
+.navsheet .navi { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid #8fd3ff; display: inline-flex; align-items: center; justify-content: center; flex: none; }
