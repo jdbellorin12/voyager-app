@@ -17,10 +17,10 @@
   const fmt = (n, d = 1) => Number(n).toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
   const DAYN = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   const DAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
-  const OK_WHY = { carga: '📦 Carga', gente: '👥 Llevo a alguien', malo: '🤒 Estoy malo', lluvia: '🌧️ Llueve fuerte', taller: '🔧 Taller o ITV', andar1h: '🥾 Andando pasaría de tu hora diaria' };
+  const OK_WHY = { carga: '📦 Carga', coche: '⛽ Cosas del coche', gente: '👥 Llevo a alguien', malo: '🤒 Estoy malo', lluvia: '🌧️ Llueve fuerte', taller: '🔧 Taller o ITV', andar1h: '🥾 Andando pasaría de tu hora diaria' };
   const FREE_WHY = { cansado: '😮‍💨 Muy cansado', otro: '🙋 Otro motivo', '': 'Sin contestar' };
   const ALT = { bus: '🚌 Bus', andar: '🥾 Andando', bici: '🚲 Bici', ebici: '⚡ Bici eléctrica' };
-  const DEF = { quota: 10, walkMaxMin: 60, walkKm: 3, walkKmh: 5, busPrice: 0.7, ebikePrice: 1200, hasEbike: false };
+  const DEF = { quota: 10, walkMaxMin: 60, walkKm: 3, walkKmh: 5, busPrice: 0.7, busMonthly: 22, hasBono: false, ebikePrice: 1200, hasEbike: false };
 
   function F() {
     const d = db(); if (!d) return null;
@@ -104,11 +104,27 @@
   function weekAlts(ws = weekStart()) { const f = F(); return f ? f.alt.filter(a => a.t >= ws && a.t < ws + 7 * 864e5) : []; }
   const libres = ws => weekTrips(ws).filter(x => !justified(x.why)).length;
 
+  // Días sostenibles: días de trabajo ya terminados en los que no hubo ningún viaje en coche (Jesús abre la app
+  // siempre que coge el coche, así que fue andando, en bus o en bici). Los días sin clase van en cfg.offDays.
+  function susDays(from, to = Date.now()) {
+    const f = F(), d = db(); if (!f || !d) return [];
+    const work = f.cfg.workDays || [1, 2, 3, 4, 5], off = new Set(f.cfg.offDays || []), out = [];
+    const car = new Set((d.diary || []).map(x => ymd(x.start)));
+    const t0 = new Date(Math.max(from, f.since || 0)); t0.setHours(0, 0, 0, 0);
+    const today0 = new Date(to); today0.setHours(0, 0, 0, 0);
+    for (let t = t0.getTime(); t < today0.getTime(); t += 864e5) {
+      const k = ymd(t + 12 * 3600e3), dow = new Date(t + 12 * 3600e3).getDay();
+      if (work.includes(dow) && !off.has(k) && !car.has(k)) out.push(k);
+    }
+    return out;
+  }
   // Planta: crece con bus, andando y bici; los viajes sin motivo le quitan hojas; nunca se muere.
   function plant() {
     const f = F(); if (!f) return { level: 1, pts: 0 };
     const now = Date.now(), from = Math.max(weekStart(now) - 3 * 7 * 864e5, weekStart(f.since)); let pts = 0;
+    const altDays = new Set(f.alt.filter(a => a.t >= from).map(a => ymd(a.t)));
     pts += f.alt.filter(a => a.t >= from).length;
+    pts += susDays(from).filter(k => !altDays.has(k)).length;   // día de trabajo sin coche (sin apuntar cómo fuiste)
     for (let w = from; w <= weekStart(now); w += 7 * 864e5) {
       const L = libres(w), q = f.cfg.quota, done = w < weekStart(now);
       pts -= L * 0.25 + Math.max(0, L - q);
@@ -135,6 +151,25 @@
 
   // Hucha de la bici eléctrica
   function savings() { const f = F(); return f ? f.alt.reduce((a, x) => a + (x.eur || 0), 0) : 0; }
+  // ¿Compensa el abono de bus (30 días ilimitados)? Cada «Voy en bus» es ida y vuelta (2 viajes). Los viajes libres en coche
+  // de días con bus podrían haber sido 2 viajes más en bus.
+  // El abono de 30 días (22 €, viajes ilimitados): se miran los últimos 30 días (o desde que empezó esto).
+  function busMonth(t = Date.now()) {
+    const f = F(), d = db(); if (!f || !d) return null;
+    const from = Math.max(t - 30 * 864e5, f.since || 0), to = t;
+    const rides = f.alt.filter(a => a.k === 'bus' && a.t >= from && a.t <= to).length * 2;
+    const days = (f.cfg.bus && f.cfg.bus.days) || [1, 2, 3, 4, 5];
+    const could = (d.diary || []).filter(x => x.start >= from && x.start <= to && !justified(f.why[x.id] || '') && days.includes(new Date(x.start).getDay())).length;
+    const per = f.cfg.busPrice || 0.7, flat = f.cfg.busMonthly || 22;
+    const daysGone = Math.max(1, (to - from) / 864e5);
+    const proj = Math.round(rides / daysGone * 30);
+    return { rides, eur: rides * per, could, eurMax: (rides + could) * per, flat, per, need: Math.ceil(flat / per), proj, projEur: proj * per, days: Math.round(daysGone) };
+  }
+  const busHtml = () => { const b = busMonth(); if (!b || !F().cfg.bus) return '';
+    const ok = b.projEur >= b.flat;
+    return `<div class="fsub">🚌 <b>${b.days < 30 ? 'En ' + b.days + ' día' + (b.days > 1 ? 's' : '') : 'Últimos 30 días'}: ${b.rides} viajes en bus</b> = ${eur(b.eur)} con el bono de ${eur(b.per)} · abono de 30 días ${eur(b.flat)}.
+      ${b.rides ? `Al ritmo de ahora, unos ${b.proj} en 30 días (${eur(b.projEur)}): ${ok ? '<b class="ok">te compensaría el abono</b>' : 'aún no compensa el abono'}.` : ''}
+      El abono compensa desde ${b.need} viajes en 30 días.${b.could ? ` Además, ${b.could} viaje${b.could > 1 ? 's' : ''} libre${b.could > 1 ? 's' : ''} en coche en días de bus (${eur(b.eurMax)} si hubieran sido en bus).` : ''}</div>`; };
   function bikeCalc() {
     const d = db(), f = F(); if (!d || !f) return null;
     const from = Date.now() - 28 * 864e5, T = (d.diary || []).filter(x => x.start >= from);
@@ -161,12 +196,34 @@
     if (note !== false) {
       const L = libres() + (justified(w) ? 0 : (isSaved(id) ? 0 : 1)), q = f.cfg.quota;
       if (justified(w)) toast(`<b>${esc(whyLabel(w))}</b> · no cuenta`, 4500);
+      else if (isSaved(id)) costToast(id);
       else if (L > q) toast(`<b class="warn">⚠️ ${L} de ${q} viajes libres</b><span>Te has pasado esta semana. Solo te aviso: el contador vuelve a 0 el lunes.</span>`, 9000);
       else toast(`<b>${esc(whyLabel(w))}</b> · viaje libre ${L} de ${q}`, 5000);
     }
     render();
   }
   const isSaved = id => !!((db() || {}).diary || []).find(x => x.id === id);
+
+  // Motor en frío (idea de Jesús, 14/12): un viaje corto con el motor frío es el que más gasta (unos 12 L/100 frente
+  // a 8,5 de media) y el que más ensucia el motor. Frío = lleva 3 horas o más parado (o es el primero del día).
+  const COLD_H = 3, COLD_KM = 3;
+  function coldShort(t0, dest, w) {
+    if (!dest || !(dest.km > 0) || dest.km > COLD_KM) return null;
+    const prev = ((db() || {}).diary || []).find(x => x.start < t0 - 60e3);
+    const h = prev ? (t0 - (prev.start + (prev.mins || 0) * 60e3)) / 3.6e6 : 99;
+    if (h < COLD_H) return null;
+    return { h: Math.round(h), temp: w && w.temp != null ? Math.round(w.temp) : null };
+  }
+  const coldHtml = c => !c ? '' : `<div class="fcold">❄️ <b>Motor frío${c.h < 24 ? ' (parado ' + c.h + ' h)' : ''} y viaje corto.</b> Es cuando más gasta, casi la mitad más (unos 12 L/100 en vez de 8,5), y cuando más ensucia el motor.${c.temp != null && c.temp <= 8 ? ' Y hoy hace ' + c.temp + ' °C.' : ''}</div>`;
+
+  // Lo que te ha costado un viaje (el gasoil y lo que se lleva el coche por cada km), para verlo al aparcar
+  const tripEur = x => x ? (x.eur != null ? x.eur : (x.km || 0) * perKm()) : 0;
+  function costToast(id) {
+    const f = F(), x = ((db() || {}).diary || []).find(y => y.id === id); if (!f || !x) return;
+    const ws = weekStart(x.start), L = weekTrips(ws).filter(y => !justified(y.why)), q = f.cfg.quota;
+    const sum = L.reduce((a, y) => a + tripEur(y), 0);
+    toast(`<b>💸 Este viaje: ${eur(tripEur(x))}</b><span>${fmt(x.km || 0)} km sin motivo. Esta semana, en viajes libres: ${eur(sum)} (${L.length} de ${q}).</span>${L.length > q ? '<span class="warn">⚠️ Te has pasado del cupo. Solo te aviso.</span>' : ''}`, 10000);
+  }
 
   async function onStart() {
     const f = F(); if (!f) return;
@@ -188,7 +245,7 @@
     if (w && w.hard) return setWhy(id, 'lluvia');
     const dest = guessDest(h, t0);
     if (dest && dest.sure && dest.km > 0.3 && dest.walkMin * 2 > Math.max(0, f.cfg.walkMaxMin - walkedToday())) return setWhy(id, 'andar1h');
-    cur = { id, t: t0, here: h, dest, rain: w };
+    cur = { id, t: t0, here: h, dest, rain: w, cold: coldShort(t0, dest, w) };
     if (speed() > 8) { cur.late = true; return; }       // ya vas conduciendo: te pregunto al llegar
     ask();
   }
@@ -202,9 +259,10 @@
       <div class="fhead"><b>${late ? '¿Para qué has salido?' : '¿Para qué sales?'}</b><span class="pill">Libres: ${L} de ${q}</span></div>
       <div class="fsub">${DAYN[d.getDay()][0].toUpperCase() + DAYN[d.getDay()].slice(1)}, ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}${cur.dest && cur.dest.name ? ' · Parece que vas a <b>' + esc(cur.dest.name) + '</b>' : ''}</div>
       <div class="fsub small">${wxl}Hoy andando: ${walkedToday()} de ${f.cfg.walkMaxMin} min</div>
+      ${late ? '' : coldHtml(cur.cold)}
       ${asks.map(r => opt('rutina:' + r.id, r.icon || '🔁', r.name, r.note || 'Rutina · no cuenta')).join('')}
       ${opt('carga', '📦', 'Llevo carga', 'Instrumentos, compra grande… · no cuenta')}
-      ${opt('gente', '👥', 'Llevo a alguien', 'No cuenta')}
+      ${opt('coche', '⛽', 'Cosas del coche', 'Repostar, lavarlo, taller… · no cuenta')}
       ${opt('cansado', '😮‍💨', 'Estoy muy cansado', late ? 'Cuenta como libre' : 'Te propongo el bus · cuenta como libre')}
       ${opt('malo', '🤒', 'Estoy malo', 'No cuenta')}
       ${opt('otro', '🙋', 'Otro motivo', 'Cuenta como viaje libre')}
@@ -231,6 +289,7 @@
     out.push(`<button class="wide${f.cfg.hasEbike ? '' : ' dim'}" data-a="ebici">⚡ Voy en bici eléctrica${f.cfg.hasEbike ? '' : ' (cuando la tengas)'}</button>`);
     sheet.innerHTML = `<div class="fs"><div class="grab"></div><div class="fhead"><b>¿Y si no vas en coche?</b></div>
       <div class="fsub">${esc(whyLabel(w))}${dest && dest.name ? ' · a ' + esc(dest.name) : ''}</div>
+      ${coldHtml(c.cold)}
       ${c.rain && c.rain.dryHours >= 2 ? `<div class="fsub small">🌤️ Sin lluvia en las próximas ${c.rain.dryHours} horas</div>` : ''}
       ${out.join('')}<button class="wide" data-a="coche">Voy en coche igualmente</button></div>`;
     sheet.dataset.w = w;
@@ -238,7 +297,7 @@
   function chooseAlt(k) {
     const f = F(), c = cur; if (!f || !c) return;
     const km = c.dest ? c.dest.km : 2.5;
-    const e = Math.max(0, km * 2 * perKm() - (k === 'bus' ? f.cfg.busPrice * 2 : 0));
+    const e = Math.max(0, km * 2 * perKm() - (k === 'bus' && !f.cfg.hasBono ? f.cfg.busPrice * 2 : 0));   // con el abono, el bus ya está pagado
     f.alt.push({ id: 'a' + Date.now(), t: Date.now(), k, km: Math.round(km * 10) / 10, eur: Math.round(e * 100) / 100 });
     if (f.alt.length > 1500) f.alt.splice(0, f.alt.length - 1500);
     if (k === 'andar' && c.dest) { const d = ymd(); f.walk[d] = (f.walk[d] || 0) + c.dest.walkMin * 2; }
@@ -269,6 +328,7 @@
       const end = last.line && last.line.length ? last.line[last.line.length - 1] : null, pr = placeRoutine(end);
       if (pr && !justified(f.why[last.id])) setWhy(last.id, 'rutina:' + pr.id);
       else if (cur && cur.id === last.id && cur.late && !f.why[last.id]) ask(true);
+      else if (last.start >= f.since && !justified(f.why[last.id]) && (last.km || 0) >= 0.3) costToast(last.id);
     }
     if (!sheet.hidden && cur && !isSaved(cur.id) && !sheet.dataset.late) {}   // sigue abierto: puede que no saliera
     render();
@@ -306,6 +366,8 @@
       <div class="fbar"><i style="width:${Math.min(100, L.length / q * 100)}%;background:${L.length > q ? 'var(--bad)' : L.length > q * .7 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
       <div class="fsub small">${Object.entries(by).map(([k, n]) => esc(k) + ' ' + n).join(' · ') || 'Aún sin viajes justificados'}${L.length ? ' · Libres ' + L.length : ''}</div>
       <div class="fdays">${perDay.map((n, i) => `<div><i style="height:${Math.round(n / mx * 60) + 3}px;background:${n ? 'var(--accent)' : 'var(--ok)'}"></i>${'LMXJVSD'[i]}</div>`).join('')}</div>
+      ${L.length ? `<div class="fsub">💸 Viajes libres: <b>${eur(L.reduce((a, x) => a + tripEur(x), 0))}</b> esta semana</div>` : ''}
+      ${(() => { const S = susDays(ws, Math.min(Date.now(), ws + 7 * 864e5)); return S.length ? `<div class="fsub">🌿 ${S.length} día${S.length > 1 ? 's' : ''} de trabajo sin coche (${S.map(k => 'LMXJVSD'[(new Date(k + 'T12:00').getDay() + 6) % 7]).join(' ')})</div>` : ''; })()}
       ${A.length ? `<div class="fsub">🌱 ${A.length} veces sin coche (${Object.entries(A.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + 1, o), {})).map(([k, n]) => (ALT[k] || k).split(' ')[0] + ' ' + n).join(' · ')}) · ahorrado ${eur(saved)}</div>` : ''}
       ${shortFree.length ? `<div class="fsub">🥾 ${shortFree.length} viaje${shortFree.length > 1 ? 's' : ''} libre${shortFree.length > 1 ? 's' : ''} de menos de ${f.cfg.walkKm} km: ${eur(shortFree.reduce((a, x) => a + (x.km || 0) * 2 * perKm(), 0) / 2)} y unos ${Math.round(shortFree.reduce((a, x) => a + (x.km || 0) * 1.3 / f.cfg.walkKmh * 60, 0))} min de paseo.</div>` : ''}</div>`;
   }
@@ -317,11 +379,12 @@
     if (box) {
       const p = plant(), T = weekTrips().filter(x => x.why !== 'antes').sort((a, b) => b.start - a.start);
       box.innerHTML = `<h2>Menos coche</h2><div class="card fcard">
-        <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando y bici</div>
+        <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando, bici y días de trabajo sin coche</div>
         <div class="fsub small">Hucha de la bici: <b>${eur(savings())}</b></div></div></div>
         ${weekHtml(weekStart(), 'Esta semana')}
+        ${busHtml()}
         ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
-          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'gente', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
+          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
         <p class="hint">Rutinas, cupo y bici en Coche › Menos coche.</p></div>`;
     }
     renderCfg();
@@ -345,7 +408,10 @@
       <label class="frow">Viajes libres por semana<input type="number" min="1" max="50" data-cfg="quota" value="${f.cfg.quota}"></label>
       <label class="frow">Andando, máximo al día (min)<input type="number" min="0" max="300" data-cfg="walkMaxMin" value="${f.cfg.walkMaxMin}"></label>
       <label class="frow">Andando si es menos de (km)<input type="number" min="0" max="20" step="0.5" data-cfg="walkKm" value="${f.cfg.walkKm}"></label>
-      <label class="frow">Bus, precio de la ida (€)<input type="number" min="0" max="10" step="0.05" data-cfg="busPrice" value="${f.cfg.busPrice}"></label></div>
+      <label class="frow">Bus, precio de la ida (€)<input type="number" min="0" max="10" step="0.05" data-cfg="busPrice" value="${f.cfg.busPrice}"></label>
+      <label class="frow">Tengo el abono<input type="checkbox" class="tog" data-cfg="hasBono"${f.cfg.hasBono ? ' checked' : ''}></label>
+      <label class="frow">Abono 30 días ilimitado (€)<input type="number" min="0" max="200" step="1" data-cfg="busMonthly" value="${f.cfg.busMonthly}"></label>
+      ${busHtml()}</div>
       <div class="card"><h3>¿Me compro la bici eléctrica?</h3>
       ${b ? `<div class="fnums"><div><b>${b.pct} %</b><small>de tus viajes son de menos de 5 km</small></div><div><b class="ok">${eur(Math.round(b.yearEur))}</b><small>al año si haces la mitad en bici</small></div></div>
         <div class="fbar" style="height:14px"><i style="width:${Math.min(100, b.saved / b.price * 100)}%;background:var(--ok)"></i></div>
@@ -376,7 +442,7 @@
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: () => { cur = cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }; ask(); }, sunday };
+  window.VoyagerFreno = { render, busMonth, susDays, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast };
   const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); };
   boot();
   window.addEventListener('voyager-tab', () => render());

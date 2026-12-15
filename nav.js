@@ -1,0 +1,535 @@
+// v68 (Jesús, 14/12/2026): NAVEGADOR PROPIO, sencillo pero fiable, al estilo de Apple Maps y SIN VOZ.
+// · Eliges destino (tus destinos guardados, que siguen solo en tus datos privados, o buscas uno) y la app te guía
+//   ella sola: flecha grande con la distancia y la calle, los carriles buenos en blanco, el giro siguiente y
+//   la hora de llegada. Mapa pequeño con la ruta en azul.
+// · Por qué la ruta de antes se volvía loca: Waze no deja ver su ruta y la app la ADIVINABA con otro servicio;
+//   cuando no coincidía, los intermitentes salían del lado contrario y la app recalculaba sin parar. Además
+//   la ruta encendía el intermitente sola en cualquier curva. Ahora la ruta es la que tú ves en pantalla y
+//   NUNCA toca los intermitentes (turn.js sigue con ROUTES = false: el lado lo deciden el coche y el mapa).
+// · La ruta sale de Valhalla (servidor gratuito de FOSSGIS, el que usa la web de OpenStreetMap) y, si falla,
+//   de OSRM. Una vez calculada, el seguimiento va en el aparato: no hace falta conexión salvo para recalcular.
+// · El avance se mide a lo largo de la línea de la ruta (no «paso a paso» como antes), así un GPS que baila
+//   no salta giros ni se queda pegado en uno. Para recalcular hace falta estar fuera de la ruta varias veces
+//   seguidas y unos segundos.
+(() => {
+  const $ = s => document.querySelector(s);
+  const NOW = () => Date.now();
+  const A = () => window.VoyagerApp, D = () => window.VoyagerDB && window.VoyagerDB.db();
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const rad = x => x * Math.PI / 180;
+  function distM(a, b, c, d) {
+    const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  }
+  const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+  function bearing(a, b, c, d) {
+    const y = Math.sin(rad(d - b)) * Math.cos(rad(c)), x = Math.cos(rad(a)) * Math.sin(rad(c)) - Math.sin(rad(a)) * Math.cos(rad(c)) * Math.cos(rad(d - b));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  // ============================================================ 1. Leer la ruta (formato OSRM; Valhalla lo da igual)
+  function decodePoly(str, prec) {
+    const f = Math.pow(10, prec), out = []; let i = 0, lat = 0, lon = 0;
+    while (i < str.length) {
+      for (const k of [0, 1]) {
+        let b, sh = 0, r = 0;
+        do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < str.length);
+        const v = (r & 1) ? ~(r >> 1) : (r >> 1);
+        if (k === 0) lat += v; else lon += v;
+      }
+      out.push([lat / f, lon / f]);
+    }
+    return out;
+  }
+  const geomPts = (g, prec) => !g ? [] : typeof g === 'string' ? decodePoly(g, prec) : (g.coordinates || []).map(([lon, lat]) => [lat, lon]);
+  function parseRoute(j, prec, src) {
+    const r = j && j.routes && j.routes[0], leg = r && r.legs && r.legs[0]; if (!leg || !leg.steps) return null;
+    let pts = geomPts(r.geometry, prec);
+    if (pts.length < 2) { pts = []; for (const s of leg.steps) for (const p of geomPts(s.geometry, prec)) { const q = pts[pts.length - 1]; if (!q || q[0] !== p[0] || q[1] !== p[1]) pts.push(p); } }
+    if (pts.length < 2) return null;
+    const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distM(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    const total = cum[cum.length - 1];
+    const sumD = leg.steps.reduce((s, x) => s + (x.distance || 0), 0) || total, k = total / sumD;
+    const steps = []; let at = 0, tt = 0;
+    for (const s of leg.steps) {
+      const m = s.maneuver || {}, in0 = s.intersections && s.intersections[0];
+      steps.push({ at: at * k, t: tt, type: m.type || '', mod: m.modifier || '', exit: m.exit || null,
+        lat: m.location ? m.location[1] : null, lon: m.location ? m.location[0] : null,
+        name: s.name || '', ref: s.ref || '', dest: s.destinations || '', rotary: s.rotary_name || '', exits: s.exits || '',
+        cls: (in0 && in0.classes) || (s.intersections || []).reduce((a, x) => a.concat(x.classes || []), []),
+        lanes: in0 && in0.lanes && in0.lanes.length > 1 ? in0.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid })) : null,
+        // carriles de los cruces de antes de llegar (por si el giro dice poco): el último cruce del paso anterior
+        dist: s.distance || 0, dur: s.duration || 0 });
+      at += s.distance || 0; tt += s.duration || 0;
+    }
+    // los carriles de un giro a veces vienen en el último cruce del tramo anterior
+    leg.steps.forEach((s, i) => {
+      if (i + 1 >= steps.length || steps[i + 1].lanes) return;
+      const xs = s.intersections || [], last = xs[xs.length - 1];
+      if (xs.length > 1 && last && last.lanes && last.lanes.length > 1 && last.location && steps[i + 1].lat != null && distM(last.location[1], last.location[0], steps[i + 1].lat, steps[i + 1].lon) < 60)
+        steps[i + 1].lanes = last.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid }));
+    });
+    return { pts, cum, total, dur: r.duration || tt, steps, src, got: NOW() };
+  }
+
+  // ============================================================ 2. ¿Por dónde vas de la ruta?
+  // Se busca el punto de la línea más cercano, solo un poco por detrás y por delante de donde ibas,
+  // para que una calle que pasa dos veces cerca (ida y vuelta) no te mande a otro trozo.
+  function locate(R, g, prevAlong) {
+    const kx = 111320 * Math.cos(rad(g.lat)), ky = 110540, near = 22 + Math.min(25, g.acc || 0);
+    const scan = (lo, hi) => {
+      let best = null;
+      for (let i = 1; i < R.pts.length; i++) {
+        if (R.cum[i] < lo || R.cum[i - 1] > hi) continue;
+        const [la, oa] = R.pts[i - 1], [lb, ob] = R.pts[i];
+        const ax = (oa - g.lon) * kx, ay = (la - g.lat) * ky, bx = (ob - g.lon) * kx, by = (lb - g.lat) * ky;
+        const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+        const d = Math.hypot(ax + t * dx, ay + t * dy);
+        // ir en contra del sentido de la ruta cuenta como más lejos (evita pegarse a la vuelta por la misma calle)
+        let pen = 0;
+        if (g.heading != null && (g.speed || 0) > 8) { const sb = bearing(la, oa, lb, ob); if (Math.abs(angDiff(g.heading, sb)) > 100) pen = 25; }
+        const c = { score: d + pen, d, along: R.cum[i - 1] + t * (R.cum[i] - R.cum[i - 1]), seg: i };
+        if (!best || c.score < best.score) best = c;
+      }
+      return best;
+    };
+    if (prevAlong == null) return scan(-1, Infinity);
+    // primero, solo un poco por delante de donde ibas: si la ruta vuelve luego por la misma calle no se salta lo de en medio
+    const a = scan(prevAlong - 30, prevAlong + 120 + (g.speed || 0) * 2);
+    if (a && a.score < near) return a;
+    const b = scan(prevAlong - 60, prevAlong + 400 + (g.speed || 0) * 4);
+    if (b && b.score < near) return b;
+    const c = scan(-1, Infinity);
+    return c && c.score < near ? c : (a || b || c);
+  }
+  // Pasos que no cambian nada para ti (sigue recto, cambia el nombre de la calle): no se enseñan como giro
+  const quiet = s => s.type === 'depart' || s.type === 'new name' || s.type === 'notification'
+    || ((s.type === 'continue' || s.type === 'turn') && (s.mod === 'straight' || !s.mod));
+  function nextSteps(R, along) {
+    const out = [];
+    for (const s of R.steps) { if (s.at <= along + 4 || quiet(s)) continue; out.push(s); if (out.length >= 2) break; }
+    return out;
+  }
+  function remainSec(R, along) {
+    const st = R.steps; let i = 0; while (i + 1 < st.length && st[i + 1].at <= along) i++;
+    const s = st[i], len = (st[i + 1] ? st[i + 1].at : R.total) - s.at, f = len > 0 ? Math.min(1, Math.max(0, (along - s.at) / len)) : 0;
+    return Math.max(0, R.dur - (s.t + f * s.dur));
+  }
+
+  // ============================================================ 3. Textos y flechas (en español, sin tecnicismos)
+  const SIDE = m => /left/.test(m) ? 'izquierda' : /right/.test(m) ? 'derecha' : '';
+  const ord = n => n + '.ª';
+  function stepText(s) {
+    const side = SIDE(s.mod), onto = s.name || s.ref || '';
+    switch (s.type) {
+      case 'arrive': return { t: 'Llegas a tu destino', n: '' };
+      case 'roundabout': case 'rotary': case 'roundabout turn':
+        return { t: s.exit ? `En la rotonda, toma la ${ord(s.exit)} salida` : 'Entra en la rotonda', n: onto };
+      case 'exit roundabout': case 'exit rotary': return { t: 'Sal de la rotonda', n: onto };
+      case 'fork': return { t: side ? `Mantente a la ${side}` : 'Sigue recto en la bifurcación', n: onto || s.dest };
+      case 'off ramp': return { t: side ? `Toma la salida de la ${side}` : 'Toma la salida', n: s.dest || onto };
+      case 'on ramp': return { t: 'Toma la entrada', n: onto || s.dest };
+      case 'merge': return { t: 'Incorpórate', n: onto };
+      case 'end of road': return { t: side ? `Al final, gira a la ${side}` : 'Al final de la calle', n: onto };
+      case 'continue': return { t: side ? `Sigue a la ${side}` : 'Sigue recto', n: onto };
+      default:
+        if (s.mod === 'uturn') return { t: 'Cambia de sentido', n: onto };
+        if (/sharp/.test(s.mod)) return { t: `Gira cerrado a la ${side}`, n: onto };
+        if (/slight/.test(s.mod)) return { t: `Ligeramente a la ${side}`, n: onto };
+        if (side) return { t: `Gira a la ${side}`, n: onto };
+        return { t: 'Sigue recto', n: onto };
+    }
+  }
+  // Flecha grande (dibujo de línea, como en Apple Maps). Las de la izquierda son las de la derecha en espejo.
+  const ARW = {
+    straight: '<path d="M32 56V10M18 24l14-14 14 14"/>',
+    right: '<path d="M22 56V30a8 8 0 018-8h22M40 10l12 12-12 12"/>',
+    slight: '<path d="M24 56V36c0-6 3-10 8-14l14-11M34 9h13v13"/>',
+    sharp: '<path d="M18 10v24a10 10 0 0017 7l14-14M49 41V27H35"/>',
+    uturn: '<path d="M42 56V24a12 12 0 00-24 0v10M8 26l10 10 10-10"/>',
+    arrive: '<path d="M18 58V8M18 10h28l-6 9 6 9H18"/>',
+  };
+  function roSvg(exit) {
+    // rotonda: círculo, entrada abajo y la salida marcada (en España se gira a la izquierda: 1.ª = derecha)
+    const n = Math.max(1, Math.min(6, exit || 1)), a = rad(90 - (n - 1) * 90 + 0) ; // 1.ª derecha, 2.ª recto, 3.ª izquierda…
+    const ex = 32 + 14 * Math.cos(a), ey = 30 - 14 * Math.sin(a), ox = 32 + 26 * Math.cos(a), oy = 30 - 26 * Math.sin(a);
+    return `<circle cx="32" cy="30" r="14" opacity=".45"/><path d="M32 58V44"/><path d="M${ex.toFixed(1)} ${ey.toFixed(1)}L${ox.toFixed(1)} ${oy.toFixed(1)}"/><text x="32" y="36" text-anchor="middle" font-size="16" stroke="none" fill="currentColor" font-weight="700">${n}</text>`;
+  }
+  function arrowSvg(s) {
+    let body, flip = /left/.test(s.mod);
+    if (/roundabout|rotary/.test(s.type) && !/^exit/.test(s.type)) { body = roSvg(s.exit); flip = false; }
+    else if (s.type === 'arrive') { body = ARW.arrive; flip = false; }
+    else if (s.mod === 'uturn') { body = ARW.uturn; flip = false; }
+    else if (/sharp/.test(s.mod)) body = ARW.sharp;
+    else if (/slight/.test(s.mod) || s.type === 'fork' || s.type === 'off ramp' || s.type === 'on ramp' || s.type === 'merge') body = /left|right/.test(s.mod) ? ARW.slight : ARW.straight;
+    else if (/left|right/.test(s.mod)) body = ARW.right;
+    else body = ARW.straight;
+    return `<svg viewBox="0 0 64 64" class="navarw" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"${flip ? ' style="transform:scaleX(-1)"' : ''}>${body}</svg>`;
+  }
+  // ---------------------------------------------------------------- Señales como las de las carreteras españolas
+  // Fondo del cartel (norma 8.1-IC): AZUL si vas por una autopista o autovía o vas a entrar en una;
+  // BLANCO en carreteras convencionales y en ciudad. Los números de carretera, con su color de placa:
+  // A-/AP- azul, N- rojo, E- verde, CL- (Junta) naranja, provinciales (AV-, SA-, SG-…) amarillo.
+  const isFast = r => /(^|;)\s*(AP?|AG|AS|AC|AM|AV?)-?\d{1,3}\b/.test(r) && /(^|;)\s*(A|AP)-\d/.test(r);
+  function signKind(R, s) {
+    const i = R.steps.indexOf(s), prev = i > 0 ? R.steps[i - 1] : null, next = R.steps[i + 1];
+    const mot = x => x && ((x.cls || []).includes('motorway') || isFast(x.ref || ''));
+    if (s.type === 'off ramp' || s.type === 'fork') return mot(prev) || mot(s) ? 'blue' : 'white';
+    if (mot(s) || (s.type === 'on ramp' && mot(next))) return 'blue';
+    return 'white';
+  }
+  function plate(ref) {
+    const r = String(ref).trim(); if (!r) return '';
+    let c = 'or';
+    if (/^(A|AP)-?\d/i.test(r)) c = 'bl';
+    else if (/^N-?\d/i.test(r)) c = 'rd';
+    else if (/^E-?\d/i.test(r)) c = 'gr';
+    else if (/^CL-?\d/i.test(r)) c = 'or';
+    else if (/^[A-Z]{1,2}-?[A-Z]?\d/i.test(r)) c = 'ye';
+    return `<span class="navref ${c}">${esc(r)}</span>`;
+  }
+  const plates = ref => String(ref || '').split(/;\s*/).filter(Boolean).slice(0, 2).map(plate).join('');
+
+  // Carriles: cada uno con sus flechas dibujadas (no letras, que en el iPhone pueden salir raras)
+  function laneSvg(inds) {
+    const one = i => {
+      const flip = /left/.test(i) ? ' transform="translate(64 0) scale(-1 1)"' : '';
+      const b = /uturn/.test(i) ? ARW.uturn : /sharp/.test(i) ? ARW.sharp : /slight/.test(i) ? ARW.slight : /left|right/.test(i) ? ARW.right : ARW.straight;
+      return `<g${/uturn/.test(i) ? '' : flip}>${b}</g>`;
+    };
+    return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">${(inds.length ? inds : ['straight']).map(i => one(i === 'none' ? 'straight' : i)).join('')}</svg>`;
+  }
+  function lanesHtml(s) {
+    if (!s || !s.lanes) return '';
+    return s.lanes.map(l => `<span class="navln${l.ok ? ' on' : ''}">${laneSvg(l.ind)}</span>`).join('');
+  }
+  // Sin carriles en el mapa: una pista sencilla para giros de verdad (no en rotondas)
+  function laneHint(s) {
+    if (!s || s.lanes) return '';
+    if (/roundabout|rotary|arrive/.test(s.type)) return '';
+    if (s.type === 'off ramp' || s.type === 'fork') return SIDE(s.mod) ? `Ve por la ${SIDE(s.mod)}` : '';
+    if (/^(left|right|sharp left|sharp right)$/.test(s.mod)) return `Ponte a la ${SIDE(s.mod)}`;
+    return '';
+  }
+  const fmtD = m => m < 1000 ? (m < 100 ? Math.max(10, Math.round(m / 10) * 10) : Math.round(m / 50) * 50) + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km';
+
+  // ============================================================ 4. Calcular la ruta
+  async function fetchJ(url, ms = 12000) {
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), ms);
+    try { const r = await fetch(url, ac ? { signal: ac.signal } : {}); if (!r.ok) throw new Error('ruta ' + r.status); return await r.json(); }
+    finally { if (to) clearTimeout(to); }
+  }
+  async function routeFrom(g, to) {
+    const head = g.heading != null && (g.speed || 0) > 5 ? Math.round(g.heading) : null;
+    // 1) Valhalla (FOSSGIS): sale en el sentido en el que ya vas (no te manda a dar la vuelta)
+    try {
+      const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), { lat: to.lat, lon: to.lon }],
+        costing: 'auto', directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
+      const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
+      const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
+    } catch (e) { stat('fail'); }
+    // 2) OSRM de reserva
+    const b = head != null ? `&bearings=${head},45;` : '';
+    const j = await fetchJ(`https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(6)},${g.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}?steps=true&overview=full&geometries=geojson${b}`);
+    const R = parseRoute(j, 5, 'osrm'); if (!R) throw new Error('sin ruta');
+    return R;
+  }
+
+  // ============================================================ 5. Estado del viaje guiado
+  const KEY = 'voyager.nav';
+  const N = { to: null, R: null, along: null, off: 0, offT: 0, busy: false, lastTry: 0, err: '', arrivedT: 0, msg: '' };
+  function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
+  function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
+  async function start(to, R, P) {
+    N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
+    lsSet(KEY, { to, t: NOW() });
+    recentAdd(to);
+    if (R) { N.R = R; N.lastTry = NOW(); stat('rutas'); paint(); return; }
+    paint(); await reroute(true);
+  }
+  function stop() { N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
+  function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
+  async function reroute(first) {
+    const g = gpsNow(); if (!N.to || N.busy) return;
+    if (!g) { N.err = 'Esperando al GPS…'; paint(); return; }
+    if (NOW() - N.lastTry < (first ? 0 : 8000)) return;
+    N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
+    try {
+      const R = await routeFrom(g, N.to);
+      N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
+      stat(first ? 'rutas' : 'recalc');
+    } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
+    finally { N.busy = false; paint(); }
+  }
+  function onGps(g) {
+    if (!N.to) return;
+    if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
+    const L = locate(N.R, g, N.along); if (!L) return;
+    const tol = 35 + Math.min(40, g.acc || 0);
+    if (L.d > tol && (g.speed == null || g.speed > 3)) {
+      if (!N.off) N.offT = NOW(); N.off++;
+      // fuera de la ruta de verdad: 3 veces seguidas y al menos 5 s (un salto del GPS no cuenta)
+      if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
+    } else { N.off = 0; N.msg = ''; N.along = L.along; }
+    const left = N.R.total - (N.along || 0);
+    if (!N.arrivedT && N.along != null && (left < 30 || distM(g.lat, g.lon, N.to.lat, N.to.lon) < 35)) { N.arrivedT = NOW(); stat('llegada'); }
+    if (N.arrivedT && NOW() - N.arrivedT > 60000) stop();
+    paint();
+  }
+  window.addEventListener('voyager-gps', e => { try { onGps(e.detail); } catch {} });
+
+  // ============================================================ 6. Pantalla
+  const dash = $('#dash'), view = $('#dash .dview');
+  if (!dash || !view) return;
+  view.insertAdjacentHTML('beforeend', `
+    <div id="navBan" class="navban" hidden></div>
+    <div id="navBot" class="navbot" hidden><div class="naveta"><b id="navEta"></b><span id="navLeft"></span></div>
+      <button id="navMapBtn" class="navbtn" aria-label="Mapa">🗺</button><button id="navEnd" class="navbtn red">Terminar</button></div>
+    <div id="navMap" class="navmap" hidden></div>
+    <div class="dov dov-bl"><button id="navGo" class="dround blue" aria-label="Ir a un destino"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Ir a</span></button></div>`);
+  const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap');
+  // Monovolumen visto desde arriba: morro arriba, parabrisas, techo largo y luna trasera
+  const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
+    + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
+    + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
+  let lastHead = null, parkLayer = null;
+  let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
+  function paint() {
+    const on = !!N.to;
+    dash.classList.toggle('nav-on', on);
+    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R;
+    dash.classList.toggle('nav-nomap', mapEl.hidden);
+    if (!on) { lastHtml = ''; return; }
+    let html, kind = 'gray';
+    const R = N.R, along = N.along ?? 0;
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`
+      + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
+    else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
+    else {
+      const [s, s2] = nextSteps(R, along);
+      if (!s) html = '';
+      else {
+        const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '', hint = d < 400 ? laneHint(s) : '';
+        kind = N.msg ? 'gray' : signKind(R, s);
+        const refs = plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
+        html = `<div class="navmain"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
+          + `<div class="navs">${esc(tx.t)}</div>${tx.n || refs ? `<div class="navname">${refs}${tx.n && tx.n !== s.ref ? '<b>' + esc(tx.n) + '</b>' : ''}</div>` : ''}${hint ? `<div class="navhint">${esc(hint)}</div>` : ''}</div></div>`
+          + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
+          + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
+      }
+      const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
+      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${Math.max(1, Math.round(sec * 1.15 / 60))} min · ${fmtD(left)}${N.to.name ? ' · ' + N.to.name : ''}`;
+      if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
+      if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
+    }
+    if (N.arrivedT) kind = 'white';
+    if (ban.dataset.k !== kind) ban.dataset.k = kind;
+    // el aviso rojo de la ITV va pegado arriba: el cartel se pone justo debajo para que no lo tape
+    const lb = document.getElementById('itvLockBar'), off = lb && !lb.hidden ? Math.max(0, lb.getBoundingClientRect().bottom - view.getBoundingClientRect().top) : 0;
+    const top = off ? off + 6 + 'px' : '';
+    if (ban.style.top !== top) ban.style.top = top;
+    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; }
+    const nh = ban.offsetHeight + off + 'px'; if (dash.style.getPropertyValue('--navh') !== nh) dash.style.setProperty('--navh', nh);
+    paintMap();
+  }
+  function paintMap() {
+    if (mapEl.hidden || typeof L === 'undefined') return;
+    const g = gpsNow();
+    if (!map) {
+      map = L.map(mapEl, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
+    }
+    if (!line || line._r !== N.R) { if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R; }
+    if (N.park && !parkLayer) {
+      parkLayer = L.layerGroup().addTo(map);
+      const pin = (p, cls) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'navme', iconSize: [20, 20], iconAnchor: [10, 10], html: `<span class="navp ${cls}">P</span>` }), interactive: false }).addTo(parkLayer);
+      if (N.park.last) pin(N.park.last, 'last');
+      for (const p of N.park.list || []) pin(p, '');
+      L.circleMarker([N.to.lat, N.to.lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#d81e1e', fillOpacity: 1 }).addTo(parkLayer);
+    }
+    if (g) {
+      // tu Voyager vista desde arriba (gris oscuro como la de verdad), girada hacia donde vas
+      if (!me) me = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'navme', iconSize: [26, 44], iconAnchor: [13, 22], html: VOY }), interactive: false, keyboard: false }).addTo(map);
+      me.setLatLng([g.lat, g.lon]);
+      if (g.heading != null && (g.speed || 0) > 3) lastHead = g.heading;
+      const el = me.getElement && me.getElement(), car = el && el.firstElementChild; if (car) car.style.transform = `rotate(${lastHead || 0}deg)`;
+      const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
+      if (!map._lastPan || NOW() - map._lastPan > 1500) { map.setView([g.lat, g.lon], z, { animate: false }); map._lastPan = NOW(); }
+    }
+  }
+  $('#navEnd').addEventListener('click', stop);
+  $('#navMapBtn').addEventListener('click', () => { mapOn = !mapOn; lsSet('voyager.navMap', mapOn); paint(); if (map) setTimeout(() => map.invalidateSize(), 50); });
+
+  // ---------------------------------------------------------------- Elegir destino
+  const RECENT = 'voyager.navRecent';
+  function recentAdd(to) {
+    if (to.saved) return;   // los guardados ya salen arriba
+    const r = lsGet(RECENT, []).filter(x => Math.abs(x.lat - to.lat) > 1e-4 || Math.abs(x.lon - to.lon) > 1e-4);
+    r.unshift({ name: to.name, lat: to.lat, lon: to.lon }); lsSet(RECENT, r.slice(0, 6));
+  }
+  const sheet = $('#dSheet');
+  const fmtE = n => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const hhmm = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const FR = () => Object.assign({ walkKm: 3, walkKmh: 5 }, ((D() || {}).freno || {}).cfg || {});
+
+  // ---------------------------------------------------------------- 4) Destinos según el día y la hora
+  // Cuenta cuántas veces has terminado un viaje cerca de cada destino el mismo día de la semana y a una hora
+  // parecida (diario de viajes). Los que más, arriba, con «Sueles ir a esta hora».
+  const geoCache = () => lsGet('voyager.geo', {});
+  function habitScore(ll, t = NOW()) {
+    const d = D(); if (!d || !ll) return { s: 0, n: 0 };
+    const dow = new Date(t).getDay(), m = new Date(t).getHours() * 60 + new Date(t).getMinutes();
+    let s = 0, n = 0;
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2 || !x.start) continue;
+      const b = L[L.length - 1]; if (distM(b[0], b[1], ll.lat, ll.lon) > 350) continue;
+      n++;
+      const z = new Date(x.start), dm = Math.abs(z.getHours() * 60 + z.getMinutes() - m), same = z.getDay() === dow;
+      if (dm <= 90) s += same ? 3 : 1;
+    }
+    return { s, n };
+  }
+  // Las direcciones guardadas se buscan una vez y se quedan en el aparato; se van buscando poco a poco
+  async function geoAll(dests) {
+    for (const x of dests) { if (geoCache()[x.query]) continue; try { await window.VoyagerTurn.geocode(x.query); } catch {} await new Promise(r => setTimeout(r, 1100)); }
+  }
+
+  // ---------------------------------------------------------------- 7) Aparcar al llegar
+  function lastPark(to) {
+    const d = D(); if (!d) return null; let best = null;
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2) continue;
+      const b = L[L.length - 1], dd = distM(b[0], b[1], to.lat, to.lon);
+      if (dd <= 400 && (!best || x.start > best.t)) best = { lat: b[0], lon: b[1], t: x.start, d: dd };
+    }
+    return best;
+  }
+  async function parkings(to) {
+    if (!window.VoyagerOSM) return [];
+    try {
+      const j = await window.VoyagerOSM.post(`[out:json][timeout:12];nwr["amenity"="parking"](around:600,${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center 30;`, 12000);
+      return (j.elements || []).map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon), t: e.tags || {} }))
+        .filter(p => p.lat != null && !/^(private|no|customers)$/.test(p.t.access || '') && !/^(street_side|lane)$/.test(p.t.parking || ''))
+        .map(p => ({ lat: p.lat, lon: p.lon, d: distM(p.lat, p.lon, to.lat, to.lon), name: p.t.name || (p.t.parking === 'underground' ? 'Parking subterráneo' : 'Aparcamiento'), fee: p.t.fee === 'yes' ? 'de pago' : p.t.fee === 'no' ? 'gratis' : '' }))
+        .sort((a, b) => a.d - b.d).slice(0, 3);
+    } catch { return []; }
+  }
+  function parkHtml(P) {
+    if (!P) return '';
+    const out = [];
+    if (P.last) out.push(`<div class="navpk"><span class="navp last">P</span>La última vez aparcaste a ${fmtD(P.last.d)} del destino <small>(${new Date(P.last.t).toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' })})</small></div>`);
+    for (const p of P.list || []) out.push(`<div class="navpk"><span class="navp">P</span>${esc(p.name)} · a ${fmtD(p.d)}${p.fee ? ' · ' + p.fee : ''}</div>`);
+    return out.join('');
+  }
+
+  // ---------------------------------------------------------------- 3) Lo que cuesta el viaje (de tus cuentas)
+  // Con los últimos viajes del diario: gasoil por km y coste total por km (gasoil + seguro, taller, ITV,
+  // pérdida de valor… de Money Lover, como el resto de la app).
+  function costPerKm() {
+    const d = D(), xs = ((d && d.diary) || []).filter(x => x.km > 0.3 && x.eur != null).slice(-40);
+    const km = xs.reduce((a, x) => a + x.km, 0);
+    if (km > 5) return { fuel: xs.reduce((a, x) => a + (x.fuelEur || 0), 0) / km, all: xs.reduce((a, x) => a + x.eur, 0) / km };
+    let p = 1.5; try { p = A().fuelPrice().p || p; } catch {}
+    return { fuel: p * 0.09, all: p * 0.09 + 0.15, guess: true };
+  }
+
+  // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
+  async function preview(to) {
+    sheet.hidden = false;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3><div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
+    sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    const box = sheet.querySelector('.navprev'), g = gpsNow();
+    if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
+    let R = null; try { R = await routeFrom(g, to); } catch {}
+    if (sheet.hidden) return;
+    const P = { last: lastPark(to), list: [] };
+    const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
+    const min = R ? Math.max(1, Math.round(R.dur * 1.15 / 60)) : null;
+    const c = costPerKm(), f = FR();
+    const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
+    const walk = walkKm <= f.walkKm;
+    const draw = () => {
+      box.innerHTML = `<div class="navsum"><b>${min != null ? min + ' min' : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
+        + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
+        + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all)}</b> <small>(${fmtE(km * c.fuel)} de gasoil${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
+        + (walk ? `<div class="navwalk">🥾 Andando son <b>${walkMin} min</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
+        + parkHtml(P)
+        + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}<button class="primary navgo">Vamos</button></div>`;
+      box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P); };
+      const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
+    };
+    draw();
+    P.list = await parkings(to); if (!sheet.hidden && box.isConnected) draw();
+    if (N.park === P && parkLayer) { parkLayer.remove(); parkLayer = null; }
+  }
+  // «Voy andando»: se apunta como alternativa al coche (cuenta para la planta y el ahorro de «Menos coche»)
+  function walked(to, km, walkMin) {
+    try {
+      const d = D(), f = d && d.freno;
+      if (f) {
+        let p = 1.5; try { p = A().fuelPrice().p || p; } catch {}
+        const e = km * 2 * (p * 0.10 + 0.07);   // ida y vuelta, igual que «Menos coche»
+        f.alt = f.alt || []; f.alt.push({ id: 'a' + NOW(), t: NOW(), k: 'andar', km: Math.round(km * 10) / 10, eur: Math.round(e * 100) / 100 });
+        const z = new Date(), day = new Date(z - z.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+        f.walk = f.walk || {}; f.walk[day] = (f.walk[day] || 0) + walkMin * 2;
+        f.updated = NOW(); window.VoyagerDB.save();
+      }
+      const t = A() && A().trip(); if (t && A().tripKm() < 0.2) A().stopTrip();   // el coche no se ha movido: fuera el recorrido
+    } catch {}
+    try { window.VoyagerFreno && window.VoyagerFreno.render(); } catch {}
+  }
+
+  function openSheet() {
+    const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []), gc = geoCache(), g = gpsNow();
+    // puntuación por costumbre: los habituales a esta hora, arriba
+    const scored = dests.map((x, i) => { const ll = gc[x.query]; const h = habitScore(ll); const near = ll && g ? distM(g.lat, g.lon, ll.lat, ll.lon) : null; return { x, i, h, near }; })
+      .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
+      .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
+    const row = o => `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3>
+      <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
+      <div class="navres"></div>
+      ${scored.length ? '<div class="navgrp">Tus destinos</div>' + scored.map(row).join('') : ''}
+      ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
+      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Tus destinos guardados (en Coche) también salen aquí.</p>' : ''}</div>`;
+    sheet.hidden = false;
+    if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
+    const res = sheet.querySelector('.navres');
+    sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
+    sheet.querySelector('.navq').onsubmit = async ev => {
+      ev.preventDefault();
+      const q = sheet.querySelector('.navq input').value.trim(); if (!q) return;
+      res.innerHTML = '<p class="hint">Buscando…</p>';
+      try {
+        const vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
+        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
+        if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
+        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon }));
+        if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
+        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}</span></button>`).join('');
+        res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => preview(list[+b.dataset.s]));
+      } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
+    };
+    sheet.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
+      const x = dests[+b.dataset.d]; b.disabled = true;
+      try {
+        const p = window.VoyagerTurn && await window.VoyagerTurn.geocode(x.query);
+        if (!p) { b.disabled = false; res.innerHTML = '<p class="bad">No encuentro esa dirección.</p>'; return; }
+        preview({ name: x.name, lat: p.lat, lon: p.lon, saved: true });
+      } catch { b.disabled = false; res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
+    });
+    sheet.querySelectorAll('[data-r]').forEach(b => b.onclick = () => preview(rec[+b.dataset.r]));
+  }
+  $('#navGo').addEventListener('click', openSheet);
+
+  // Si la app se recarga a mitad de camino, sigue guiando
+  const s0 = saved(); if (s0) { N.to = s0.to; paint(); }
+  setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
+
+  window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
+    _t: { parseRoute, locate, nextSteps, stepText, laneHint, remainSec, decodePoly, N, onGps } };
+})();
