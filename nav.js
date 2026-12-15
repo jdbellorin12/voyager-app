@@ -298,8 +298,8 @@
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
-    dash.classList.toggle('nav-on', on);
-    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R;
+    dash.classList.toggle('nav-on', on); document.documentElement.classList.toggle('nav-on', on);
+    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R || (view.clientHeight && view.clientHeight - ban.offsetHeight - 60 < 200);
     dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
@@ -320,7 +320,7 @@
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
       }
       const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
-      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${Math.max(1, Math.round(sec * 1.15 / 60))} min · ${fmtD(left)}${N.to.name ? ' · ' + N.to.name : ''}`;
+      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${Math.max(1, Math.round(sec * 1.15 / 60))} min · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }

@@ -754,3 +754,27 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 .navbtns button { flex: 1; min-height: 48px; border-radius: 14px; font-size: 16px; }
 .navparks { margin: 0 4px 4px; padding: 6px 10px; border-radius: 0 0 12px 12px; background: rgba(0,0,0,.06); }
 .navban[data-k="blue"] .navparks { background: #163f82; }
+/* v70 (15/12/2026): en el iPhone con Bluefy el 3D queda bajito y el cartel y la barra de abajo lo tapaban todo.
+   Navegando: el 3D crece (los datos se quedan más pequeños, se pueden deslizar), el cartel es más compacto,
+   la barra de abajo es una tira fina y el aviso rojo de la ITV ocupa una sola línea. */
+@media (orientation: portrait) { #dash.nav-on .dpages { grid-template-rows: minmax(0, 74fr) minmax(0, 26fr); } }
+html.nav-on #itvLockBar { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
+html.nav-on #itvLockBar span { display: none; }
+.navban { left: 8px; right: 8px; border-radius: 16px; }
+.navmain { gap: 10px; padding: 8px 12px; }
+.navico, .navarw { width: 48px; height: 48px; }
+.navd { font-size: 26px; }
+.navs { font-size: 15px; }
+.navname { font-size: 15px; margin-top: 2px; }
+.navlanes { padding: 5px 8px; }
+.navln { width: 38px; height: 32px; }
+.navln svg { width: 24px; height: 24px; }
+.navthen { padding: 4px 12px 6px; font-size: 13px; }
+.navbot { padding: 5px 10px; gap: 8px; }
+.naveta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.naveta b { font-size: 18px; }
+.naveta span { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#dash .navbtn { min-height: 34px; border-radius: 17px; padding: 0 12px; font-size: 14px; }
+.navmap { bottom: 50px; }
+#dash.nav-on .dov-br { bottom: calc(56px + min(32%, 210px, 30vw)); }
+#dash.nav-on.nav-nomap .dov-br { bottom: 50px; }
