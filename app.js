@@ -1026,7 +1026,7 @@
     let last = '';
     if (r && r.date) {
       const defs = (r.defects || []).map(x => `<li><b class="${x.level === 'grave' ? 'bad' : 'warn'}">${x.level === 'grave' ? 'Grave' : 'Leve'}</b> ${esc(x.text || '')}${x.code ? ` <small>(${esc(x.code)})</small>` : ''}</li>`).join('');
-      const extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
+      const P = r.prev || {}, extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : P.opacity && P.date ? `opacidad ${n2(P.opacity)} m⁻¹ (medida el ${fmtDate(P.date)})` : '', r.cost === 0 ? 'gratis' : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
       last = `<div class="label" style="margin-top:12px">Última ITV · ${fmtDate(r.date)}</div>
         <div class="big ${bad ? 'bad' : ''}">${bad ? 'Desfavorable' : r.result === 'favorable' ? 'Favorable' : esc(r.result || '')}</div>
         ${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
@@ -1045,7 +1045,9 @@
     if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = '¿Seguro que la ITV salió favorable? Toca otra vez'; return; }
     const r = db.car.itvResult || {};
     db.car.itvResult = { date: today(), result: 'favorable', prev: { date: r.date, result: r.result, deadline: r.deadline } };
-    db.car.itvDue = addMonths(today(), 12); db.car.updated = Date.now();
+    // Si se pasa dentro del mes antes de la fecha límite (o con la segunda visita de una desfavorable), se conserva el día: +1 año desde la fecha límite
+    const due0 = db.car.itvDue, keep = due0 && today() >= addMonths(due0, -1) && today() <= (r.deadline || due0);
+    db.car.itvDue = addMonths(keep ? due0 : today(), 12); db.car.updated = Date.now();
     save(); render(); if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
   });
   $('#itvReset').addEventListener('click', () => { db.itvChecks = {}; save(); renderItv(); });
@@ -1442,8 +1444,8 @@
     const newer = (data.updated || 0) > (db.updated || 0), mineDash = db.car && db.car.dash;
     db.car = newer ? Object.assign({}, db.car, data.car) : Object.assign({}, data.car, db.car);
     for (const k of Object.keys(data.car || {})) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
-    // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable), venga de donde venga
-    { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') : '';
+    // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable; y a igualdad, el que trae el informe escaneado), venga de donde venga
+    { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') + (r.report ? '1' : '0') : '';
       if (a && rank(a) > rank(b)) { db.car.itvResult = a; if (data.car.itvDue) db.car.itvDue = data.car.itvDue; } }
     // Disposición del salpicadero: de iPhone y de iPad, cada una se queda con la más reciente
     { const a = (newer ? mineDash : (data.car || {}).dash) || {}, b = (newer ? (data.car || {}).dash : mineDash) || {}, out = Object.assign({}, a);
