@@ -421,10 +421,15 @@
     const offStreet = inLot || (T && T.mapReady && T.mapReady() && (!st || st.d > 12 || /^(service)$/.test(st.hw)));
     const slowCars = offStreet && seen(x => x.kmh < 10 && x.cars >= 5, 8000) >= 8, empty = seen(x => x.kmh > 25 && x.cars <= 1, 8000) >= 8;
     let hint = null;
-    if (day && dark && s.kmh > 20) hint = 'tunel';                       // de día y todo oscuro yendo deprisa: túnel
-    else if (day && dark && s.kmh <= 20 && s.kmh > 0) hint = 'garaje';   // de día, oscuro y despacio: aparcamiento cubierto
+    // v70 (15/12/2026): el escenario se quedó todo un viaje en «túnel» a mediodía porque la imagen salía oscura
+    // (93 % de las imágenes). Un túnel de verdad deja al GPS sin señal o casi; y un garaje está fuera de la calle.
+    // Así que la oscuridad solo cuenta como túnel si el GPS va mal (o el mapa dice túnel), y como garaje si no hay calle.
+    const gpsOk = g && NOW() - g.t < 3000 && g.acc != null && g.acc < 25;
+    const mapTunnel = st && st.tags && st.tags.tunnel && st.tags.tunnel !== 'no';
+    if (day && dark && s.kmh > 20 && (!gpsOk || mapTunnel)) hint = 'tunel';          // de día, oscuro, deprisa y sin GPS: túnel
+    else if (day && dark && s.kmh <= 20 && s.kmh > 0 && offStreet && !gpsOk) hint = 'garaje';   // oscuro, despacio, fuera de la calle y sin buen GPS
     else if (slowCars && !dark) hint = 'parking';                       // muchos coches quietos alrededor y tú despacio
-    else if (empty || (day && open && /^(tunel|garaje)$/.test(C.road()))) hint = 'fuera';   // carretera abierta: no es parking/túnel/garaje
+    else if (empty || (day && open && /^(tunel|garaje)$/.test(C.road())) || (gpsOk && s.kmh > 20 && !mapTunnel && /^(tunel|garaje)$/.test(C.road()))) hint = 'fuera';   // con buen GPS y en marcha no es túnel ni garaje   // carretera abierta: no es parking/túnel/garaje
     C.camHint(hint);
     camRoad();
   }
