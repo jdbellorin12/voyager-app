@@ -106,6 +106,7 @@
 
   // Días sostenibles: días de trabajo ya terminados en los que no hubo ningún viaje en coche (Jesús abre la app
   // siempre que coge el coche, así que fue andando, en bus o en bici). Los días sin clase van en cfg.offDays.
+  // v69: si hay historial del iPhone ese día, además tiene que haber ido al trabajo (si se quedó en casa, no cuenta).
   function susDays(from, to = Date.now()) {
     const f = F(), d = db(); if (!f || !d) return [];
     const work = f.cfg.workDays || [1, 2, 3, 4, 5], off = new Set(f.cfg.offDays || []), out = [];
@@ -114,10 +115,51 @@
     const today0 = new Date(to); today0.setHours(0, 0, 0, 0);
     for (let t = t0.getTime(); t < today0.getTime(); t += 864e5) {
       const k = ymd(t + 12 * 3600e3), dow = new Date(t + 12 * 3600e3).getDay();
-      if (work.includes(dow) && !off.has(k) && !car.has(k)) out.push(k);
+      if (work.includes(dow) && !off.has(k) && !car.has(k) && (!ubiCovers(k) || atWork(k))) out.push(k);   // con historial del iPhone: solo si fuiste al trabajo
     }
     return out;
   }
+  // ---------------------------------------------------------------- Idas y vueltas del iPhone (v69)
+  // El atajo «Mi ubicación auto» del iPhone apunta en iCloud cada vez que sales o llegas a casa, al trabajo, a Nexia…
+  // Cada noche la revisión lo convierte en ubicacion.json del repositorio privado; aquí solo se lee (nunca va al código).
+  const UBI_KEY = 'voyager.ubi', LEGN = { casa: 'Casa', trabajo: 'Trabajo', nexia: 'Nexia', banda: 'Banda', compras: 'Compras' };
+  let ubi = null; try { ubi = JSON.parse(localStorage.getItem(UBI_KEY) || 'null'); } catch {}
+  let ubiT = 0;
+  async function loadUbi() {
+    if (Date.now() - ubiT < 3 * 3600e3) return; ubiT = Date.now();
+    try { const j = window.VoyagerPriv && await window.VoyagerPriv.file('ubicacion.json');
+      if (j && !j.missing && j.legs) { delete j.pts; ubi = j; try { localStorage.setItem(UBI_KEY, JSON.stringify(j)); } catch {} render(); } } catch {}
+  }
+  // ¿Hay historial de ese día? Desde que el atajo guarda historial hasta la última vez que se leyó.
+  const ubiCovers = k => !!(ubi && ubi.desde && k >= ubi.desde && k <= ymd(ubi.updated));
+  const atWork = k => !!(ubi && ubi.days && (ubi.days[k] || []).includes('trabajo'));
+  // Cómo hiciste un trayecto: coche si ese rato hay un viaje de la Voyager; si apuntaste bus/andando/bici, eso;
+  // bus si saliste de casa al trabajo justo para el bus de tu línea; si no, andando.
+  function legMode(l) {
+    const d = db(), f = F(); if (!d || !f) return '?';
+    if ((d.diary || []).some(x => x.start >= l.t0 - 10 * 60e3 && x.start <= l.t1 && (x.km || 0) >= 0.3)) return 'coche';
+    const a = f.alt.find(y => y.t >= l.t0 - 30 * 60e3 && y.t <= l.t1);
+    if (a) return a.k === 'andar' ? 'andando' : a.k;
+    const b = f.cfg.bus;
+    if (b && b.time && l.from === 'casa' && l.to === 'trabajo' && (!b.days || b.days.includes(new Date(l.t0).getDay()))) {
+      const bt = new Date(l.t0); bt.setHours(...b.time.split(':').map(Number), 0, 0);
+      if (l.t0 >= bt - ((b.stopMin || 0) + 15) * 60e3 && l.t0 <= bt.getTime() && l.t1 > bt.getTime()) return 'bus';
+    }
+    return 'andando';
+  }
+  const MODE = { andando: '🥾 Andando', bus: '🚌 Bus', coche: '🚐 Coche', bici: '🚲 Bici', ebici: '⚡ Bici eléctrica' };
+  // Trayectos casa ⇄ trabajo (o entre dos sitios cualesquiera) entre dos fechas
+  function legs(from = 0, to = Date.now(), pair = ['casa', 'trabajo']) {
+    if (!ubi || !ubi.legs) return [];
+    return ubi.legs.filter(l => l.t0 >= from && l.t0 < to && (!pair || (pair.includes(l.from) && pair.includes(l.to)))).map(l => ({ ...l, mode: legMode(l) }));
+  }
+  const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  function legStats(L) {
+    const by = {}; L.forEach(l => { (by[l.mode] = by[l.mode] || []).push(l.min); });
+    return Object.entries(by).map(([m, v]) => ({ mode: m, n: v.length, min: median(v) })).sort((a, b) => b.n - a.n);
+  }
+  const legLine = (L, txt) => { const S = legStats(L); return S.length ? `<div class="fsub">📍 ${txt}: ${S.map(s => `${MODE[s.mode] || s.mode} ${s.n} (${s.min} min)`).join(' · ')}</div>` : ''; };
+
   // Planta: crece con bus, andando y bici; los viajes sin motivo le quitan hojas; nunca se muere.
   function plant() {
     const f = F(); if (!f) return { level: 1, pts: 0 };
@@ -157,19 +199,21 @@
   function busMonth(t = Date.now()) {
     const f = F(), d = db(); if (!f || !d) return null;
     const from = Math.max(t - 30 * 864e5, f.since || 0), to = t;
-    const rides = f.alt.filter(a => a.k === 'bus' && a.t >= from && a.t <= to).length * 2;
+    const busAlt = f.alt.filter(a => a.k === 'bus' && a.t >= from && a.t <= to), busDays = new Set(busAlt.map(a => ymd(a.t)));
+    const auto = legs(from, to).filter(l => l.mode === 'bus' && !busDays.has(ymd(l.t0))).length;   // v69: los que vio el iPhone sin apuntar
+    const rides = busAlt.length * 2 + auto;
     const days = (f.cfg.bus && f.cfg.bus.days) || [1, 2, 3, 4, 5];
     const could = (d.diary || []).filter(x => x.start >= from && x.start <= to && !justified(f.why[x.id] || '') && days.includes(new Date(x.start).getDay())).length;
     const per = f.cfg.busPrice || 0.7, flat = f.cfg.busMonthly || 22;
     const daysGone = Math.max(1, (to - from) / 864e5);
     const proj = Math.round(rides / daysGone * 30);
-    return { rides, eur: rides * per, could, eurMax: (rides + could) * per, flat, per, need: Math.ceil(flat / per), proj, projEur: proj * per, days: Math.round(daysGone) };
+    return { rides, auto, eur: rides * per, could, eurMax: (rides + could) * per, flat, per, need: Math.ceil(flat / per), proj, projEur: proj * per, days: Math.round(daysGone) };
   }
   const busHtml = () => { const b = busMonth(); if (!b || !F().cfg.bus) return '';
     const ok = b.projEur >= b.flat;
     return `<div class="fsub">🚌 <b>${b.days < 30 ? 'En ' + b.days + ' día' + (b.days > 1 ? 's' : '') : 'Últimos 30 días'}: ${b.rides} viajes en bus</b> = ${eur(b.eur)} con el bono de ${eur(b.per)} · abono de 30 días ${eur(b.flat)}.
       ${b.rides ? `Al ritmo de ahora, unos ${b.proj} en 30 días (${eur(b.projEur)}): ${ok ? '<b class="ok">te compensaría el abono</b>' : 'aún no compensa el abono'}.` : ''}
-      El abono compensa desde ${b.need} viajes en 30 días.${b.could ? ` Además, ${b.could} viaje${b.could > 1 ? 's' : ''} libre${b.could > 1 ? 's' : ''} en coche en días de bus (${eur(b.eurMax)} si hubieran sido en bus).` : ''}</div>`; };
+      ${b.auto ? `(${b.auto} visto${b.auto > 1 ? 's' : ''} por el iPhone.) ` : ''}El abono compensa desde ${b.need} viajes en 30 días.${b.could ? ` Además, ${b.could} viaje${b.could > 1 ? 's' : ''} libre${b.could > 1 ? 's' : ''} en coche en días de bus (${eur(b.eurMax)} si hubieran sido en bus).` : ''}</div>`; };
   function bikeCalc() {
     const d = db(), f = F(); if (!d || !f) return null;
     const from = Date.now() - 28 * 864e5, T = (d.diary || []).filter(x => x.start >= from);
@@ -367,7 +411,8 @@
       <div class="fsub small">${Object.entries(by).map(([k, n]) => esc(k) + ' ' + n).join(' · ') || 'Aún sin viajes justificados'}${L.length ? ' · Libres ' + L.length : ''}</div>
       <div class="fdays">${perDay.map((n, i) => `<div><i style="height:${Math.round(n / mx * 60) + 3}px;background:${n ? 'var(--accent)' : 'var(--ok)'}"></i>${'LMXJVSD'[i]}</div>`).join('')}</div>
       ${L.length ? `<div class="fsub">💸 Viajes libres: <b>${eur(L.reduce((a, x) => a + tripEur(x), 0))}</b> esta semana</div>` : ''}
-      ${(() => { const S = susDays(ws, Math.min(Date.now(), ws + 7 * 864e5)); return S.length ? `<div class="fsub">🌿 ${S.length} día${S.length > 1 ? 's' : ''} de trabajo sin coche (${S.map(k => 'LMXJVSD'[(new Date(k + 'T12:00').getDay() + 6) % 7]).join(' ')})</div>` : ''; })()}
+      ${(() => { const S = susDays(ws, Math.min(Date.now(), ws + 7 * 864e5)); return S.length ? `<div class="fsub">🌿 ${S.length} día${S.length > 1 ? 's' : ''} de trabajo sin coche (${S.map(k => 'LMXJVSD'[(new Date(k + 'T12:00').getDay() + 6) % 7] + (atWork(k) ? '✓' : '')).join(' ')})${S.some(atWork) ? ' · ✓ = lo confirma el iPhone' : ''}</div>` : ''; })()}
+      ${legLine(legs(ws, ws + 7 * 864e5), 'Casa ⇄ trabajo')}
       ${A.length ? `<div class="fsub">🌱 ${A.length} veces sin coche (${Object.entries(A.reduce((o, a) => (o[a.k] = (o[a.k] || 0) + 1, o), {})).map(([k, n]) => (ALT[k] || k).split(' ')[0] + ' ' + n).join(' · ')}) · ahorrado ${eur(saved)}</div>` : ''}
       ${shortFree.length ? `<div class="fsub">🥾 ${shortFree.length} viaje${shortFree.length > 1 ? 's' : ''} libre${shortFree.length > 1 ? 's' : ''} de menos de ${f.cfg.walkKm} km: ${eur(shortFree.reduce((a, x) => a + (x.km || 0) * 2 * perKm(), 0) / 2)} y unos ${Math.round(shortFree.reduce((a, x) => a + (x.km || 0) * 1.3 / f.cfg.walkKmh * 60, 0))} min de paseo.</div>` : ''}</div>`;
   }
@@ -403,6 +448,7 @@
     box.innerHTML = `<div class="card"><h3>Tus rutinas</h3><p class="hint" style="margin-top:0">Viajes que no cuentan y en los que no te pregunta.</p>
       ${f.routines.length ? f.routines.map(r => `<label class="frt"><span><b>${esc((r.icon || '🔁') + ' ' + r.name)}</b><small>${esc([dd(r), r.from && r.to && !(r.from === '00:00' && r.to === '23:59') ? r.from + '–' + r.to : '', modeTxt[r.mode] || ''].filter(Boolean).join(' · '))}${r.note ? ' · ' + esc(r.note) : ''}</small></span><input type="checkbox" class="tog" data-rt="${esc(r.id)}"${r.on !== false ? ' checked' : ''}></label>`).join('')
         : '<p class="hint">Aún no hay rutinas guardadas. Se guardan en tus datos privados.</p>'}
+      ${(() => { const L = legs(Date.now() - 60 * 864e5), S = legStats(L); return S.length ? `<div class="frt"><span><b>📍 Casa ⇄ trabajo (últimos 60 días)</b><small>${S.map(x => `${MODE[x.mode] || x.mode}: ${x.min} min (${x.n} vez${x.n > 1 ? 'es' : ''})`).join(' · ')} · lo ve el iPhone al salir y llegar</small></span></div>` : ''; })()}
       ${bus ? `<div class="frt"><span><b>🚌 Tu bus</b><small>${bus.line ? 'Línea ' + esc(bus.line) + ' · ' : ''}${(bus.days || []).map(d => DAYS[d]).join(' ')} ${esc(bus.time)} · parada a ${bus.stopMin || 0} min · ${eur(f.cfg.busPrice)} la ida</small></span></div>` : ''}</div>
       <div class="card"><h3>Reglas</h3>
       <label class="frow">Viajes libres por semana<input type="number" min="1" max="50" data-cfg="quota" value="${f.cfg.quota}"></label>
@@ -442,8 +488,8 @@
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, busMonth, susDays, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast };
-  const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); };
+  window.VoyagerFreno = { render, busMonth, susDays, legs, legStats, loadUbi, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast };
+  const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); setTimeout(() => loadUbi(), 6000); };
   boot();
-  window.addEventListener('voyager-tab', () => render());
+  window.addEventListener('voyager-tab', () => { render(); loadUbi(); });
 })();
