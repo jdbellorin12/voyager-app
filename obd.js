@@ -517,35 +517,63 @@ const OBD = (() => {
   let ecuNotes = [];
   const shortR = r => (r || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'sin respuesta';
   async function ask(cmd, t) { let r = ''; try { r = await send(cmd, t || 4000); } catch (e) { r = '(' + e.message + ')'; } ecuNotes.push(cmd + ' → ' + shortR(r)); return r; }
+  // v73 (15/12/2026): la Voyager acaba conectando en ISO 9141 (protocolo 3) casi siempre, y la ficha se negaba
+  // con «no está usando KWP». Ahora: 1) se pregunta tal cual, con la conexión que haya; 2) si no contesta, se abre
+  // una conversación aparte en KWP lento con la dirección del motor (10, 15 o 11), que es como hablan las máquinas
+  // de diagnosis; 3) al terminar se vuelve a saludar al coche como siempre, para que sigan los datos en directo.
   async function withEcu(fn) {
     ecuNotes = [];
     const forma = raw._forma || '';
-    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.', notes: [] };
-    const base = headerOf(forma);
-    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
-    // Primero con la cabecera que ya funciona (sin cambiar nada); luego hablando directamente al motor.
-    const addrs = [null, ...(mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS)];
+    let dpn = ''; try { dpn = (await send('ATDPN', 1500)).replace(/\s+/g, '').toUpperCase(); } catch {}
+    ecuNotes.push('Conexión: forma ' + (forma || '?') + ', protocolo ' + (dpn || '?'));
+    const kwp = forma.startsWith('kwp');
+    const base = kwp ? headerOf(forma) : null;
+    let touched = false, own = false;
     try {
-      for (const a of addrs) {
-        if (a) { try { await send('ATSH81' + a + 'F1'); } catch { continue; } }
-        ecuNotes.push('— dirección ' + (a || 'normal (' + base + ')'));
-        let r = await fn(a);
-        if (!r) {
-          // Algunas centralitas solo contestan después de «abrir la conversación de diagnosis» (10 81).
-          // Es solo lectura: no cambia nada y se cierra sola a los pocos segundos.
-          const s = await ask('1081');
-          if (/50\s*81/i.test(s)) r = await fn(a);
+      // 1) Tal cual
+      ecuNotes.push('— con la conexión de ahora');
+      let r = await fn(null);
+      if (r) return Object.assign({ ok: true, addr: 'normal', notes: ecuNotes.slice() }, r);
+      // 2) Cabecera directa al motor, sin volver a saludar (solo si ya estamos en KWP)
+      if (kwp) {
+        const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
+        for (const a of (mine ? [mine, ...ADDRS.filter(x => x !== mine)] : ADDRS)) {
+          try { await send('ATSH81' + a + 'F1'); touched = true; } catch { continue; }
+          ecuNotes.push('— dirección ' + a);
+          r = await fn(a);
+          if (!r && /50\s*81/i.test(await ask('1081'))) r = await fn(a);
+          if (r) return Object.assign({ ok: true, addr: a, notes: ecuNotes.slice() }, r);
         }
-        if (r) return Object.assign({ ok: true, addr: a || 'normal', notes: ecuNotes.slice() }, r);
+      }
+      // 3) Conversación aparte: saludo KWP lento dirigido a la centralita del motor
+      for (const a of ADDRS) {
+        own = touched = true;
+        ecuNotes.push('— saludo aparte a la dirección ' + a);
+        for (const c of ['ATPC', 'ATSP4', 'ATKW0', 'ATIIA' + a, 'ATSH81' + a + 'F1']) { try { await send(c, 1500); } catch {} }
+        await sleep(2500);   // el coche necesita silencio antes de aceptar otro saludo
+        const hi = await ask('1081', 12000);   // la primera pregunta hace el saludo
+        if (/BUS\s*INIT|ERROR|UNABLE|NO\s*DATA|STOPPED|\(/i.test(hi) && !/50\s*81/i.test(hi)) continue;
+        r = await fn(a);
+        if (r) return Object.assign({ ok: true, addr: a + ' (saludo aparte)', notes: ecuNotes.slice() }, r);
       }
       return { ok: false, why: 'La centralita no contestó.', notes: ecuNotes.slice() };
     } finally {
-      try { await send('ATSH' + base); } catch {}
-      let back = '';
-      try { back = await send('0100', 6000); } catch {}
-      if (!answered(back)) {
-        const t = TRIES.find(x => x.id === forma);
-        if (t) { log('Tras leer la centralita el coche no contestaba: reconectando'); await tryProto(t); }
+      if (own) {
+        // Dejar el adaptador como estaba y volver a saludar al coche de la forma de siempre
+        for (const c of ['ATPC', 'ATIIA33', 'ATD']) { try { await send(c, 1500); } catch {} }
+        ecuOk = false;
+        log('Tras leer la centralita: vuelvo a saludar al coche');
+        const t = TRIES.find(x => x.id === forma) || TRIES.find(x => x.id === 'kwp4');
+        const k = await slowTries(t, 5);
+        ecuOk = !!k; if (k) raw._forma = k.id;
+      } else if (touched) {
+        try { await send('ATSH' + base); } catch {}
+        let back = '';
+        try { back = await send('0100', 6000); } catch {}
+        if (!answered(back)) {
+          const t = TRIES.find(x => x.id === forma);
+          if (t) { log('Tras leer la centralita el coche no contestaba: reconectando'); await tryProto(t); }
+        }
       }
     }
   }
