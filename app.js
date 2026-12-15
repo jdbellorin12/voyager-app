@@ -1442,6 +1442,9 @@
     const newer = (data.updated || 0) > (db.updated || 0), mineDash = db.car && db.car.dash;
     db.car = newer ? Object.assign({}, db.car, data.car) : Object.assign({}, data.car, db.car);
     for (const k of Object.keys(data.car || {})) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
+    // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable), venga de donde venga
+    { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') : '';
+      if (a && rank(a) > rank(b)) { db.car.itvResult = a; if (data.car.itvDue) db.car.itvDue = data.car.itvDue; } }
     // Disposición del salpicadero: de iPhone y de iPad, cada una se queda con la más reciente
     { const a = (newer ? mineDash : (data.car || {}).dash) || {}, b = (newer ? (data.car || {}).dash : mineDash) || {}, out = Object.assign({}, a);
       for (const k of Object.keys(b)) if (!out[k] || (b[k] && (b[k].t || 0) > (out[k].t || 0))) out[k] = b[k];
