@@ -84,12 +84,14 @@
   // Luz y contraste de la imagen (para túnel, noche y niebla) y focos brillantes (coches de frente)
   function lightOf(v) {
     gs.drawImage(v, 0, 0, 64, 48);
-    const d = gs.getImageData(0, 0, 64, 48).data; let s = 0, s2 = 0, hot = 0; const n = d.length / 4;
+    // v71 (15/12/2026): el iPhone va montado de forma que la mitad de abajo de la imagen es el salpicadero (oscuro):
+    // la luz, el contraste, el campo y el cielo se miden solo en la parte de arriba (carretera y cielo).
+    const d = gs.getImageData(0, 0, 64, 26).data; let s = 0, s2 = 0, hot = 0; const n = d.length / 4;
     let green = 0, sky = 0;
     for (let i = 0; i < d.length; i += 4) { const R = d[i], G = d[i + 1], B = d[i + 2], y = 0.299 * R + 0.587 * G + 0.114 * B; s += y; s2 += y * y; if (y > 235) hot++;
       if (G > R * 1.08 && G > B * 1.02 && G > 50) green++;                              // árboles, hierba, campo
-      if (i < d.length / 3 && y > 140 && B >= R * 0.95 && Math.max(R, G, B) - Math.min(R, G, B) < 70) sky++; }   // cielo abierto arriba
-    const m = s / n; return { luma: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n, green: green / n, sky: sky / (n / 3) };
+      if (i < d.length / 2 && y > 140 && B >= R * 0.95 && Math.max(R, G, B) - Math.min(R, G, B) < 70) sky++; }   // cielo abierto arriba
+    const m = s / n; return { luma: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n, green: green / n, sky: sky / (n / 2) };
   }
   // Color del semáforo: cuenta píxeles rojos, ámbar y verdes encendidos dentro del recuadro
   function lightColor(v, b) {
