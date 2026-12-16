@@ -503,7 +503,7 @@
     // (la ZBE de donde sales, si no multa, no se cuenta: es tu ciudad)
     const hits = (R && ZB() ? ZB().forRoute(R, NOW()) : []).filter(h => !(h.at < 50 && h.st === 'libre')); if (!hits.length) return '';
     const bad = hits.filter(h => h.bites);
-    return `<div class="navzbe${bad.length ? ' zbad' : ''}">${bad.length ? `<div><b>🚫 Tu Voyager no tiene pegatina y esta ruta entra en ${bad.length === 1 ? 'una ZBE que multa' : bad.length + ' ZBE que multan'}.</b>${bad.some(h => h.at > R.total - 60) ? ' El destino está dentro: aparca antes de entrar.' : ''}</div>` : ''}${hits.map(zbeLine).join('')}</div>`;
+    return `<div class="navzbe${bad.length ? ' zbad' : ''}">${bad.length ? `<div><b>🚫 Tu Voyager no tiene pegatina y esta ruta entra en ${bad.some(h => h.st === 'multa') ? (bad.length === 1 ? 'una ZBE que multa' : bad.length + ' ZBE que multan') : (bad.length === 1 ? 'una zona con restricciones' : bad.length + ' zonas con restricciones')}.</b>${bad.some(h => h.at > R.total - 60) ? ' El destino está dentro: aparca antes de entrar.' : ''}</div>` : ''}${hits.map(zbeLine).join('')}</div>`;
   }
   function zbeListSheet() {
     const L = ZB() ? ZB().list() : [], t = NOW(), V = z => ZB().verdict(z, t);
