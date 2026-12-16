@@ -61,6 +61,7 @@
         cls: (in0 && in0.classes) || (s.intersections || []).reduce((a, x) => a.concat(x.classes || []), []),
         lanes: in0 && in0.lanes && in0.lanes.length > 1 ? in0.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid })) : null,
         // carriles de los cruces de antes de llegar (por si el giro dice poco): el último cruce del paso anterior
+        toll: (s.intersections || []).some(x => (x.classes || []).includes('toll')),
         dist: s.distance || 0, dur: s.duration || 0 });
       at += s.distance || 0; tt += s.duration || 0;
     }
@@ -71,6 +72,8 @@
       if (xs.length > 1 && last && last.lanes && last.lanes.length > 1 && last.location && steps[i + 1].lat != null && distM(last.location[1], last.location[0], steps[i + 1].lat, steps[i + 1].lon) < 60)
         steps[i + 1].lanes = last.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid }));
     });
+    // si el servidor no marca los peajes en ningún cruce, se adivinan por la matrícula de la carretera (AP- en España)
+    if (!leg.steps.some(s => (s.intersections || []).some(x => x.classes))) for (const x of steps) x.toll = /\bAP-\d/.test(x.ref);
     return { pts, cum, total, dur: r.duration || tt, steps, src, got: NOW() };
   }
 
@@ -216,18 +219,18 @@
     try { const r = await fetch(url, ac ? { signal: ac.signal } : {}); if (!r.ok) throw new Error('ruta ' + r.status); return await r.json(); }
     finally { if (to) clearTimeout(to); }
   }
-  async function routeFrom(g, to) {
+  async function routeFrom(g, to, noToll) {
     const head = g.heading != null && (g.speed || 0) > 5 ? Math.round(g.heading) : null;
     // 1) Valhalla (FOSSGIS): sale en el sentido en el que ya vas (no te manda a dar la vuelta)
     try {
       const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), { lat: to.lat, lon: to.lon }],
-        costing: 'auto', directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
+        costing: 'auto', costing_options: { auto: { use_tolls: noToll ? 0 : 0.5 } }, directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
       const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
       const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
     } catch (e) { stat('fail'); }
     // 2) OSRM de reserva
     const b = head != null ? `&bearings=${head},45;` : '';
-    const j = await fetchJ(`https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(6)},${g.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}?steps=true&overview=full&geometries=geojson${b}`);
+    const j = await fetchJ(`https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(6)},${g.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}?steps=true&overview=full&geometries=geojson${b}${noToll ? '&exclude=toll' : ''}`);
     const R = parseRoute(j, 5, 'osrm'); if (!R) throw new Error('sin ruta');
     return R;
   }
@@ -237,9 +240,9 @@
   const N = { to: null, R: null, along: null, off: 0, offT: 0, busy: false, lastTry: 0, err: '', arrivedT: 0, msg: '' };
   function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
-  async function start(to, R, P) {
-    N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
-    lsSet(KEY, { to, t: NOW() });
+  async function start(to, R, P, noToll) {
+    N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
+    lsSet(KEY, { to, t: NOW(), noToll: N.noToll });
     recentAdd(to);
     if (R) { N.R = R; N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
@@ -252,7 +255,7 @@
     if (NOW() - N.lastTry < (first ? 0 : 8000)) return;
     N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
     try {
-      const R = await routeFrom(g, N.to);
+      const R = await routeFrom(g, N.to, N.noToll);
       N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
       stat(first ? 'rutas' : 'recalc');
     } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
@@ -447,6 +450,31 @@
     return { fuel: p * 0.09, all: p * 0.09 + 0.15, guess: true };
   }
 
+  // ---------------------------------------------------------------- Peajes: con o sin, en dinero y en tiempo
+  // Subida acumulada de la ruta (metros), con las alturas del terreno de Open-Meteo (100 puntos repartidos)
+  async function climb(R) {
+    if (!R || R.total < 3000) return 0;
+    const n = Math.min(100, Math.max(10, Math.round(R.total / 1000))), lat = [], lon = []; let j = 0;
+    for (let k = 0; k < n; k++) { const want = R.total * k / (n - 1); while (j < R.cum.length - 1 && R.cum[j] < want) j++; lat.push(R.pts[j][0].toFixed(4)); lon.push(R.pts[j][1].toFixed(4)); }
+    try {
+      const e = (await fetchJ(`https://api.open-meteo.com/v1/elevation?latitude=${lat.join(',')}&longitude=${lon.join(',')}`, 10000)).elevation || [];
+      let up = 0; for (let i = 1; i < e.length; i++) if (e[i] - e[i - 1] > 2) up += e[i] - e[i - 1];
+      return Math.round(up);
+    } catch { return null; }
+  }
+  // Gasoil de una ruta: lo de siempre por km (tu media real) + lo que cuesta subir puertos por encima de lo normal (~8 m por km).
+  // Subir 1 m con la Voyager cargada (~2.200 kg) gasta ~0,0019 L de gasoil (motor diésel ~32 % de rendimiento).
+  function fuelOf(R, up, c, p) {
+    const km = R.total / 1000, extraL = up == null ? 0 : Math.max(0, up - 8 * km) * 0.0019;
+    return { eur: km * c.fuel + extraL * p, extraL };
+  }
+  const fmtMin = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
+  function tollHtml(T, t0) {
+    if (!T || !T.hasToll) return '';
+    const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${window.VoyagerPeajes.BAND_TXT[x.band]}` : ''}: <b>${x.exact ? '' : '≈'}${fmtE(x.eur)}</b>${x.pt ? ' <small>(si te cobran clase 2, más)</small>' : ''}`).join('<br>');
+    return `<div class="navtoll">🛣️ Peaje ${T.exact ? '' : 'aprox. '}<b>${fmtE(T.eur)}</b> <small>(pasando hacia las ${hhmm(t0)})</small><div class="navtolls">${it}</div></div>`;
+  }
+
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
   async function preview(to) {
     sheet.hidden = false;
@@ -462,17 +490,39 @@
     const c = costPerKm(), f = FR();
     const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
+    const PJ = window.VoyagerPeajes, T = R && PJ ? PJ.forRoute(R, NOW()) : null, X = { alt: null, T2: null, up: undefined, up2: undefined };
+    let fp = 1.5; try { fp = A().fuelPrice().p || fp; } catch {}
+    const tollFirstT = () => { const s = R && R.steps.find(x => x.toll); return NOW() + ((s && s.t) || 0) * 1000; };
+    const cmpHtml = () => {
+      if (!T || !T.hasToll) return '';
+      if (X.alt === null) return '<p class="hint">Mirando la ruta sin peaje…</p>';
+      if (!X.alt || (X.T2 && X.T2.hasToll) || Math.abs(X.alt.total - R.total) < 300 && Math.abs(X.alt.dur - R.dur) < 60) return '<p class="hint">No hay una ruta razonable sin peaje.</p>';
+      const f1 = fuelOf(R, X.up, c, fp), f2 = fuelOf(X.alt, X.up2, c, fp);
+      const dT = (X.alt.dur - R.dur) * 1.15, dFuel = f2.eur - f1.eur, dMoney = T.eur - dFuel;   // positivo = sin peaje ahorras
+      const up = X.up != null && X.up2 != null ? ` <small>(sube ${X.up2} m, con peaje ${X.up} m)</small>` : X.up === undefined ? ' <small>(calculando los puertos…)</small>' : '';
+      const verdict = dMoney > 0.05 ? `Sin peaje te ahorras <b>${fmtE(dMoney)}</b>` : dMoney < -0.05 ? `Sin peaje te sale <b>${fmtE(-dMoney)} más caro</b> (gasta más gasoil que lo que vale el peaje)` : 'Sin peaje te cuesta <b>lo mismo</b>';
+      return `<div class="navalt"><div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
+        + `<div>Gasoil ${dFuel >= 0 ? '+' : '−'}${fmtE(Math.abs(dFuel))}${up}</div>`
+        + `<div>${verdict} y tardas <b>${Math.abs(Math.round(dT / 60))} min ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
+    };
     const draw = () => {
       box.innerHTML = `<div class="navsum"><b>${min != null ? min + ' min' : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
-        + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all)}</b> <small>(${fmtE(km * c.fuel)} de gasoil${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
+        + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
+        + tollHtml(T, tollFirstT()) + cmpHtml()
         + (walk ? `<div class="navwalk">🥾 Andando son <b>${walkMin} min</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
         + parkHtml(P)
-        + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}<button class="primary navgo">Vamos</button></div>`;
+        + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}${X.alt && !(X.T2 && X.T2.hasToll) && T && T.hasToll ? '<button class="navnotoll">Sin peaje</button>' : ''}<button class="primary navgo">${T && T.hasToll ? 'Con peaje' : 'Vamos'}</button></div>`;
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P); };
+      const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true); };
       const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
     };
     draw();
+    if (T && T.hasToll) (async () => {
+      try { X.alt = await routeFrom(g, to, true); X.T2 = PJ.forRoute(X.alt, NOW()); } catch { X.alt = false; }
+      if (!sheet.hidden && box.isConnected) draw();
+      if (X.alt) { [X.up, X.up2] = await Promise.all([climb(R), climb(X.alt)]); if (!sheet.hidden && box.isConnected) draw(); }
+    })();
     P.list = await parkings(to); if (!sheet.hidden && box.isConnected) draw();
     if (N.park === P && parkLayer) { parkLayer.remove(); parkLayer = null; }
   }
@@ -538,7 +588,7 @@
   $('#navGo').addEventListener('click', openSheet);
 
   // Si la app se recarga a mitad de camino, sigue guiando
-  const s0 = saved(); if (s0) { N.to = s0.to; paint(); }
+  const s0 = saved(); if (s0) { N.to = s0.to; N.noToll = !!s0.noToll; paint(); }
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
