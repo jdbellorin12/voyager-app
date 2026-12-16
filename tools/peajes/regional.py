@@ -46,7 +46,7 @@ SYSTEMS.append(dict(n='AP-8 / AP-1 (Bizkaia y Gipuzkoa)', ref=['AP-8', 'AP-1'], 
 SYSTEMS.append(dict(n='AP-8 Donostia–Irun', ref=['AP-8'], band='unica', p={
     'Donostia este|Oiartzun': 1.61, 'Donostia este|Irun': 2.24, 'Donostia este|Oñaurre': 2.47, 'Donostia este|Behobia': 3.15,
     'Oiartzun|Irun': 2.24, 'Oiartzun|Oñaurre': 2.47, 'Oiartzun|Behobia': 3.15, 'Irun|Oñaurre': 0.50, 'Irun|Behobia': 1.17}, s={
-    'Donostia este': [43.2980, -1.9400], 'Oiartzun': [43.3060, -1.8650], 'Irun': [43.3330, -1.8100], 'Oñaurre': [43.3420, -1.7750],
+    'Donostia este': [43.2980, -1.9400], 'Oiartzun': [43.3006, -1.8987], 'Irun': [43.31858, -1.83500], 'Oñaurre': [43.3420, -1.7750],
     'Behobia': [43.3480, -1.7600]}))
 # Variante Sur Metropolitana (Supersur), Bizkaia
 SYSTEMS.append(dict(n='AP-8 Variante Sur (Supersur)', ref=['AP-8'], band='unica', p={

@@ -292,7 +292,7 @@
   const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
-  let lastHead = null, parkLayer = null, rot = 0, mapW = 0, mapH = 0;
+  let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
@@ -322,6 +322,13 @@
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }
+    if (R && ZB() && !N.arrivedT) {
+      if (N._zr !== R) { N._zr = R; N.zh = ZB().forRoute(R, NOW()); }
+      const g = gpsNow(), cur = R.steps.filter(s => s.at <= along && (s.ref || s.name)).pop(), inz = g ? ZB().at(g.lat, g.lon, NOW(), cur ? cur.ref : '').filter(h => h.bites) : [];
+      const nx = inz.length ? null : (N.zh || []).find(h => h.at > along - 30 && h.at - along < 2500 && ZB().verdict(h.z, NOW() + (h.at - along) / 13 * 1000).bites);
+      if (inz.length) html += `<div class="navzbew">⛔ Estás en la ZBE de ${esc(inz[0].z.n)}${inz[0].st === 'multa' ? ' · multa sin pegatina' : ''}</div>`;
+      else if (nx) html += `<div class="navzbew">⛔ ZBE de ${esc(nx.z.n)} en ${fmtD(Math.max(0, nx.at - along))}${nx.st === 'multa' ? ' · multa sin pegatina' : ' · ojo'}</div>`;
+    }
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
     // el aviso rojo de la ITV va pegado arriba: el cartel se pone justo debajo para que no lo tape
@@ -348,7 +355,16 @@
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
       map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
     }
-    if (!line || line._r !== N.R) { if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R; }
+    if (!line || line._r !== N.R) {
+      if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R;
+      // las ZBE que cruza la ruta: rojo si multa, naranja con cuidado, gris si no multa
+      if (zbeLayer) zbeLayer.remove(); zbeLayer = L.layerGroup().addTo(map);
+      if (ZB()) for (const h of ZB().forRoute(N.R, NOW())) {
+        const col = h.st === 'multa' ? '#e0262b' : h.st === 'cuidado' ? '#f08c00' : '#8a939c';
+        L.polygon(h.z.poly, { color: col, weight: 2, opacity: .9, fillColor: col, fillOpacity: .12, dashArray: h.z.aprox ? '6 5' : null, interactive: false }).addTo(zbeLayer);
+      }
+      line.bringToFront();
+    }
     if (N.park && !parkLayer) {
       parkLayer = L.layerGroup().addTo(map);
       const pin = (p, cls) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'navme', iconSize: [20, 20], iconAnchor: [10, 10], html: `<span class="navp ${cls}">P</span>` }), interactive: false }).addTo(parkLayer);
@@ -475,6 +491,29 @@
     return `<div class="navtoll">🛣️ Peaje <b>${fmtE(T.eur)}</b>${T.missing ? ' <b class="warn">+ tramos sin precio guardado</b>' : ''} <small>(pasando hacia las ${hhmm(t0)})</small><div class="navtolls">${it}</div></div>`;
   }
 
+  // ZBE (v74): la Voyager no tiene pegatina. Qué zonas cruza la ruta y si a la hora en que llegas multan.
+  const ZB = () => window.VoyagerZBE;
+  const zbeIco = h => h.st === 'libre' ? '✅' : h.st === 'pronto' ? 'ℹ️' : h.bites ? (h.st === 'multa' ? '⛔' : '⚠️') : '🕒';
+  function zbeLine(h) {
+    const z = h.z, ap = z.aprox ? ' <small>(zona aproximada)</small>' : '';
+    const what = h.st === 'libre' ? 'no multa' : h.st === 'pronto' ? 'todavía no multa' : h.bites ? (h.st === 'multa' ? '<b>multa a coches sin pegatina</b>' : '<b>ojo, restricción</b>') : `a esa hora no multa (${esc(ZB().horario(z))})`;
+    return `<div class="navzl ${h.st}${h.bites ? ' bites' : ''}">${zbeIco(h)} ZBE de <b>${esc(z.n)}</b>${h.t ? ` hacia las ${hhmm(h.t)}` : ''}: ${what}.${ap} <small>${esc(z.nota)}</small></div>`;
+  }
+  function zbeHtml(R) {
+    // (la ZBE de donde sales, si no multa, no se cuenta: es tu ciudad)
+    const hits = (R && ZB() ? ZB().forRoute(R, NOW()) : []).filter(h => !(h.at < 50 && h.st === 'libre')); if (!hits.length) return '';
+    const bad = hits.filter(h => h.bites);
+    return `<div class="navzbe${bad.length ? ' zbad' : ''}">${bad.length ? `<div><b>🚫 Tu Voyager no tiene pegatina y esta ruta entra en ${bad.length === 1 ? 'una ZBE que multa' : bad.length + ' ZBE que multan'}.</b>${bad.some(h => h.at > R.total - 60) ? ' El destino está dentro: aparca antes de entrar.' : ''}</div>` : ''}${hits.map(zbeLine).join('')}</div>`;
+  }
+  function zbeListSheet() {
+    const L = ZB() ? ZB().list() : [], t = NOW(), V = z => ZB().verdict(z, t);
+    const grp = (tit, f) => { const xs = L.filter(z => f(V(z).st)).sort((a, b) => a.n.localeCompare(b.n, 'es')); return xs.length ? `<div class="navgrp">${tit}</div>` + xs.map(z => `<div class="navzl ${V(z).st}"><b>${esc(z.n)}</b>${z.st !== 'libre' && z.st !== 'pronto' ? ` · ${esc(ZB().horario(z))}` : ''}${z.aprox ? ' <small>(zona aproximada)</small>' : ''}<br><small>${esc(z.nota)}</small></div>`).join('') : ''; };
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Zonas de bajas emisiones</h3>
+      <p class="hint">Tu Voyager no tiene pegatina de la DGT. Revisado el ${esc(ZB() ? ZB().rev().split('-').reverse().join('/') : '')}; se revisa cada mes. Si una ruta entra en una que multa, te aviso antes de salir y por el camino.</p>
+      ${grp('⛔ Multan', s => s === 'multa')}${grp('⚠️ Con días libres o permiso', s => s === 'cuidado')}${grp('ℹ️ Todavía no multan', s => s === 'pronto')}${grp('✅ No multan', s => s === 'libre')}</div>`;
+    sheet.hidden = false; sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+  }
+
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
   async function preview(to) {
     sheet.hidden = false;
@@ -509,7 +548,7 @@
       box.innerHTML = `<div class="navsum"><b>${min != null ? min + ' min' : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
         + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
-        + tollHtml(T, tollFirstT()) + cmpHtml()
+        + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
         + (walk ? `<div class="navwalk">🥾 Andando son <b>${walkMin} min</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
         + parkHtml(P)
         + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}${X.alt && !(X.T2 && X.T2.hasToll) && T && T.hasToll ? '<button class="navnotoll">Sin peaje</button>' : ''}<button class="primary navgo">${T && T.hasToll ? 'Con peaje' : 'Vamos'}</button></div>`;
@@ -550,7 +589,7 @@
       .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
       .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
     const row = o => `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3>
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><button class="navzbebtn">🚫 ZBE</button>
       <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
       <div class="navres"></div>
       ${scored.length ? '<div class="navgrp">Tus destinos</div>' + scored.map(row).join('') : ''}
@@ -559,6 +598,7 @@
     sheet.hidden = false;
     if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
     const res = sheet.querySelector('.navres');
+    sheet.querySelector('.navzbebtn').onclick = zbeListSheet;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
     sheet.querySelector('.navq').onsubmit = async ev => {

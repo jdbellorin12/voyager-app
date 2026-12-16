@@ -134,25 +134,37 @@
       else runs.push({ sys, start: s.at, end: s.at + s.dist, t: s.t, pts: pts.slice() });
     }
     // 3) precio de cada tramo
-    const items = []; let km = 0;
+    const items = []; let km = 0; const paid = new Set();
+    // barreras (autopistas abiertas o ramales de pago): se miran en TODOS los tramos de peaje, sea cual sea la
+    // autopista que les haya tocado (en la frontera la matrícula cambia: AP-8, E 05, A63…)
+    const barriers = r => {
+      let hit = false;
+      for (const sys of SYS()) {
+        if (!sys.b || sys.free) continue;
+        const B = BANDS[sys.band] || BANDS.unica, band = B.f(new Date(t0 + (r.t || 0) * 1000));
+        let beur = 0; const names = [];
+        for (const b of sys.b) {
+          if (paid.has(b)) continue;
+          const lim = b.r || 120;   // las cabinas de las salidas, muy pegadas: la ruta tiene que pasar justo por ellas
+          let md = Infinity, mi = 1; for (let i = 1; i < r.pts.length && md > lim; i++) { const d = segDist(b.ll, r.pts[i - 1], r.pts[i]); if (d < md) { md = d; mi = i; } }
+          if (md <= lim && b.h != null) {   // se paga solo en un sentido (puentes de Lisboa)
+            const a = r.pts[mi - 1], c = r.pts[mi], brg = (Math.atan2((c[1] - a[1]) * Math.cos(a[0] * D2R), c[0] - a[0]) / D2R + 360) % 360;
+            if (Math.abs(((brg - b.h + 540) % 360) - 180) > 70) continue;
+          }
+          if (md <= lim) { paid.add(b); names.push(b.n); beur += band < 0 ? 0 : priceAt(b.p, band); }
+        }
+        if (names.length) { hit = true; items.push({ txt: `${sys.n} (${names.join(', ')})`, eur: Math.round(beur * 100) / 100, band: band >= 0 ? B.n[band] || '' : 'gratis a esta hora' }); }
+      }
+      return hit;
+    };
+    const nearOpen = r => SYS().some(x => x.k === 'b' && r.pts.some((p, i) => i % 10 === 0 && near(x, p, 15000) != null));
     for (const r of runs) {
       const k = (r.end - r.start) / 1000; km += k;
-      if (!r.sys) { if (k > 0.5) items.push({ txt: `${Math.round(k)} km de peaje`, eur: null }); continue; }
-      if (r.sys.free) { items.push({ txt: `${r.sys.n}: ${r.sys.free}`, eur: 0 }); continue; }
+      if (r.sys && r.sys.free) { items.push({ txt: `${r.sys.n}: ${r.sys.free}`, eur: 0 }); continue; }
+      const hit = barriers(r);
+      if (!r.sys) { if (k > 0.5 && !hit && !nearOpen(r)) items.push({ txt: `${Math.round(k)} km de peaje`, eur: null }); continue; }
       const sys = r.sys, B = BANDS[sys.band] || BANDS.unica, band = B.f(new Date(t0 + (r.t || 0) * 1000));
       const label = band >= 0 ? B.n[band] || '' : 'gratis a esta hora';
-      // barreras por las que pasa la línea de la ruta (autopistas abiertas, o ramales de pago de una cerrada)
-      let beur = 0; const names = [];
-      for (const b of sys.b || []) {
-        const lim = b.r || 120;   // las cabinas de las salidas, muy pegadas: la ruta tiene que pasar justo por ellas
-        let md = Infinity, mi = 1; for (let i = 1; i < r.pts.length && md > lim; i++) { const d = segDist(b.ll, r.pts[i - 1], r.pts[i]); if (d < md) { md = d; mi = i; } }
-        if (md <= lim && b.h != null) {   // se paga solo en un sentido (puentes de Lisboa)
-          const a = r.pts[mi - 1], c = r.pts[mi], brg = (Math.atan2((c[1] - a[1]) * Math.cos(a[0] * D2R), c[0] - a[0]) / D2R + 360) % 360;
-          if (Math.abs(((brg - b.h + 540) % 360) - 180) > 70) continue;
-        }
-        if (md <= lim) { names.push(b.n); beur += band < 0 ? 0 : priceAt(b.p, band); }
-      }
-      if (names.length) items.push({ txt: `${sys.n} (${names.join(', ')})`, eur: Math.round(beur * 100) / 100, band: label });
       if (sys.k === 'b') continue;
       // entrada: la primera estación que aparece al recorrer el tramo desde el principio; salida, desde el final
       const firstSt = rev => { const n = r.pts.length, every = Math.max(1, Math.floor(n / 60));
@@ -160,8 +172,20 @@
       const a = firstSt(false), z = firstSt(true);
       if (!a || !z) { items.push({ txt: `${sys.n}: no sé por dónde entras o sales`, eur: null }); continue; }
       if (a === z) continue;   // entras y sales por el mismo sitio: tramo de paso sin cobro
-      const v = (sys.p || {})[a + '|' + z] ?? (sys.p || {})[z + '|' + a] ?? (sys.e ? chain(sys, a, z) : null);
-      items.push({ txt: `${sys.n} ${a}–${z}`, eur: v == null ? null : band < 0 ? 0 : priceAt(v, band), band: label });
+      const pr = (x, y) => (sys.p || {})[x + '|' + y] ?? (sys.p || {})[y + '|' + x];
+      const v = pr(a, z) ?? (sys.e ? chain(sys, a, z) : null);
+      if (v != null || sys.e) { items.push({ txt: `${sys.n} ${a}–${z}`, eur: v == null ? null : band < 0 ? 0 : priceAt(v, band), band: label }); continue; }
+      // sin precio de punta a punta: la autopista va por trozos (A64 en Francia: barrera de Urt, Sames–Lestelle, Martres…).
+      // Se recorren las estaciones por orden y se cobra cada trozo con su tarifa oficial, del más largo posible.
+      const seq = [a]; { const n = r.pts.length, every = Math.max(1, Math.floor(n / 300));
+        for (let j = 0; j < n; j += every) { const k = nearestStation(sys, r.pts[j]); if (k && !seq.includes(k)) seq.push(k); } if (!seq.includes(z)) seq.push(z); }
+      let i = 0, sum = 0; const parts = [];
+      while (i < seq.length - 1) {
+        let j = seq.length - 1; while (j > i && pr(seq[i], seq[j]) == null) j--;
+        if (j === i) { i++; continue; }   // desde aquí no se paga (trozo gratis o sin cabina)
+        sum += priceAt(pr(seq[i], seq[j]), band); parts.push(`${seq[i]}–${seq[j]}`); i = j;
+      }
+      items.push(parts.length ? { txt: `${sys.n} ${parts.join(', ')}`, eur: band < 0 ? 0 : Math.round(sum * 100) / 100, band: label } : { txt: `${sys.n} ${a}–${z}`, eur: null });
     }
     const eur = Math.round(items.reduce((s, x) => s + (x.eur || 0), 0) * 100) / 100;
     return { eur, km, items, hasToll: true, missing: items.some(x => x.eur == null) };

@@ -27,7 +27,7 @@ PT = {
  'A1': [('Alverca', 38.8950, -9.0450, 0), ('Vila Franca de Xira II', 38.9400, -9.0100, 0.50), ('Vila Franca de Xira I', 38.9620, -8.9950, 0.25),
         ('Castanheira do Ribatejo', 38.9900, -8.9750, 0.50), ('A1/A10', 39.0050, -8.9650, 0.15), ('Carregado', 39.0200, -8.9600, 0.10),
         ('Aveiras de Cima', 39.1300, -8.8900, 1.10), ('Cartaxo', 39.1700, -8.8000, 1.00), ('Santarém', 39.2550, -8.7200, 0.70),
-        ('A1/A15', 39.2800, -8.6900, 0.15), ('Torres Novas', 39.4650, -8.5600, 2.65), ('Fátima', 39.6350, -8.6600, 2.05),
+        ('A1/A15', 39.2800, -8.6900, 0.15), ('Torres Novas', 39.4787, -8.6272, 2.65), ('Fátima', 39.6350, -8.6600, 2.05),
         ('Leiria', 39.7650, -8.7800, 1.45), ('Pombal', 39.9300, -8.6250, 2.45), ('Soure', 40.0650, -8.5700, 1.45),
         ('Condeixa', 40.1300, -8.4800, 1.25), ('Coimbra Sul', 40.1800, -8.4500, 0.50), ('Coimbra Norte', 40.2450, -8.4200, 0.55),
         ('Mealhada', 40.3650, -8.4300, 0.85), ('Aveiro Sul', 40.5550, -8.5300, 2.10), ('Albergaria', 40.6700, -8.5300, 1.25),
@@ -50,8 +50,9 @@ for road, L in PT.items():
     for i, (n, lat, lon, v) in enumerate(L):
         st.setdefault(n, [lat, lon])
         if i: edges.append([L[i - 1][0], n, v])
-SYSTEMS.append(dict(n='Portugal (Brisa)', ref=list(PT) + ['IP1', 'IP7'], band='unica', rr=4000, s=st, e=edges, b=[
-    # Lusoponte: solo hacia Lisboa (rumbo norte). Cabinas de OpenStreetMap.
+SYSTEMS.append(dict(n='Portugal (Brisa)', ref=list(PT) + ['IP1'], band='unica', s=st, e=edges))
+# Lusoponte: solo hacia Lisboa (rumbo norte). Cabinas de OpenStreetMap.
+SYSTEMS.append(dict(n='Puentes de Lisboa', ref=['A2', 'IP7', 'A12', 'IP1'], band='unica', k='b', b=[
     {'n': 'Ponte 25 de Abril', 'll': [38.67596, -9.17393], 'p': 2.25, 'h': 0, 'ok': 1},
     {'n': 'Ponte Vasco da Gama', 'll': [38.72008, -8.95866], 'p': 3.40, 'h': 315, 'ok': 1}]))
 # Ex-SCUT: sin peaje desde el 1/1/2025 (los pórticos siguen en el mapa)
@@ -92,14 +93,12 @@ with open(F('Tarifs_ASF_2026.txt'), encoding='utf-8-sig') as fh:
 used = {x for k in p for x in k.split('|')}
 sF = {nice(k): v for k, v in coords.items() if nice(k) in used}
 SYSTEMS.append(dict(n='Francia (ASF)', ref=sorted(ROADS) + ['E15', 'E80', 'E9', 'E72'], band='unica', p=p, s=sF))
-SYSTEMS.append(dict(n='A63 Côte Basque', ref=['A63'], band='unica', k='b', b=[
+SYSTEMS.append(dict(n='A63 Côte Basque', ref=['A63', 'E05', 'E70'], band='unica', k='b', b=[
     {'n': 'Biriatou', 'll': [43.34110, -1.74944], 'p': 2.00, 'ok': 1},
-    {'n': 'St-Jean-de-Luz Sud', 'll': [43.37196, -1.67682], 'p': 0.70, 'r': 35, 'ok': 1},
     {'n': 'La Négresse (Biarritz)', 'll': [43.44950, -1.55392], 'p': 2.80, 'ok': 1},
-    {'n': 'Bayonne Sud', 'll': [43.46225, -1.49848], 'p': 0.80, 'r': 35, 'ok': 1},
-    {'n': 'Ondres', 'll': [43.54156, -1.43559], 'p': 1.00, 'r': 35, 'ok': 1},
-    {'n': 'Bénesse-Maremne', 'll': [43.62406, -1.40058], 'p': 4.30, 'ok': 1},
-    {'n': 'Capbreton', 'll': [43.63055, -1.39474], 'p': 2.00, 'r': 35, 'ok': 1}]))
+    {'n': 'Bénesse-Maremne', 'll': [43.62406, -1.40058], 'p': 4.30, 'ok': 1}]))
+# (las cabinas de las salidas de la A63 —St-Jean-de-Luz Sud 0,70, Bayonne Sud 0,80, Ondres 1,00, Capbreton 2,00— están
+#  pegadas a la autopista y daban cobros falsos al pasar de largo: fuera hasta tener su posición exacta)
 
 # ================================================================ ANDORRA
 SYSTEMS.append(dict(n="Túnel d'Envalira", ref=['CG-2', 'CG2'], band='unica', k='b', b=[{'n': 'Envalira', 'll': [42.54903, 1.69717], 'p': 8.10, 'ok': 1}]))
