@@ -27,6 +27,12 @@
     return new Date(y, mo - 1, da);
   }
   const fromEaster = d => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - easter(d.getFullYear())) / 864e5);
+  // Sábados, domingos y festivos nacionales (más los de Cataluña, que es donde se usa)
+  function festivo(d) {
+    const wd = d.getDay(); if (wd === 0 || wd === 6) return true;
+    const md = (d.getMonth() + 1) * 100 + d.getDate(), e = fromEaster(d);
+    return [101, 106, 501, 624, 815, 911, 1012, 1101, 1206, 1208, 1225, 1226].includes(md) || e === -2 || e === 1;
+  }
   const ss17 = d => { const x = fromEaster(d); return x >= -9 && x <= 7; };   // Viernes de Dolores … domingo siguiente a Pascua
 
   // Franjas: cada función devuelve la posición del precio en la tabla, o -1 si a esa hora es gratis.
@@ -44,6 +50,10 @@
     dianoche: { f: d => { const h = d.getHours(); return h < 7 || h >= 23 ? 0 : 1; }, n: ['tarifa nocturna', 'tarifa diurna'] },
     // AP-46: gratis 0-6; alta de mayo a octubre, sábados, domingos y 17 días de Semana Santa
     ap46: { f: d => { if (d.getHours() < 6) return -1; const m = d.getMonth() + 1, wd = d.getDay(); return (m >= 5 && m <= 10) || wd === 0 || wd === 6 || ss17(d) ? 1 : 0; }, n: ['temporada baja', 'temporada alta'] },
+    // Laborable / sábado, domingo o festivo (C-16 Sant Vicenç y Manresa)
+    laborable: { f: d => festivo(d) ? 1 : 0, n: ['laborable', 'sábado, domingo o festivo'] },
+    // Túneles de Vallvidrera: punta de lunes a viernes laborables 7:30-10:30 y 17-21
+    vallvidrera: { f: d => { const m = d.getHours() * 60 + d.getMinutes(); return !festivo(d) && ((m >= 450 && m < 630) || (m >= 1020 && m < 1260)) ? 1 : 0; }, n: ['hora valle', 'hora punta'] },
     // AP-7 Costa del Sol y Alicante-Cartagena: alta/especial de junio a septiembre y 17 días de Semana Santa
     verano: { f: d => { const m = d.getMonth() + 1; return (m >= 6 && m <= 9) || ss17(d) ? 1 : 0; }, n: ['temporada baja', 'temporada alta'] },
   };
@@ -73,7 +83,14 @@
   function forRoute(route, t0) {
     const none = { eur: 0, km: 0, items: [], hasToll: false };
     if (!route || !route.steps) return none;
-    const steps = route.steps.filter(s => s.toll && s.dist > 30);
+    // los pasos largos (una autopista entera puede ser un solo paso) se trocean en tramos de ~5 km,
+    // para que cada trozo vaya a su autopista (p. ej. AP-8 Bilbao-Donostia y Donostia-Irun)
+    const steps = [];
+    for (const s of route.steps) {
+      if (!s.toll || s.dist <= 30) continue;
+      const n = Math.max(1, Math.round(s.dist / 5000)), d = s.dist / n, v = s.dur && s.dist ? s.dur / s.dist : null;
+      for (let i = 0; i < n; i++) steps.push(Object.assign({}, s, { at: s.at + i * d, dist: d, t: (s.t || 0) + (v ? v * i * d : 0) }));
+    }
     if (!steps.length) return none;
     const ptsOf = s => { const o = []; for (let i = 0; i < route.pts.length; i++) { if (route.cum[i] < s.at - 1) continue; if (route.cum[i] > s.at + s.dist + 1) break; o.push(route.pts[i]); } return o.length ? o : [route.pts[0]]; };
     // 1) cada paso, a su autopista
@@ -87,6 +104,17 @@
       }
       return { s, pts, sys };
     });
+    // trozos sin autopista clara (lejos de toda estación): heredan la del trozo vecino del mismo tramo
+    for (let pass = 0; pass < 2; pass++) {
+      const idx = pass ? [...tagged.keys()].reverse() : [...tagged.keys()];
+      let prev = null;
+      for (const i of idx) {
+        const x = tagged[i];
+        if (prev && Math.abs(x.s.at - prev.s.at) - (pass ? x.s.dist : prev.s.dist) > 1500) prev = null;
+        if (!x.sys && prev && prev.sys && !(x.s.ref && !refMatch(prev.sys, x.s.ref))) x.sys = prev.sys;
+        prev = x;
+      }
+    }
     // 2) tramos seguidos de la misma autopista
     const runs = [];
     for (const { s, pts, sys } of tagged) {
@@ -99,13 +127,18 @@
     for (const r of runs) {
       const k = (r.end - r.start) / 1000; km += k;
       if (!r.sys) { if (k > 0.5) items.push({ txt: `${Math.round(k)} km de peaje`, eur: null }); continue; }
+      if (r.sys.free) { items.push({ txt: `${r.sys.n}: ${r.sys.free}`, eur: 0 }); continue; }
       const sys = r.sys, B = BANDS[sys.band] || BANDS.unica, band = B.f(new Date(t0 + (r.t || 0) * 1000));
       const label = band >= 0 ? B.n[band] || '' : 'gratis a esta hora';
       // barreras por las que pasa la línea de la ruta (autopistas abiertas, o ramales de pago de una cerrada)
       let beur = 0; const names = [];
       for (const b of sys.b || []) {
         const lim = b.r || 120;   // las cabinas de las salidas, muy pegadas: la ruta tiene que pasar justo por ellas
-        let md = Infinity; for (let i = 1; i < r.pts.length && md > lim; i++) md = Math.min(md, segDist(b.ll, r.pts[i - 1], r.pts[i]));
+        let md = Infinity, mi = 1; for (let i = 1; i < r.pts.length && md > lim; i++) { const d = segDist(b.ll, r.pts[i - 1], r.pts[i]); if (d < md) { md = d; mi = i; } }
+        if (md <= lim && b.h != null) {   // se paga solo en un sentido (puentes de Lisboa)
+          const a = r.pts[mi - 1], c = r.pts[mi], brg = (Math.atan2((c[1] - a[1]) * Math.cos(a[0] * D2R), c[0] - a[0]) / D2R + 360) % 360;
+          if (Math.abs(((brg - b.h + 540) % 360) - 180) > 70) continue;
+        }
         if (md <= lim) { names.push(b.n); beur += band < 0 ? 0 : priceAt(b.p, band); }
       }
       if (names.length) items.push({ txt: `${sys.n} (${names.join(', ')})`, eur: Math.round(beur * 100) / 100, band: label });

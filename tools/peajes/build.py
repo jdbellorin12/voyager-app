@@ -86,18 +86,7 @@ ap53 = tbl(pairs(F('ap-53_santiago-alto-de-santo-domingo.txt'), None, 'DESCUENTO
 S.append(dict(n='AP-53 Santiago–Alto de Santo Domingo', ref=['AP-53'], band='unica', p=ap53, s={
     'Santiago': [42.8179, -8.5714], 'Ribadulla': [42.7575, -8.4382], 'Bandeira': [42.7319, -8.3378], 'Silleda': [42.7081, -8.2299],
     'Lalín Oeste': [42.672, -8.150], 'Lalín Centro': [42.660, -8.110], 'Lalín Este': [42.650, -8.080], 'Alto de Santo Domingo': [42.620, -8.020]}))
-# AP-68 (tarifa general; con telepeaje hay tramos gratis o a mitad en La Rioja)
-ap68n = {'ARRIG.-BILBAO': None, 'BILBAO-A.SERV.': None, 'ALAGÓN pk 275': 'Alagón', 'ALAGÓN pk 272': 'Alagón', 'AUTOP.BURGOS': 'Enlace AP-1', 'AUTOP.NAVARRA': 'Enlace AP-15'}
-raw68 = pairs(F('ap-68_bilbao-zaragoza.txt'), 'TARIFA GENERAL', 'DESCUENTO|RECURRENCIA')
-ap68 = tbl({k: v for k, v in raw68.items() if ap68n.get(k[0], 1) is not None and ap68n.get(k[1], 1) is not None},
-           lambda x: ap68n.get(x) or cap(x))
-S.append(dict(n='AP-68 Bilbao–Zaragoza', ref=['AP-68'], band='unica', p=ap68, s={
-    'Bilbao': [43.232, -2.894], 'Arrigorriaga': [43.205, -2.889], 'Areta': [43.152, -2.953], 'Llodio': [43.130, -2.965],
-    'Ziorraga': [43.080, -2.975], 'Altube': [42.995, -2.865], 'Subijana': [42.795, -2.845], 'Enlace AP-1': [42.735, -2.880],
-    'Zambrana': [42.665, -2.880], 'Haro': [42.585, -2.835], 'Cenicero': [42.490, -2.625], 'Fuenmayor': [42.462, -2.555],
-    'Logroño': [42.432, -2.455], 'Recajo': [42.410, -2.360], 'Agoncillo': [42.445, -2.290], 'Lodosa': [42.355, -2.070],
-    'Calahorra': [42.300, -1.965], 'Alfaro': [42.170, -1.750], 'Enlace AP-15': [42.110, -1.620], 'Tudela': [42.050, -1.585],
-    'Gallur': [41.870, -1.330], 'Alagón': [41.765, -1.120], 'Zaragoza': [41.700, -0.985]}))
+# AP-68: desde el 11/11/2026 ya no es del Estado (ver regional.py). El PDF del Ministerio 2026 quedó viejo.
 # AP-9 (Ferrol–Tui). Vigo–O Morrazo y A Coruña–A Barcala, gratis.
 ap9n = {'GUISAMO O STA MARTA': 'Guísamo', 'GUISAMO/STA MARTA': 'Guísamo', 'GUISAMO': 'Guísamo', 'A CORUÑA O A BARCALA': 'A Coruña',
         'SIGÜEIRO': 'Sigüeiro', 'SIGUEIRO': 'Sigüeiro', 'MIÑO': 'Miño', 'PADRON': 'Padrón', 'PORRIÑO': 'O Porriño', 'TUI': 'Tui',
@@ -194,6 +183,7 @@ if os.path.exists(cab):
 # ---------------------------------------------------------------- Comprobaciones y salida
 bad = 0
 for s in S:
+    if s.get('free'): s.setdefault('s', {}); continue
     for k in s.get('p', {}):
         a, b = k.split('|')
         for x in (a, b):
@@ -201,6 +191,7 @@ for s in S:
     s['ref'] = [r.upper().replace(' ', '') for r in s.get('ref', [])]
 if bad: raise SystemExit('estaciones sin situar')
 for s in S:
+    s['ref'] = [r.upper().replace(' ', '') for r in s.get('ref', [])]
     for b in s.get('b') or []: b.pop('ok', None)
 out = {'v': '2026-12-16', 'sys': S}
 js = '// Tarifas de peaje (ligeros) generadas por tools/peajes/build.py. No editar a mano.\nwindow.VOY_PEAJES = ' + json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n'
