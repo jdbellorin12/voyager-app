@@ -375,6 +375,7 @@
   window.addEventListener('voyager-trip-end', () => {
     const f = F(); if (!f) return;
     const d = db(), last = (d.diary || [])[0];
+    if (last && last.id === stationTrip && !justified(f.why[last.id])) { if (cur && cur.id === last.id) { cur = null; sheet.hidden = true; } setWhy(last.id, 'coche'); stationTrip = null; render(); return; }
     if (last && Date.now() - (last.start + (last.mins || 0) * 60e3) < 5 * 60e3) {
       const end = last.line && last.line.length ? last.line[last.line.length - 1] : null, pr = placeRoutine(end);
       if (pr && !justified(f.why[last.id])) setWhy(last.id, 'rutina:' + pr.id);
@@ -384,6 +385,29 @@
     if (!sheet.hidden && cur && !isSaved(cur.id) && !sheet.dataset.late) {}   // sigue abierto: puede que no saliera
     render();
   });
+  // Cosas del coche solas (Jesús 16/12): si durante el viaje (o hasta 20 min después de aparcar) apuntas un repostaje,
+  // o el coche se queda parado 2 minutos o más en una gasolinera, el viaje pasa a «Cosas del coche» sin preguntarte.
+  let stationT = 0, stationTrip = null;
+  window.addEventListener('voyager-gps', e => {
+    const v = (e.detail && e.detail.speed) || 0, tr = APP().trip && APP().trip();
+    let atSt = false; try { atSt = window.Car3D && window.Car3D.road && window.Car3D.road() === 'gasolinera'; } catch {}
+    if (!tr || !atSt || v >= 3) { stationT = 0; return; }
+    if (!stationT) stationT = Date.now();
+    else if (Date.now() - stationT > 120e3) stationTrip = 't' + tr.start;
+  });
+  function autoCoche() {
+    const f = F(), d = db(); if (!f || !d) return;
+    const fills = (d.log || []).filter(l => l.type === 'repostaje' && /^l\d{12,}$/.test(l.id || '')).map(l => +l.id.slice(1));
+    let n = 0;
+    for (const x of (d.diary || []).slice(0, 60)) {
+      if (x.start < f.since || justified(f.why[x.id])) continue;
+      const end = x.start + (x.mins || 0) * 60e3;
+      if (x.id === stationTrip || fills.some(t => t >= x.start && t <= end + 20 * 60e3)) { f.why[x.id] = 'coche'; n++; }
+    }
+    if (n) save();
+    return n;
+  }
+
   // Si ibas conduciendo al empezar, te pregunto cuando pares un rato
   let stopT = 0;
   window.addEventListener('voyager-gps', e => { const v = (e.detail && e.detail.speed) || 0;
@@ -425,6 +449,7 @@
   }
   function render() {
     const f = F(); if (!f) return;
+    autoCoche();
     let box = $('#frenoWeek');
     const vt = $('#tab-viajes');
     if (!box && vt) { box = document.createElement('div'); box.id = 'frenoWeek'; vt.prepend(box); }
