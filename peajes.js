@@ -104,12 +104,16 @@
       // barreras por las que pasa la línea de la ruta (autopistas abiertas, o ramales de pago de una cerrada)
       let beur = 0; const names = [];
       for (const b of sys.b || []) {
-        let md = Infinity; for (let i = 1; i < r.pts.length && md > 120; i++) md = Math.min(md, segDist(b.ll, r.pts[i - 1], r.pts[i]));
-        if (md <= 120) { names.push(b.n); beur += band < 0 ? 0 : priceAt(b.p, band); }
+        const lim = b.r || 120;   // las cabinas de las salidas, muy pegadas: la ruta tiene que pasar justo por ellas
+        let md = Infinity; for (let i = 1; i < r.pts.length && md > lim; i++) md = Math.min(md, segDist(b.ll, r.pts[i - 1], r.pts[i]));
+        if (md <= lim) { names.push(b.n); beur += band < 0 ? 0 : priceAt(b.p, band); }
       }
       if (names.length) items.push({ txt: `${sys.n} (${names.join(', ')})`, eur: Math.round(beur * 100) / 100, band: label });
       if (sys.k === 'b') continue;
-      const a = nearestStation(sys, r.pts[0]), z = nearestStation(sys, r.pts[r.pts.length - 1]);
+      // entrada: la primera estación que aparece al recorrer el tramo desde el principio; salida, desde el final
+      const firstSt = rev => { const n = r.pts.length, every = Math.max(1, Math.floor(n / 60));
+        for (let j = 0; j < n; j += every) { const k = nearestStation(sys, r.pts[rev ? n - 1 - j : j]); if (k) return k; } return null; };
+      const a = firstSt(false), z = firstSt(true);
       if (!a || !z) { items.push({ txt: `${sys.n}: no sé por dónde entras o sales`, eur: null }); continue; }
       if (a === z) continue;   // entras y sales por el mismo sitio: tramo de paso sin cobro
       const v = sys.p[a + '|' + z] ?? sys.p[z + '|' + a];

@@ -114,15 +114,15 @@ S.append(dict(n='AP-9', ref=['AP-9'], band='unica', p=ap9, s={
 
 # ---------------------------------------------------------------- Ministerio, barreras (sistema abierto)
 S.append(dict(n='AP-46 Málaga–Alto de las Pedrizas', ref=['AP-46'], band='ap46', k='b', b=[
-    {'n': 'Casabermeja', 'll': [36.90251, -4.45773], 'p': [4.35, 6.60]}]))
+    {'n': 'Casabermeja', 'll': [36.90251, -4.45773], 'p': [4.35, 6.60], 'ok': 1}]))
 S.append(dict(n='AP-7 Málaga–Estepona', ref=['AP-7'], band='verano', k='b', b=[
-    {'n': 'Calahonda', 'll': [36.497, -4.715], 'p': [5.70, 9.25]}, {'n': 'acceso Calahonda', 'll': [36.492, -4.708], 'p': [3.55, 5.75]},
-    {'n': 'San Pedro', 'll': [36.505, -4.985], 'p': [3.85, 6.25]}, {'n': 'acceso San Pedro', 'll': [36.495, -4.990], 'p': [2.20, 3.60]}]))
+    {'n': 'Calahonda', 'll': [36.50582, -4.71783], 'p': [5.70, 9.25], 'ok': 1}, {'n': 'acceso Calahonda', 'll': [36.50662, -4.67641], 'p': [3.55, 5.75], 'r': 35, 'ok': 1},
+    {'n': 'San Pedro', 'll': [36.49931, -5.00875], 'p': [3.85, 6.25], 'ok': 1}, {'n': 'acceso San Pedro', 'll': [36.49873, -5.00202], 'p': [2.20, 3.60], 'r': 35, 'ok': 1}]))
 S.append(dict(n='AP-7 Estepona–Guadiaro', ref=['AP-7'], band='verano', k='b', b=[
-    {'n': 'Manilva', 'll': [36.385, -5.245], 'p': [2.45, 4.05]}, {'n': 'acceso Manilva', 'll': [36.380, -5.240], 'p': [1.20, 2.00]}]))
+    {'n': 'Manilva', 'll': [36.37641, -5.26492], 'p': [2.45, 4.05], 'ok': 1}, {'n': 'acceso Manilva', 'll': [36.38032, -5.26544], 'p': [1.20, 2.00], 'r': 35, 'ok': 1}]))
 S.append(dict(n='AP-7 Alicante–Cartagena', ref=['AP-7'], band='verano', k='b', b=[
-    {'n': 'Los Montesinos', 'll': [38.030, -0.745], 'p': [2.85, 5.10]}, {'n': 'La Zenia', 'll': [37.925, -0.760], 'p': [2.85, 5.10]},
-    {'n': 'acceso La Zenia', 'll': [37.930, -0.750], 'p': [2.85, 5.10]}]))
+    {'n': 'Los Montesinos', 'll': [38.00865, -0.78251], 'p': [2.85, 5.10], 'ok': 1}, {'n': 'La Zenia', 'll': [37.92063, -0.74182], 'p': [2.85, 5.10], 'ok': 1},
+    {'n': 'acceso La Zenia', 'll': [37.92598, -0.73743], 'p': [2.85, 5.10], 'r': 35, 'ok': 1}]))
 
 # ---------------------------------------------------------------- SEITT (gratis de 0 a 6)
 r2 = {('Ajalvir', 'Alcalá'): 0.95, ('Ajalvir', 'Meco'): 2.00, ('Ajalvir', 'Cabanillas'): 3.20, ('Ajalvir', 'Guadalajara Norte'): 4.35, ('Ajalvir', 'Taracena'): 5.20,
@@ -132,7 +132,7 @@ r2 = {('Ajalvir', 'Alcalá'): 0.95, ('Ajalvir', 'Meco'): 2.00, ('Ajalvir', 'Caba
 S.append(dict(n='R-2', ref=['R-2'], band='noche6', p=tbl(r2), s={
     'Ajalvir': [40.535, -3.475], 'Alcalá': [40.545, -3.385], 'Meco': [40.575, -3.310], 'Cabanillas': [40.620, -3.240],
     'Guadalajara Norte': [40.655, -3.175], 'Taracena': [40.660, -3.110]}, b=[
-    {'n': 'Aeropuerto', 'll': [40.505, -3.570], 'p': 0.60}, {'n': 'Alcobendas', 'll': [40.530, -3.600], 'p': 0.60}]))
+    {'n': 'barrera de Madrid', 'll': [40.50349, -3.60644], 'p': 0.60, 'ok': 1}, {'n': 'barrera de Alcobendas', 'll': [40.53159, -3.58669], 'p': 0.60, 'ok': 1}]))
 r3 = {('Madrid', 'M-45'): 0.50, ('Madrid', 'M-50'): 0.95, ('Madrid', 'M-208'): 0.95, ('Madrid', 'M-300'): 2.40, ('Madrid', 'A-3'): 3.40,
       ('M-45', 'M-50'): 0.50, ('M-45', 'M-208'): 0.50, ('M-45', 'M-300'): 1.95, ('M-45', 'A-3'): 2.95,
       ('M-50', 'M-300'): 1.45, ('M-50', 'A-3'): 2.45, ('M-208', 'M-300'): 1.45, ('M-208', 'A-3'): 2.45}
@@ -157,7 +157,7 @@ S.append(dict(n='AP-41 Madrid–Toledo', ref=['AP-41'], band='noche6', p=tbl(mat
     'R-5': [40.300, -3.895], 'Serranillos': [40.200, -3.890], 'Carranque': [40.170, -3.910], 'Illescas': [40.120, -3.880],
     'Numancia': [40.080, -3.900], 'Villaluenga': [40.030, -3.920], 'Villaseca': [39.970, -3.930], 'Toledo': [39.900, -3.960]}))
 S.append(dict(n='M-12 Eje Aeropuerto', ref=['M-12'], band='noche6', k='b', b=[
-    {'n': 'Barajas', 'll': [40.480, -3.570], 'p': 1.00}, {'n': 'Alcobendas', 'll': [40.520, -3.620], 'p': 0.55}]))
+    {'n': 'Barajas', 'll': [40.47594, -3.60162], 'p': 1.00, 'r': 250, 'ok': 1}, {'n': 'Alcobendas', 'll': [40.50969, -3.60328], 'p': 0.55, 'r': 40, 'ok': 1}]))
 n36 = ['Troncal Corral Almaguer', 'Lateral Corral Almaguer', 'Quintanar Orden', 'Mota Cuervo', 'Pedernoso', 'Troncal San Clemente']
 r36 = {'Troncal Corral Almaguer': 'Corral de Almaguer', 'Lateral Corral Almaguer': 'Corral de Almaguer (lateral)', 'Quintanar Orden': 'Quintanar de la Orden',
        'Mota Cuervo': 'Mota del Cuervo', 'Troncal San Clemente': 'San Clemente'}
@@ -167,7 +167,7 @@ S.append(dict(n='AP-36 Ocaña–La Roda', ref=['AP-36'], band='noche6', p=tbl(ma
 n7 = ['Vera', 'Cuevas del Almanzora', 'Pulpí', 'Águilas', 'Cabo Cope', 'Ramonete', 'Mazarrón', 'Las Palas', 'Cartagena']
 S.append(dict(n='AP-7 Cartagena–Vera', ref=['AP-7'], band='noche6', p=tbl(matrix(F('tarifas_ap7cv_2026.txt'), n7)), s={
     'Vera': [37.240, -1.870], 'Cuevas del Almanzora': [37.300, -1.850], 'Pulpí': [37.400, -1.730], 'Águilas': [37.430, -1.600],
-    'Cabo Cope': [37.480, -1.500], 'Ramonete': [37.550, -1.430], 'Mazarrón': [37.600, -1.300], 'Las Palas': [37.650, -1.180], 'Cartagena': [37.620, -1.030]}))
+    'Cabo Cope': [37.480, -1.500], 'Ramonete': [37.550, -1.430], 'Mazarrón': [37.600, -1.300], 'Las Palas': [37.650, -1.180], 'Cartagena': [37.64187, -1.04185]}))
 
 # ---------------------------------------------------------------- Resto (País Vasco, Navarra, Cataluña, Galicia, Portugal, Francia, Andorra)
 for extra in ('regional', 'extranjero'):
@@ -187,8 +187,9 @@ if os.path.exists(cab):
             if best and dist(ll, best) < 2500 and best[2] >= 2: s['s'][k] = [round(best[0], 5), round(best[1], 5)]
         for b in s.get('b') or []:
             best = min(C, key=lambda c: dist(b['ll'], c), default=None)
+            if b.get('ok'): continue   # ya situada a mano con su cabina de OpenStreetMap
             if best and dist(b['ll'], best) < 4000: b['ll'] = [round(best[0], 5), round(best[1], 5)]
-            elif not b.get('ok'): print('  sin cabina cerca:', s['n'], b['n'])
+            else: print('  sin cabina cerca:', s['n'], b['n'])
 
 # ---------------------------------------------------------------- Comprobaciones y salida
 bad = 0
@@ -199,6 +200,8 @@ for s in S:
             if x not in s['s']: print('  falta situar', s['n'], repr(x)); bad += 1
     s['ref'] = [r.upper().replace(' ', '') for r in s.get('ref', [])]
 if bad: raise SystemExit('estaciones sin situar')
+for s in S:
+    for b in s.get('b') or []: b.pop('ok', None)
 out = {'v': '2026-12-16', 'sys': S}
 js = '// Tarifas de peaje (ligeros) generadas por tools/peajes/build.py. No editar a mano.\nwindow.VOY_PEAJES = ' + json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n'
 open(os.path.join(HERE, '..', '..', 'peajes-datos.js'), 'w').write(js)
