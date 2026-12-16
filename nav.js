@@ -471,7 +471,7 @@
   const fmtMin = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
   function tollHtml(T, t0) {
     if (!T || !T.hasToll) return '';
-    const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${window.VoyagerPeajes.BAND_TXT[x.band]}` : ''}: <b>${x.eur == null ? 'sin precio guardado' : fmtE(x.eur)}</b>`).join('<br>');
+    const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${esc(x.band)}` : ''}: <b>${x.eur == null ? 'sin precio guardado' : fmtE(x.eur)}</b>`).join('<br>');
     return `<div class="navtoll">🛣️ Peaje <b>${fmtE(T.eur)}</b>${T.missing ? ' <b class="warn">+ tramos sin precio guardado</b>' : ''} <small>(pasando hacia las ${hhmm(t0)})</small><div class="navtolls">${it}</div></div>`;
   }
 

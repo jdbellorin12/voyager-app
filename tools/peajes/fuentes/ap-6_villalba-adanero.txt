@@ -1,0 +1,44 @@
+      MINISTERIO
+      DE TRANSPORTES
+      Y MOVILIDAD SOSTENIBLE
+
+
+
+            PEAJES VIGENTES DESDE EL DÍA 01/01/2026,
+     EN LA AUTOPISTA AP-6, VILLALBA-VILLACASTIN-ADANERO.
+
+TARIFA GENERAL                                         PEAJES EN EUROS
+
+RECORRIDOS DIRECTOS E INVERSOS                 LIGEROS      PESADOS 1       PESADOS 2
+
+VILLALBA            SAN RAFAEL                       5,65          17,50           19,85
+VILLALBA            VILLACASTIN                     10,10          25,45           28,70
+VILLALBA            ADANERO                         15,70          31,55           35,40
+
+SAN RAFAEL          VILLASCASTIN                     3,20           6,75            7,35
+SAN RAFAEL          ADANERO                          9,05          15,80           17,50
+
+VILLACASTIN         ADANERO                          4,65            9,15          10,10
+
+
+
+Descripción de vehículos que integran los grupos tarifarios:
+
+Ligeros
+Motocicletas con o sin sidecar,
+Vehículos de turismo sin remolque o con remolque sin rueda gemela (doble neumático).
+Furgones y furgonetas de dos ejes (cuatro ruedas),
+Microbuses de dos ejes (cuatro ruedas),
+
+Pesados 1
+Camiones y autocares de dos ejes,
+Camiones y autocares de dos ejes y con remolque de un eje,
+Camiones y autocares de tres ejes.
+Turismos, furgones, furgonetas y microbuses (todos ellos de dos ejes, cuatro ruedas), con
+remolque de un eje con rueda gemela (doble neumático).
+
+Pesados 2
+Camiones y autocares, con o sin remolque, con un total de cuatro ejes o más.
+Turismos, furgones, furgonetas y microbuses (todos ellos de dos ejes, cuatro ruedas), con
+remolque de dos o más ejes y al menos un eje con rueda gemela.
+
