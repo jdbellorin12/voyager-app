@@ -72,9 +72,20 @@
     return best < max ? best : null;
   }
   function nearestStation(sys, p) {
-    let best = null, bd = 9000;
+    let best = null, bd = sys.rr || 9000;   // rr: radio más corto donde los enlaces están muy juntos (Lisboa)
     for (const k in sys.s) { const q = sys.s[k], d = dist(p[0], p[1], q[0], q[1]); if (d < bd) { bd = d; best = k; } }
     return best;
+  }
+  // red de tramos (Portugal: el precio entre dos enlaces es la suma de los «lanços» oficiales): el camino más barato
+  function chain(sys, a, z) {
+    const g = {}; for (const [x, y, v] of sys.e) { (g[x] = g[x] || []).push([y, v]); (g[y] = g[y] || []).push([x, v]); }
+    const best = { [a]: 0 }, todo = [a];
+    while (todo.length) {
+      todo.sort((p, q) => best[q] - best[p]); const x = todo.pop();
+      if (x === z) return Math.round(best[x] * 100) / 100;
+      for (const [y, v] of g[x] || []) if (best[y] == null || best[x] + v < best[y] - 1e-9) { best[y] = best[x] + v; todo.push(y); }
+    }
+    return null;
   }
   const priceAt = (v, band) => v == null ? null : typeof v === 'number' ? v : (v[band] ?? v[v.length - 1]);
 
@@ -149,7 +160,7 @@
       const a = firstSt(false), z = firstSt(true);
       if (!a || !z) { items.push({ txt: `${sys.n}: no sé por dónde entras o sales`, eur: null }); continue; }
       if (a === z) continue;   // entras y sales por el mismo sitio: tramo de paso sin cobro
-      const v = sys.p[a + '|' + z] ?? sys.p[z + '|' + a];
+      const v = (sys.p || {})[a + '|' + z] ?? (sys.p || {})[z + '|' + a] ?? (sys.e ? chain(sys, a, z) : null);
       items.push({ txt: `${sys.n} ${a}–${z}`, eur: v == null ? null : band < 0 ? 0 : priceAt(v, band), band: label });
     }
     const eur = Math.round(items.reduce((s, x) => s + (x.eur || 0), 0) * 100) / 100;

@@ -188,6 +188,9 @@ for s in S:
         a, b = k.split('|')
         for x in (a, b):
             if x not in s['s']: print('  falta situar', s['n'], repr(x)); bad += 1
+    for e in s.get('e', []):
+        for x in e[:2]:
+            if x not in s['s']: print('  falta situar', s['n'], repr(x)); bad += 1
     s['ref'] = [r.upper().replace(' ', '') for r in s.get('ref', [])]
 if bad: raise SystemExit('estaciones sin situar')
 for s in S:
