@@ -203,15 +203,10 @@
   }
   function lanesHtml(s) {
     if (!s || !s.lanes) return '';
+    // Solo si el mapa trae flechas de verdad y hay que elegir carril (si valen todos, no aporta nada)
+    const real = s.lanes.some(l => l.ind.some(x => x && x !== 'none')), choice = s.lanes.some(l => !l.ok) && s.lanes.some(l => l.ok);
+    if (!real || !choice) return '';
     return s.lanes.map(l => `<span class="navln${l.ok ? ' on' : ''}">${laneSvg(l.ind)}</span>`).join('');
-  }
-  // Sin carriles en el mapa: una pista sencilla para giros de verdad (no en rotondas)
-  function laneHint(s) {
-    if (!s || s.lanes) return '';
-    if (/roundabout|rotary|arrive/.test(s.type)) return '';
-    if (s.type === 'off ramp' || s.type === 'fork') return SIDE(s.mod) ? `Ve por la ${SIDE(s.mod)}` : '';
-    if (/^(left|right|sharp left|sharp right)$/.test(s.mod)) return `Ponte a la ${SIDE(s.mod)}`;
-    return '';
   }
   const fmtD = m => m < 1000 ? (m < 100 ? Math.max(10, Math.round(m / 10) * 10) : Math.round(m / 50) * 50) + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km';
 
@@ -311,11 +306,11 @@
       const [s, s2] = nextSteps(R, along);
       if (!s) html = '';
       else {
-        const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '', hint = d < 400 ? laneHint(s) : '';
+        const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
         kind = N.msg ? 'gray' : signKind(R, s);
         const refs = plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
         html = `<div class="navmain"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
-          + `<div class="navs">${esc(tx.t)}</div>${tx.n || refs ? `<div class="navname">${refs}${tx.n && tx.n !== s.ref ? '<b>' + esc(tx.n) + '</b>' : ''}</div>` : ''}${hint ? `<div class="navhint">${esc(hint)}</div>` : ''}</div></div>`
+          + `<div class="navs">${esc(tx.t)}</div>${tx.n || refs ? `<div class="navname">${refs}${tx.n && tx.n !== s.ref ? '<b>' + esc(tx.n) + '</b>' : ''}</div>` : ''}</div></div>`
           + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
       }
@@ -531,5 +526,5 @@
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { parseRoute, locate, nextSteps, stepText, laneHint, remainSec, decodePoly, N, onGps } };
+    _t: { parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
