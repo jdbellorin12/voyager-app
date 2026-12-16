@@ -706,13 +706,14 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 #dash .navbtn { min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background: #3a3f47; color: #fff; font-size: 15px; }
 #dash .navbtn:first-of-type { margin-left: auto; }
 #dash .navbtn.red { background: #8a2c2c; }
-.navmap { position: absolute; z-index: 5; right: 10px; bottom: 70px; width: min(34%, 210px); height: min(32%, 210px, 30vw); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
+.navmap { position: absolute; z-index: 5; right: 10px; bottom: 70px; width: min(32%, 150px, 34vw); height: min(46%, 250px); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
 #dash.nav-on .dov-tr { display: none; }
 #dash.nav-on .dov-tl { top: calc(var(--navh, 120px) + 16px + env(safe-area-inset-top)); }
 #dash.nav-on .dov-bl { display: none; }
-#dash.nav-on .dov-br { bottom: calc(78px + min(32%, 210px, 30vw)); }
+#dash.nav-on .dov-br { bottom: calc(78px + min(46%, 250px)); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 72px; }
 .navme { background: none; border: none; }
+.navmapin { position: absolute; transition: transform .6s linear; transform-origin: 50% 50%; }
 .navme svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); transition: transform .4s; }
 .navsheet .navq { display: flex; gap: 8px; margin: 6px 0 10px; }
 .navsheet .navq input { flex: 1; min-width: 0; font-size: 16px; }
@@ -776,5 +777,5 @@ html.nav-on #itvLockBar span { display: none; }
 .naveta span { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #dash .navbtn { min-height: 34px; border-radius: 17px; padding: 0 12px; font-size: 14px; }
 .navmap { bottom: 50px; }
-#dash.nav-on .dov-br { bottom: calc(56px + min(32%, 210px, 30vw)); }
+#dash.nav-on .dov-br { bottom: calc(56px + min(46%, 250px)); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 50px; }

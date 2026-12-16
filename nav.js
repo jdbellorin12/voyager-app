@@ -282,19 +282,19 @@
     <div id="navBan" class="navban" hidden></div>
     <div id="navBot" class="navbot" hidden><div class="naveta"><b id="navEta"></b><span id="navLeft"></span></div>
       <button id="navMapBtn" class="navbtn" aria-label="Mapa">🗺</button><button id="navEnd" class="navbtn red">Terminar</button></div>
-    <div id="navMap" class="navmap" hidden></div>
+    <div id="navMap" class="navmap" hidden><div id="navMapIn" class="navmapin"></div></div>
     <div class="dov dov-bl"><button id="navGo" class="dround blue" aria-label="Ir a un destino"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Ir a</span></button></div>`);
-  const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap');
+  const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap'), mapIn = $('#navMapIn');
   // Monovolumen visto desde arriba: morro arriba, parabrisas, techo largo y luna trasera
   const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
-  let lastHead = null, parkLayer = null;
+  let lastHead = null, parkLayer = null, rot = 0, mapW = 0, mapH = 0;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
     dash.classList.toggle('nav-on', on); document.documentElement.classList.toggle('nav-on', on);
-    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R || (view.clientHeight && view.clientHeight - ban.offsetHeight - 60 < 200);
+    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R || (view.clientHeight && view.clientHeight - ban.offsetHeight - 60 < 260);
     dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
@@ -332,8 +332,16 @@
   function paintMap() {
     if (mapEl.hidden || typeof L === 'undefined') return;
     const g = gpsNow();
+    // Mapa con la dirección de la marcha hacia arriba: el mapa de dentro es un cuadrado del tamaño de la diagonal
+    // y se gira al revés del rumbo; el recuadro de fuera (más alto que ancho) recorta lo que sobra.
+    const w = mapEl.clientWidth, h = mapEl.clientHeight;
+    if (w && h && (w !== mapW || h !== mapH)) {
+      mapW = w; mapH = h; const dg = Math.ceil(Math.hypot(w, h)) + 2;
+      Object.assign(mapIn.style, { width: dg + 'px', height: dg + 'px', left: (w - dg) / 2 + 'px', top: (h - dg) / 2 + 'px' });
+      if (map) map.invalidateSize(false);
+    }
     if (!map) {
-      map = L.map(mapEl, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
+      map = L.map(mapIn, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
       map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
     }
@@ -350,9 +358,17 @@
       if (!me) me = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'navme', iconSize: [26, 44], iconAnchor: [13, 22], html: VOY }), interactive: false, keyboard: false }).addTo(map);
       me.setLatLng([g.lat, g.lon]);
       if (g.heading != null && (g.speed || 0) > 3) lastHead = g.heading;
-      const el = me.getElement && me.getElement(), car = el && el.firstElementChild; if (car) car.style.transform = `rotate(${lastHead || 0}deg)`;
+      const hd = lastHead || 0;
+      const el = me.getElement && me.getElement(), car = el && el.firstElementChild; if (car) car.style.transform = `rotate(${hd}deg)`;
+      // giro del mapa por el camino corto (sin dar la vuelta entera al pasar de 359° a 0°)
+      const want = -hd; rot += ((want - rot) % 360 + 540) % 360 - 180;
+      const tf = `rotate(${rot.toFixed(1)}deg)`; if (mapIn.style.transform !== tf) mapIn.style.transform = tf;
       const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
-      if (!map._lastPan || NOW() - map._lastPan > 1500) { map.setView([g.lat, g.lon], z, { animate: false }); map._lastPan = NOW(); }
+      if (!map._lastPan || NOW() - map._lastPan > 1500) {
+        // la Voyager abajo del recuadro, para ver más de lo que viene por delante
+        const off = mapH * 0.22, r = hd * Math.PI / 180, pt = map.project([g.lat, g.lon], z);
+        map.setView(map.unproject(L.point(pt.x + Math.sin(r) * off, pt.y - Math.cos(r) * off), z), z, { animate: false }); map._lastPan = NOW();
+      }
     }
   }
   $('#navEnd').addEventListener('click', stop);
