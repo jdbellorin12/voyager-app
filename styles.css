@@ -778,3 +778,9 @@ html.nav-on #itvLockBar span { display: none; }
 .navmap { bottom: 50px; }
 #dash.nav-on .dov-br { bottom: calc(56px + min(32%, 210px, 30vw)); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 50px; }
+/* v73: preguntas sobre viajes (Menos coche) */
+.fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+.fq > b { display: block; margin-bottom: 4px; }
+.fqi { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); } .fqi:first-of-type { border-top: 0; }
+.fqi small { display: block; color: #aab3c0; } .fqi span { display: block; }
+.fqi .btns { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; } .fqi .btns button { min-height: 38px; padding: 6px 12px; }

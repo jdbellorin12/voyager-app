@@ -241,7 +241,9 @@
   let cur = null;   // { id, t, here, dest, rain }
   function setWhy(id, w, note) {
     const f = F(); if (!f || !id) return;
-    const was = f.why[id]; f.why[id] = w; save();
+    const was = f.why[id]; f.why[id] = w;
+    if (f.qa && f.qa[id] && f.qa[id].w !== w) f.qa[id] = { w, t: Date.now(), by: 'app' };   // cambiado a mano: manda lo último
+    save();
     if (was === w) { render(); return; }
     if (note !== false) {
       const L = libres() + (justified(w) ? 0 : (isSaved(id) ? 0 : 1)), q = f.cfg.quota;
@@ -375,6 +377,7 @@
   window.addEventListener('voyager-trip-end', () => {
     const f = F(); if (!f) return;
     const d = db(), last = (d.diary || [])[0];
+    if (last && Date.now() - endT(last) < 5 * 60e3) onEnd(last).catch(() => {});
     if (last && last.id === stationTrip && !justified(f.why[last.id])) { if (cur && cur.id === last.id) { cur = null; sheet.hidden = true; } setWhy(last.id, 'coche'); stationTrip = null; render(); return; }
     if (last && Date.now() - (last.start + (last.mins || 0) * 60e3) < 5 * 60e3) {
       const end = last.line && last.line.length ? last.line[last.line.length - 1] : null, pr = placeRoutine(end);
@@ -407,6 +410,85 @@
     if (n) save();
     return n;
   }
+
+  // ---------------------------------------------------------------- Dónde aparcas (Jesús 16/12)
+  //  · Rutinas con «arrive» (p. ej. la Jam): llegar cerca de ese sitio, ese día y a esa hora = rutina, sin preguntar.
+  //  · Lavadero = «Cosas del coche». Taller con 30 min o más parado = «Taller».
+  //  · Súper con 20 min o más parado y viaje fuera de la ciudad: NO se marca. Queda como pregunta (f.q) para la app
+  //    y el panel, con el sitio y la hora; la respuesta va a f.qa y de ahí al motivo.
+  const PK = 'voyager.placeKind';
+  const endLL = x => x && x.line && x.line.length ? x.line[x.line.length - 1] : null;
+  const startLL = x => x && x.line && x.line.length ? x.line[0] : null;
+  const endT = x => x.start + (x.mins || 0) * 60e3;
+  async function placeKind(ll) {
+    if (!ll) return null;
+    const key = ll[0].toFixed(3) + ',' + ll[1].toFixed(3);
+    let c = {}; try { c = JSON.parse(localStorage.getItem(PK) || '{}'); } catch {}
+    if (c[key] && Date.now() - c[key].t < 60 * 864e5) return c[key];
+    if (!window.VoyagerOSM) return null;
+    const [a, b] = ll.map(v => Number(v).toFixed(5)), A = `${a},${b}`;
+    const j = await window.VoyagerOSM.post(`[out:json][timeout:10];(nwr(around:70,${A})[amenity=car_wash];nwr(around:70,${A})[shop=car_repair];nwr(around:160,${A})[shop~"^(supermarket|wholesale|department_store)$"];);out tags 8;`, 10000);
+    const els = (j && j.elements) || [], tg = e => e.tags || {};
+    const r = { t: Date.now(), wash: els.some(e => tg(e).amenity === 'car_wash'), repair: els.some(e => tg(e).shop === 'car_repair') };
+    const sh = els.find(e => /^(supermarket|wholesale|department_store)$/.test(tg(e).shop || '')); if (sh) r.shop = tg(sh).name || tg(sh).brand || 'el súper';
+    c[key] = r; const ks = Object.keys(c); if (ks.length > 300) delete c[ks[0]];
+    try { localStorage.setItem(PK, JSON.stringify(c)); } catch {}
+    return r;
+  }
+  function arriveRoutine(x) {
+    const ll = endLL(x); if (!ll) return null; const t = endT(x), m = nowMin(t);
+    return routines().find(r => r.arrive && r.arrive.place && distKm(ll, r.arrive.place) * 1000 <= (r.arrive.r || 300)
+      && (!r.days || r.days.includes(new Date(t).getDay())) && m >= mins(r.arrive.from || '00:00') && m <= mins(r.arrive.to || '23:59'));
+  }
+  async function onEnd(x) {
+    const f = F(); if (!f || !x || x.start < f.since) return;
+    const ar = arriveRoutine(x);
+    if (ar) { if (!justified(f.why[x.id])) { if (cur && cur.id === x.id) { cur = null; sheet.hidden = true; } setWhy(x.id, 'rutina:' + ar.id); } return; }
+    const k = await placeKind(endLL(x)).catch(() => null); if (!k) return;
+    const g = F(); g.place = g.place || {}; g.place[x.id] = { wash: !!k.wash, repair: !!k.repair, shop: k.shop || null };
+    if (g.place[x.id].wash && !justified(g.why[x.id])) { setWhy(x.id, 'coche'); return; }
+    save(); render();
+  }
+  function addQ(x, k, extra) {
+    const f = F(); f.q = f.q || {}; f.qa = f.qa || {};
+    if (f.q[x.id] || f.qa[x.id] || justified(f.why[x.id])) return 0;
+    f.q[x.id] = Object.assign({ k, t: x.start, end: endT(x), ll: endLL(x), from: startLL(x), km: x.km || 0 }, extra || {}); return 1;
+  }
+  // Mira los viajes recientes: paradas largas (entre que aparcas y vuelves a arrancar en el mismo sitio) y viajes lejos de casa.
+  function checkStops() {
+    const f = F(), d = db(); if (!f || !d) return 0;
+    f.place = f.place || {}; f.q = f.q || {}; f.qa = f.qa || {};
+    let n = 0;
+    for (const [id, a] of Object.entries(f.qa)) if (a && a.w && f.why[id] !== a.w) { f.why[id] = a.w; n++; }   // respuestas (app o panel)
+    const T = (d.diary || []).slice(0, 80).filter(x => x.start >= f.since).sort((x, y) => x.start - y.start);
+    const home = f.cfg.home, far = f.cfg.awayKm || 10;
+    T.forEach((x, i) => {
+      if (home && ((endLL(x) && distKm(endLL(x), home) > far) || (startLL(x) && distKm(startLL(x), home) > far))) n += addQ(x, 'fuera');
+      const nx = T[i + 1], p = f.place[x.id]; if (!nx || !p) return;
+      const gap = (nx.start - endT(x)) / 60e3, same = endLL(x) && startLL(nx) && distKm(endLL(x), startLL(nx)) < 0.25;
+      if (!same) return;
+      if (p.repair && gap >= 30) [x, nx].forEach(y => { if (!justified(f.why[y.id])) { f.why[y.id] = 'taller'; n++; } });
+      else if (p.shop && gap >= 20 && gap <= 180) [x, nx].forEach(y => { n += addQ(y, 'compra', { name: p.shop, stop: Math.round(gap) }); });
+    });
+    for (const id of Object.keys(f.q)) if (Date.now() - f.q[id].t > 45 * 864e5) delete f.q[id];
+    if (n) save();
+    return n;
+  }
+  const pendingQ = () => { const f = F(); return f && f.q ? Object.entries(f.q).filter(([id]) => !(f.qa || {})[id] && !justified(f.why[id])).sort((a, b) => b[1].t - a[1].t) : []; };
+  const Q_TXT = {
+    compra: q => [`${q.stop} min parado en ${q.name}`, '¿Llevabas compra grande?', [['carga', '📦 Sí, compra grande'], ['otro', 'No, cuenta como libre']]],
+    fuera: q => [`Viaje de ${fmt(q.km)} km fuera de Ávila`, '¿Llevabas algo o fuiste porque quisiste?', [['carga', '📦 Llevaba algo'], ['otro', '🙋 Porque quise']]],
+  };
+  function qHtml() {
+    const P = pendingQ(); if (!P.length) return '';
+    return `<div class="fq"><b>❓ ${P.length === 1 ? 'Una pregunta' : P.length + ' preguntas'} sobre tus viajes</b>${P.slice(0, 6).map(([id, q]) => { const [a, b, opts] = (Q_TXT[q.k] || Q_TXT.fuera)(q), d = new Date(q.t);
+      return `<div class="fqi"><small>${d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${esc(a)}</small><span>${esc(b)}</span><span class="btns">${opts.map(([w, l]) => `<button data-qid="${esc(id)}" data-qw="${w}">${esc(l)}</button>`).join('')}</span></div>`; }).join('')}</div>`;
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-qid]'); if (!b) return;
+    const f = F(); f.qa = f.qa || {}; f.qa[b.dataset.qid] = { w: b.dataset.qw, t: Date.now(), by: 'app' };
+    setWhy(b.dataset.qid, b.dataset.qw);
+  });
 
   // Si ibas conduciendo al empezar, te pregunto cuando pares un rato
   let stopT = 0;
@@ -449,7 +531,7 @@
   }
   function render() {
     const f = F(); if (!f) return;
-    autoCoche();
+    autoCoche(); checkStops();
     let box = $('#frenoWeek');
     const vt = $('#tab-viajes');
     if (!box && vt) { box = document.createElement('div'); box.id = 'frenoWeek'; vt.prepend(box); }
@@ -458,6 +540,7 @@
       box.innerHTML = `<h2>Menos coche</h2><div class="card fcard">
         <div class="fplant">${plantSvg(p, 120)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Nivel ${p.level} de 6 · crece con bus, andando, bici y días de trabajo sin coche</div>
         <div class="fsub small">Hucha de la bici: <b>${eur(savings())}</b></div></div></div>
+        ${qHtml()}
         ${weekHtml(weekStart(), 'Esta semana')}
         ${busHtml()}
         ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
@@ -531,7 +614,7 @@
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, busMonth, susDays, legs, legStats, loadUbi, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast };
+  window.VoyagerFreno = { render, busMonth, susDays, legs, legStats, loadUbi, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast, pendingQ, checkStops, onEnd, placeKind };
   const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); setTimeout(() => loadUbi(), 6000); };
   boot();
   window.addEventListener('voyager-tab', () => { render(); loadUbi(); });
