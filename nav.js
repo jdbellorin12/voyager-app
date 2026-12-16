@@ -545,7 +545,7 @@
         + `<div>${verdict} y tardas <b>${Math.abs(Math.round(dT / 60))} min ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
     };
     const draw = () => {
-      box.innerHTML = `<div class="navsum"><b>${min != null ? min + ' min' : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
+      box.innerHTML = `<div class="navsum"><b>${min != null ? fmtMin(min * 60) : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
         + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
         + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
