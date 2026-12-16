@@ -454,10 +454,29 @@
     if (f.q[x.id] || f.qa[x.id] || justified(f.why[x.id])) return 0;
     f.q[x.id] = Object.assign({ k, t: x.start, end: endT(x), ll: endLL(x), from: startLL(x), km: x.km || 0 }, extra || {}); return 1;
   }
+  // Dónde compras (Jesús 16/12: «que la app se vaya dando cuenta de dónde compro y por cuánto tiempo»).
+  // Cada parada en un súper se apunta en f.shops (solo en tus datos). Con tus respuestas aprende cuánto dura en ese
+  // súper una compra grande: a partir de 2 «sí», solo pregunta cuando estás un tiempo parecido (antes, desde 20 min).
+  const shopKey = ll => ll[0].toFixed(3) + ',' + ll[1].toFixed(3);
+  const ans = id => { const f = F(); return f && f.qa && f.qa[id] && f.qa[id].by !== 'pareja' ? f.qa[id].w : null; };
+  function shopStats(S) {
+    const V = Object.entries(S.v || {}).map(([id, v]) => ({ ...v, id, a: ans(id) || ans(v.back) }));
+    const yes = V.filter(v => v.a === 'carga').map(v => v.stop), no = V.filter(v => v.a && v.a !== 'carga').map(v => v.stop);
+    const med = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+    const days = V.reduce((o, v) => { const d = new Date(v.t).getDay(); o[d] = (o[d] || 0) + 1; return o; }, {});
+    return { n: V.length, yes, no, med: med(V.map(v => v.stop)), medYes: med(yes), days };
+  }
+  function shopTh(S) {
+    const st = shopStats(S); if (st.yes.length < 2) return 20;
+    const lo = Math.min(...st.yes), bad = st.no.filter(x => x < lo);
+    return Math.max(8, bad.length ? Math.round((Math.max(...bad) + lo) / 2) : lo - 5);
+  }
+  const shopUsual = S => { const st = shopStats(S); return st.medYes || null; };
+
   // Mira los viajes recientes: paradas largas (entre que aparcas y vuelves a arrancar en el mismo sitio) y viajes lejos de casa.
   function checkStops() {
     const f = F(), d = db(); if (!f || !d) return 0;
-    f.place = f.place || {}; f.q = f.q || {}; f.qa = f.qa || {};
+    f.place = f.place || {}; f.q = f.q || {}; f.qa = f.qa || {}; f.shops = f.shops || {};
     let n = 0;
     for (const [id, a] of Object.entries(f.qa)) if (a && a.w && f.why[id] !== a.w) { f.why[id] = a.w; n++; }   // respuestas (app o panel)
     const T = (d.diary || []).slice(0, 80).filter(x => x.start >= f.since).sort((x, y) => x.start - y.start);
@@ -468,15 +487,22 @@
       const gap = (nx.start - endT(x)) / 60e3, same = endLL(x) && startLL(nx) && distKm(endLL(x), startLL(nx)) < 0.25;
       if (!same) return;
       if (p.repair && gap >= 30) [x, nx].forEach(y => { if (!justified(f.why[y.id])) { f.why[y.id] = 'taller'; n++; } });
-      else if (p.shop && gap >= 20 && gap <= 180) [x, nx].forEach(y => { n += addQ(y, 'compra', { name: p.shop, stop: Math.round(gap) }); });
+      else if (p.shop && gap >= 4 && gap <= 180) {
+        const sk = shopKey(endLL(x)), S = f.shops[sk] || (f.shops[sk] = { name: p.shop, ll: endLL(x), v: {} });
+        if (!S.v[x.id]) { S.v[x.id] = { t: endT(x), stop: Math.round(gap), back: nx.id }; n++; }
+        const th = shopTh(S);
+        if (gap >= th) [[x, nx], [nx, x]].forEach(([y, z]) => { n += addQ(y, 'compra', { name: p.shop, stop: Math.round(gap), usual: shopUsual(S), pair: z.id }); });
+      }
     });
+    // La ida y la vuelta de una misma compra: lo que contestes en una vale para la otra
+    for (const [id, q] of Object.entries(f.q)) if (q.pair && f.qa[q.pair] && !f.qa[id]) { f.qa[id] = { ...f.qa[q.pair], by: 'pareja' }; if (f.why[id] !== f.qa[id].w) f.why[id] = f.qa[id].w; n++; }
     for (const id of Object.keys(f.q)) if (Date.now() - f.q[id].t > 45 * 864e5) delete f.q[id];
     if (n) save();
     return n;
   }
   const pendingQ = () => { const f = F(); return f && f.q ? Object.entries(f.q).filter(([id]) => !(f.qa || {})[id] && !justified(f.why[id])).sort((a, b) => b[1].t - a[1].t) : []; };
   const Q_TXT = {
-    compra: q => [`${q.stop} min parado en ${q.name}`, '¿Llevabas compra grande?', [['carga', '📦 Sí, compra grande'], ['otro', 'No, cuenta como libre']]],
+    compra: q => [`${q.stop} min parado en ${q.name}${q.usual ? ' (tu compra grande allí: unos ' + q.usual + ' min)' : ''}`, '¿Llevabas compra grande?', [['carga', '📦 Sí, compra grande'], ['otro', 'No, cuenta como libre']]],
     fuera: q => [`Viaje de ${fmt(q.km)} km fuera de Ávila`, '¿Llevabas algo o fuiste porque quisiste?', [['carga', '📦 Llevaba algo'], ['otro', '🙋 Porque quise']]],
   };
   function qHtml() {
@@ -573,6 +599,8 @@
         : '<p class="hint">Aún no hay rutinas guardadas. Se guardan en tus datos privados.</p>'}
       ${(() => { const L = legs(Date.now() - 60 * 864e5), S = legStats(L); return S.length ? `<div class="frt"><span><b>📍 Casa ⇄ trabajo (últimos 60 días)</b><small>${S.map(x => `${MODE[x.mode] || x.mode}: ${x.min} min (${x.n} vez${x.n > 1 ? 'es' : ''})`).join(' · ')} · lo ve el iPhone al salir y llegar</small></span></div>` : ''; })()}
       ${bus ? `<div class="frt"><span><b>🚌 Tu bus</b><small>${bus.line ? 'Línea ' + esc(bus.line) + ' · ' : ''}${(bus.days || []).map(d => DAYS[d]).join(' ')} ${esc(bus.time)} · parada a ${bus.stopMin || 0} min · ${eur(f.cfg.busPrice)} la ida</small></span></div>` : ''}</div>
+      ${(() => { const L = Object.values(f.shops || {}).map(S => ({ S, st: shopStats(S) })).filter(x => x.st.n).sort((a, b) => b.st.n - a.st.n);
+        return L.length ? `<div class="card"><h3>Dónde compras</h3><p class="hint" style="margin-top:0">Lo aprende la app de tus paradas y de tus respuestas.</p>${L.slice(0, 8).map(({ S, st }) => `<div class="frt"><span><b>🛒 ${esc(S.name)}</b><small>${st.n} ${st.n === 1 ? 'vez' : 'veces'} · sueles estar ${st.med} min${st.medYes ? ' · compra grande: ~' + st.medYes + ' min' : ''} · ${Object.entries(st.days).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([d]) => DAYN[d]).join(', ')} · pregunta desde ${shopTh(S)} min</small></span></div>`).join('')}</div>` : ''; })()}
       <div class="card"><h3>Tus motivos</h3><p class="hint" style="margin-top:0">Motivos tuyos que salen al preguntarte «¿para qué sales?». No cuentan como viaje libre.</p>
       ${extras().map(e => `<div class="frt"><span><b>${esc(extraLabel(e))}</b></span><button class="flink" data-xdel="${esc(e.id)}">Quitar</button></div>`).join('') || '<p class="hint">Aún no tienes motivos propios.</p>'}
       <div class="frow"><input id="frenoXName" placeholder="Por ejemplo: recoger a alguien" maxlength="40" style="flex:1"><button data-xadd="1">Añadir</button></div></div>
