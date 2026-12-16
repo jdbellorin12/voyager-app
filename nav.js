@@ -549,7 +549,8 @@
     const draw = () => {
       box.innerHTML = `<div class="navsum"><b>${min != null ? fmtMin(min * 60) : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
-        + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
+        // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
+        + `<div class="navcost">💶 Solo ida: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (km * c.all + (T ? T.eur : 0)))})</small><br><small>Ida: ${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'}</small></div>`
         + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
         + (walk ? `<div class="navwalk">🥾 Andando son <b>${hm(walkMin)}</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
         + parkHtml(P)
