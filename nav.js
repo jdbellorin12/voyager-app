@@ -23,6 +23,8 @@
     const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
     return 2 * 6371000 * Math.asin(Math.sqrt(h));
   }
+  // tiempos siempre en horas y minutos: «45 min», «1 h 05 min» (Jesús 16/12)
+  const hm = m => { m = Math.max(0, Math.round(m)); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : m + ' min'; };
   const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
   function bearing(a, b, c, d) {
     const y = Math.sin(rad(d - b)) * Math.cos(rad(c)), x = Math.cos(rad(a)) * Math.sin(rad(c)) - Math.sin(rad(a)) * Math.cos(rad(c)) * Math.cos(rad(d - b));
@@ -318,7 +320,7 @@
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
       }
       const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
-      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${Math.max(1, Math.round(sec * 1.15 / 60))} min · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
+      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${hm(Math.max(1, sec * 1.15 / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }
@@ -484,7 +486,7 @@
     const km = R.total / 1000, extraL = up == null ? 0 : Math.max(0, up - 8 * km) * 0.0019;
     return { eur: km * c.fuel + extraL * p, extraL };
   }
-  const fmtMin = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
+  const fmtMin = s => hm(s / 60);
   function tollHtml(T, t0) {
     if (!T || !T.hasToll) return '';
     const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${esc(x.band)}` : ''}: <b>${x.eur == null ? 'sin precio guardado' : fmtE(x.eur)}</b>`).join('<br>');
@@ -542,14 +544,14 @@
       const verdict = dMoney > 0.05 ? `Sin peaje te ahorras <b>${fmtE(dMoney)}</b>` : dMoney < -0.05 ? `Sin peaje te sale <b>${fmtE(-dMoney)} más caro</b> (gasta más gasoil que lo que vale el peaje)` : 'Sin peaje te cuesta <b>lo mismo</b>';
       return `<div class="navalt">${T.missing ? '<div class="warn">Ojo: falta el precio de algún tramo, la comparación solo cuenta lo que está guardado.</div>' : ''}<div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
         + `<div>Gasoil ${dFuel >= 0 ? '+' : '−'}${fmtE(Math.abs(dFuel))}${up}</div>`
-        + `<div>${verdict} y tardas <b>${Math.abs(Math.round(dT / 60))} min ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
+        + `<div>${verdict} y tardas <b>${hm(Math.abs(dT / 60))} ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
     };
     const draw = () => {
       box.innerHTML = `<div class="navsum"><b>${min != null ? fmtMin(min * 60) : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
         + `<div class="navcost">💶 Este viaje: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'})</small></div>`
         + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
-        + (walk ? `<div class="navwalk">🥾 Andando son <b>${walkMin} min</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
+        + (walk ? `<div class="navwalk">🥾 Andando son <b>${hm(walkMin)}</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
         + parkHtml(P)
         + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}${X.alt && !(X.T2 && X.T2.hasToll) && T && T.hasToll ? '<button class="navnotoll">Sin peaje</button>' : ''}<button class="primary navgo">${T && T.hasToll ? 'Con peaje' : 'Vamos'}</button></div>`;
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P); };
