@@ -460,10 +460,16 @@
   // ---------------------------------------------------------------- 3) Lo que cuesta el viaje (de tus cuentas)
   // Con los últimos viajes del diario: gasoil por km y coste total por km (gasoil + seguro, taller, ITV,
   // pérdida de valor… de Money Lover, como el resto de la app).
-  function costPerKm() {
+  function costPerKm(routeKm = 0) {
     const d = D(), xs = ((d && d.diary) || []).filter(x => x.km > 0.3 && x.eur != null).slice(-40);
     const km = xs.reduce((a, x) => a + x.km, 0);
-    if (km > 5) return { fuel: xs.reduce((a, x) => a + (x.fuelEur || 0), 0) / km, all: xs.reduce((a, x) => a + x.eur, 0) / km };
+    if (km > 5) {
+      const c = { fuel: xs.reduce((a, x) => a + (x.fuelEur || 0), 0) / km, all: xs.reduce((a, x) => a + x.eur, 0) / km };
+      // viajes largos: el gasoil por km de tus viajes de carretera (más de 25 km), no el de ciudad con el motor frío
+      const ls = ((d && d.diary) || []).filter(x => x.km > 25 && x.fuelEur > 0).slice(-20), lk = ls.reduce((a, x) => a + x.km, 0);
+      if (routeKm > 30 && lk > 50) { const f = ls.reduce((a, x) => a + x.fuelEur, 0) / lk; c.all += f - c.fuel; c.fuel = f; c.road = true; }
+      return c;
+    }
     let p = 1.5; try { p = A().fuelPrice().p || p; } catch {}
     return { fuel: p * 0.09, all: p * 0.09 + 0.15, guess: true };
   }
@@ -528,7 +534,7 @@
     const P = { last: lastPark(to), list: [] };
     const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
     const min = R ? Math.max(1, Math.round(R.dur * 1.15 / 60)) : null;
-    const c = costPerKm(), f = FR();
+    const c = costPerKm(km), f = FR();
     const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
     const PJ = window.VoyagerPeajes, T = R && PJ ? PJ.forRoute(R, NOW()) : null, X = { alt: null, T2: null, up: undefined, up2: undefined };
@@ -550,7 +556,8 @@
       box.innerHTML = `<div class="navsum"><b>${min != null ? fmtMin(min * 60) : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
-        + `<div class="navcost">💶 Solo ida: <b>~${fmtE(km * c.all + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (km * c.all + (T ? T.eur : 0)))})</small><br><small>Ida: ${fmtE(km * c.fuel)} de gasoil${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ' · con todos los gastos del coche'}</small></div>`
+        // lo que pagas en el viaje (gasoil + peaje); aparte, lo que «toca» de los gastos fijos (seguro, taller, ITV…)
+        + `<div class="navcost">💶 Solo ida: <b>~${fmtE(km * c.fuel + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (km * c.fuel + (T ? T.eur : 0)))})</small><br><small>${fmtE(km * c.fuel)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
         + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
         + (walk ? `<div class="navwalk">🥾 Andando son <b>${hm(walkMin)}</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
         + parkHtml(P)
