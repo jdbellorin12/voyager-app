@@ -471,8 +471,8 @@
   const fmtMin = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
   function tollHtml(T, t0) {
     if (!T || !T.hasToll) return '';
-    const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${window.VoyagerPeajes.BAND_TXT[x.band]}` : ''}: <b>${x.exact ? '' : '≈'}${fmtE(x.eur)}</b>${x.pt ? ' <small>(si te cobran clase 2, más)</small>' : ''}`).join('<br>');
-    return `<div class="navtoll">🛣️ Peaje ${T.exact ? '' : 'aprox. '}<b>${fmtE(T.eur)}</b> <small>(pasando hacia las ${hhmm(t0)})</small><div class="navtolls">${it}</div></div>`;
+    const it = T.items.map(x => `${esc(x.txt)}${x.band ? ` · ${window.VoyagerPeajes.BAND_TXT[x.band]}` : ''}: <b>${x.eur == null ? 'sin precio guardado' : fmtE(x.eur)}</b>`).join('<br>');
+    return `<div class="navtoll">🛣️ Peaje <b>${fmtE(T.eur)}</b>${T.missing ? ' <b class="warn">+ tramos sin precio guardado</b>' : ''} <small>(pasando hacia las ${hhmm(t0)})</small><div class="navtolls">${it}</div></div>`;
   }
 
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
@@ -501,7 +501,7 @@
       const dT = (X.alt.dur - R.dur) * 1.15, dFuel = f2.eur - f1.eur, dMoney = T.eur - dFuel;   // positivo = sin peaje ahorras
       const up = X.up != null && X.up2 != null ? ` <small>(sube ${X.up2} m, con peaje ${X.up} m)</small>` : X.up === undefined ? ' <small>(calculando los puertos…)</small>' : '';
       const verdict = dMoney > 0.05 ? `Sin peaje te ahorras <b>${fmtE(dMoney)}</b>` : dMoney < -0.05 ? `Sin peaje te sale <b>${fmtE(-dMoney)} más caro</b> (gasta más gasoil que lo que vale el peaje)` : 'Sin peaje te cuesta <b>lo mismo</b>';
-      return `<div class="navalt"><div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
+      return `<div class="navalt">${T.missing ? '<div class="warn">Ojo: falta el precio de algún tramo, la comparación solo cuenta lo que está guardado.</div>' : ''}<div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
         + `<div>Gasoil ${dFuel >= 0 ? '+' : '−'}${fmtE(Math.abs(dFuel))}${up}</div>`
         + `<div>${verdict} y tardas <b>${Math.abs(Math.round(dT / 60))} min ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
     };

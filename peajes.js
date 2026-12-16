@@ -2,8 +2,8 @@
 // - AP-6, AP-51 y AP-61 (Castellana de Autopistas): tarifas oficiales 2026 para turismos (ligeros),
 //   publicadas por el Ministerio de Transportes, vigentes desde el 01/01/2026.
 //   La AP-6 tiene precio único; la AP-51 y la AP-61 cambian por franjas (valle, normal, punta).
-// - El resto (Madrid, España, Portugal y Francia): estimación por km de peaje según el país,
-//   marcada como aproximada. Los tramos de peaje salen del mapa (la ruta los marca como «toll»).
+// - Nada se estima: un tramo de peaje que no está en las tablas guardadas sale «sin precio guardado».
+//   Los tramos de peaje salen del mapa (la ruta los marca como «toll»).
 (function () {
   'use strict';
   const R = (a, b, c, d) => { const r = Math.PI / 180, x = Math.sin((c - a) * r / 2), y = Math.sin((d - b) * r / 2); return 12742000 * Math.asin(Math.sqrt(x * x + Math.cos(a * r) * Math.cos(c * r) * y * y)); };
@@ -109,8 +109,7 @@
   }
 
   // ---------------------------------------------------------------- Resto: estimación por país
-  // €/km de autopista de peaje para turismos (media aproximada 2026). En Portugal la Voyager podría ser «clase 2» (más cara).
-  const RATE = { ES: 0.12, FR: 0.11, PT: 0.10 };
+  // Nada de estimar: un peaje que no está en las tablas guardadas sale como «sin precio guardado».
   // frontera de Portugal (lat, lon) de norte a sur, para saber si un punto cae en Portugal
   const PTB = [[42.15, -8.20], [41.95, -6.60], [41.55, -6.20], [41.00, -6.90], [40.30, -6.85], [39.65, -7.50], [39.00, -7.05], [38.20, -7.30], [37.20, -7.40]];
   function country(lat, lon) {
@@ -145,9 +144,9 @@
     const items = [];
     const loc = local(use, t0 + (firstT || 0) * 1000);
     if (loc) items.push({ txt: loc.parts.join(' + '), eur: loc.eur, band: loc.band, exact: true });
-    for (const [c, k] of Object.entries(other)) if (k > 0.5) items.push({ txt: `Peajes en ${c === 'FR' ? 'Francia' : c === 'PT' ? 'Portugal' : 'España'} (${Math.round(k)} km)`, eur: Math.round(k * RATE[c] * 20) / 20, exact: false, pt: c === 'PT' });
-    const eur = Math.round(items.reduce((a, x) => a + x.eur, 0) * 100) / 100;
-    return { eur, km, items, hasToll: true, exact: items.every(x => x.exact) };
+    for (const [c, k] of Object.entries(other)) if (k > 0.5) items.push({ txt: `${Math.round(k)} km de peaje en ${c === 'FR' ? 'Francia' : c === 'PT' ? 'Portugal' : 'España'}`, eur: null, exact: false });
+    const eur = Math.round(items.reduce((a, x) => a + (x.eur || 0), 0) * 100) / 100;
+    return { eur, km, items, hasToll: true, exact: items.every(x => x.exact), missing: items.some(x => x.eur == null) };
   }
 
   window.VoyagerPeajes = { band, BAND_TXT, forRoute, country, _t: { local, roadOf, proj, jAt, easter, CHAIN, J } };
