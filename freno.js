@@ -52,8 +52,14 @@
   const rName = id => { const r = (F() ? F().routines : []).find(x => x.id === id); return r ? (r.icon ? r.icon + ' ' : '') + r.name : 'Rutina'; };
 
   // ¿Justifica el motivo el viaje? Rutinas y motivos «buenos», sí. Cansado, otro o sin contestar = viaje libre.
-  const justified = w => !!w && (w === 'antes' || w.startsWith('rutina:') || w.startsWith('alt:') || w in OK_WHY);
-  const whyLabel = w => !w ? FREE_WHY[''] : w === 'antes' ? 'Antes de estrenar esto' : w.startsWith('rutina:') ? '🔁 ' + rName(w.slice(7)) : w.startsWith('alt:') ? ALT[w.slice(4)] || w : OK_WHY[w] || FREE_WHY[w] || w;
+  // Motivos propios (p. ej. recoger a alguien): se guardan SOLO en tus datos privados (cfg.whyExtra), nunca en el código.
+  // Al quitar uno se queda guardado como apagado (off), para que los viajes ya marcados sigan contando bien.
+  const allExtras = () => ((F() || {}).cfg || {}).whyExtra || [];
+  const extras = () => allExtras().filter(e => !e.off);
+  const extra = w => w && w.startsWith('x:') ? allExtras().find(e => e.id === w.slice(2)) : null;
+  const extraLabel = e => (e.icon || '📝') + ' ' + e.name;
+  const justified = w => !!w && (w === 'antes' || w.startsWith('rutina:') || w.startsWith('alt:') || w in OK_WHY || (!!extra(w) && extra(w).ok !== false));
+  const whyLabel = w => !w ? FREE_WHY[''] : w === 'antes' ? 'Antes de estrenar esto' : w.startsWith('rutina:') ? '🔁 ' + rName(w.slice(7)) : w.startsWith('alt:') ? ALT[w.slice(4)] || w : extra(w) ? extraLabel(extra(w)) : OK_WHY[w] || FREE_WHY[w] || w;
 
   // ---------------------------------------------------------------- A dónde vas (adivinado por tus viajes)
   // Mira los viajes que salieron cerca de aquí el mismo día de la semana a una hora parecida y se queda con el destino más repetido.
@@ -307,6 +313,7 @@
       ${asks.map(r => opt('rutina:' + r.id, r.icon || '🔁', r.name, r.note || 'Rutina · no cuenta')).join('')}
       ${opt('carga', '📦', 'Llevo carga', 'Instrumentos, compra grande… · no cuenta')}
       ${opt('coche', '⛽', 'Cosas del coche', 'Repostar, lavarlo, taller… · no cuenta')}
+      ${extras().map(e => opt('x:' + e.id, e.icon || '📝', e.name, e.ok === false ? 'Cuenta como viaje libre' : 'No cuenta')).join('')}
       ${opt('cansado', '😮‍💨', 'Estoy muy cansado', late ? 'Cuenta como libre' : 'Te propongo el bus · cuenta como libre')}
       ${opt('malo', '🤒', 'Estoy malo', 'No cuenta')}
       ${opt('otro', '🙋', 'Otro motivo', 'Cuenta como viaje libre')}
@@ -401,7 +408,7 @@
   function weekHtml(ws, title) {
     const f = F(), T = weekTrips(ws), A = weekAlts(ws), q = f.cfg.quota;
     const L = T.filter(x => !justified(x.why)), km = T.reduce((a, x) => a + (x.km || 0), 0), cost = T.reduce((a, x) => a + (x.eur || 0), 0);
-    const by = {}; T.filter(x => justified(x.why) && x.why !== 'antes').forEach(x => { const k = x.why.startsWith('rutina:') ? 'Rutina' : (OK_WHY[x.why] || '').replace(/^\S+\s/, ''); by[k] = (by[k] || 0) + 1; });
+    const by = {}; T.filter(x => justified(x.why) && x.why !== 'antes').forEach(x => { const k = x.why.startsWith('rutina:') ? 'Rutina' : extra(x.why) ? extra(x.why).name : (OK_WHY[x.why] || '').replace(/^\S+\s/, ''); by[k] = (by[k] || 0) + 1; });
     const perDay = Array.from({ length: 7 }, (_, i) => T.filter(x => (new Date(x.start).getDay() + 6) % 7 === i).length);
     const mx = Math.max(3, ...perDay), saved = A.reduce((a, x) => a + (x.eur || 0), 0);
     const shortFree = L.filter(x => (x.km || 0) <= f.cfg.walkKm);
@@ -429,7 +436,7 @@
         ${weekHtml(weekStart(), 'Esta semana')}
         ${busHtml()}
         ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
-          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
+          <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'coche', ...extras().map(e => 'x:' + e.id), 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') && !extra(x.why) ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
         <p class="hint">Rutinas, cupo y bici en Coche › Menos coche.</p></div>`;
     }
     renderCfg();
@@ -439,6 +446,14 @@
     const c = e.target.closest('#frenoCfg [data-cfg]'); if (c) { const f = F(), k = c.dataset.cfg;
       f.cfg[k] = c.type === 'checkbox' ? c.checked : Number(String(c.value).replace(',', '.')) || DEF[k]; save(true); render(); return; }
     const r = e.target.closest('#frenoCfg [data-rt]'); if (r) { const f = F(), x = f.routines.find(y => y.id === r.dataset.rt); if (x) { x.on = r.checked; save(true); render(); } }
+  });
+  document.addEventListener('click', e => {
+    const f = F(); if (!f) return;
+    const a = e.target.closest('#frenoCfg [data-xadd]'), d = e.target.closest('#frenoCfg [data-xdel]');
+    if (a) { const n = ($('#frenoXName').value || '').trim(); if (!n) return;
+      const id = n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24) || 'm' + Date.now();
+      const L = [...allExtras().filter(x => x.id !== id), { id, icon: '📝', name: n, ok: true }]; F().cfg.whyExtra = L; save(true); render(); }
+    if (d) { const L = allExtras().map(x => x.id === d.dataset.xdel ? { ...x, off: true } : x); F().cfg.whyExtra = L; save(true); render(); }
   });
   function renderCfg() {
     const box = $('#frenoCfg'), f = F(); if (!box || !f) return;
@@ -450,6 +465,9 @@
         : '<p class="hint">Aún no hay rutinas guardadas. Se guardan en tus datos privados.</p>'}
       ${(() => { const L = legs(Date.now() - 60 * 864e5), S = legStats(L); return S.length ? `<div class="frt"><span><b>📍 Casa ⇄ trabajo (últimos 60 días)</b><small>${S.map(x => `${MODE[x.mode] || x.mode}: ${x.min} min (${x.n} vez${x.n > 1 ? 'es' : ''})`).join(' · ')} · lo ve el iPhone al salir y llegar</small></span></div>` : ''; })()}
       ${bus ? `<div class="frt"><span><b>🚌 Tu bus</b><small>${bus.line ? 'Línea ' + esc(bus.line) + ' · ' : ''}${(bus.days || []).map(d => DAYS[d]).join(' ')} ${esc(bus.time)} · parada a ${bus.stopMin || 0} min · ${eur(f.cfg.busPrice)} la ida</small></span></div>` : ''}</div>
+      <div class="card"><h3>Tus motivos</h3><p class="hint" style="margin-top:0">Motivos tuyos que salen al preguntarte «¿para qué sales?». No cuentan como viaje libre.</p>
+      ${extras().map(e => `<div class="frt"><span><b>${esc(extraLabel(e))}</b></span><button class="flink" data-xdel="${esc(e.id)}">Quitar</button></div>`).join('') || '<p class="hint">Aún no tienes motivos propios.</p>'}
+      <div class="frow"><input id="frenoXName" placeholder="Por ejemplo: recoger a alguien" maxlength="40" style="flex:1"><button data-xadd="1">Añadir</button></div></div>
       <div class="card"><h3>Reglas</h3>
       <label class="frow">Viajes libres por semana<input type="number" min="1" max="50" data-cfg="quota" value="${f.cfg.quota}"></label>
       <label class="frow">Andando, máximo al día (min)<input type="number" min="0" max="300" data-cfg="walkMaxMin" value="${f.cfg.walkMaxMin}"></label>
