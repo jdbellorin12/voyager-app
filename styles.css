@@ -461,6 +461,7 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 
 /* v50 calles de Ávila */
 .rq-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
+.rq-sq { border-radius: 2px; }
 .rq-list { margin: 6px 0 12px; padding-left: 22px; }
 .rq-list li { margin: 3px 0; }
 /* v51 viajes: nota y dudas de la cámara */
