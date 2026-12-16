@@ -84,19 +84,21 @@
   }
 
   // ---------- Pestañas (v37): Conducir · Viajes · Colección · Coche ----------
-  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…) como iconos.
+  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…).
+  // v75: cada una va plegada en una línea con resumen (como Colección); showSub(k, true) la abre.
   const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe', 'freno'];
+  const FOLD_OF = { panel: 'directo', freno: 'frenocfg' };
   let curTab = null;
-  function showSub(k) {
+  function showSub(k, open) {
     if (!SUBS.includes(k)) k = 'panel';
-    $$('#tab-coche > .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
-    $$('#tab-coche .icons button[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === k));
+    $$('#tab-coche .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
     if (k === 'dtc') { $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.remove('alert')); }
     try { localStorage.setItem('voyager.sub', k); } catch {}
     if (k === 'tendencias' && window.VoyagerTrends) window.VoyagerTrends.render();
+    if (open) { const f = $(`#tab-coche details.fold[data-fold="${FOLD_OF[k] || k}"]`); if (f && !f.open) f.open = true; }
   }
   function showTab(t, opts = {}) {
-    if (SUBS.includes(t)) { showSub(t); t = 'coche'; }
+    if (SUBS.includes(t)) { showSub(t, true); t = 'coche'; }
     if (!['conducir', 'viajes', 'coleccion', 'coche'].includes(t)) t = 'conducir';
     const was = curTab; curTab = t;
     $$('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
@@ -110,11 +112,6 @@
     window.dispatchEvent(new CustomEvent('voyager-tab', { detail: t }));
   }
   $$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-  $$('#tab-coche .icons button[data-sub]').forEach(b => b.addEventListener('click', () => {
-    showSub(b.dataset.sub);
-    const el = $('#tab-' + b.dataset.sub); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    render();
-  }));
 
   // ---------- Bluetooth ----------
   const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.style.whiteSpace = 'pre-line'; s.textContent = msg || ''; };

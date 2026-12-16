@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=70">
+<link rel="stylesheet" href="styles.css?v=75">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 72;
+window.APP_V = 75;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -44,16 +44,16 @@ window.APP_V = 72;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 66</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 75</p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
 <div id="btStatus" class="status" hidden></div>
 
 <main>
-  <!-- VIAJES -->
+  <!-- VIAJES (v75: plegada como Colección: una línea por apartado, se abre al tocar) -->
   <section id="tab-viajes" class="tab">
-    <h2>Recorrido</h2>
+    <h2 class="fold-h">Recorrido</h2>
     <div class="card">
       <div id="tripInfo" class="trip">Sin recorrido en marcha.</div>
       <div class="row">
@@ -62,44 +62,66 @@ window.APP_V = 72;
       </div>
       <p class="hint">Usa el GPS y, si está conectado, también el OBD. Deja la app abierta durante el viaje.</p>
     </div>
-    <h2>Últimos recorridos</h2>
+    <h2 hidden>Un día como hoy</h2>
+    <div class="card" id="memAnniv" hidden></div>
+    <details class="fold" data-fold="freno"><summary><span class="fold-ic">🌱</span><span class="fold-t"><b>Menos coche esta semana</b><small id="sum-freno"></small></span><span class="fold-mini" id="mini-freno"></span></summary>
+      <div class="fold-body">
+        <div id="frenoWeek"></div>
+      </div></details>
+    <details class="fold" data-fold="ultimos"><summary><span class="fold-ic">🕑</span><span class="fold-t"><b>Últimos recorridos</b><small id="sum-ultimos"></small></span><span class="fold-mini" id="mini-ultimos"></span></summary>
+      <div class="fold-body">
     <div class="card" id="tripList"></div>
     <a class="button wide-btn" href="video.html">🎬 Vídeo de la dashcam con tus datos</a>
     <div class="card" id="tripMapCard" hidden>
       <div id="tripMap"></div>
       <div id="tripMapInfo" style="margin-top:10px"></div>
     </div>
-    <h2>Diario de viajes</h2>
+      </div></details>
+    <details class="fold" data-fold="diario"><summary><span class="fold-ic">📅</span><span class="fold-t"><b>Diario de viajes</b><small id="sum-diario"></small></span><span class="fold-mini" id="mini-diario"></span></summary>
+      <div class="fold-body">
     <div class="card">
       <div id="diaryHead"></div>
       <div id="diaryMap" class="diary-map"></div>
       <div id="diaryList"></div>
     </div>
-    <h2 class="mem-h">Recuerdos</h2>
-    <h2 hidden>Un día como hoy</h2>
-    <div class="card" id="memAnniv" hidden></div>
-    <h2>Repetir un viaje en 3D</h2>
+      </div></details>
+    <details class="fold" data-fold="repetir"><summary><span class="fold-ic">▶️</span><span class="fold-t"><b>Repetir un viaje en 3D</b><small id="sum-repetir">La Voyager rehace el viaje con los datos de aquel día</small></span><span class="fold-mini" id="mini-repetir"></span></summary>
+      <div class="fold-body">
     <div class="card">
       <div class="row"><select id="memReplaySel" style="flex:1 1 200px"></select><button id="memReplayGo" class="primary">▶ Repetir</button></div>
       <p class="hint">La Voyager vuelve a hacer el recorrido con la velocidad, las rpm, la marcha y los intermitentes de aquel día. Desde ahí puedes abrir el mismo momento en el vídeo de la dashcam.</p>
     </div>
-    <h2>Viajes con historia</h2>
-    <div class="card" id="memStories"></div>
-    <h2>Libro de ruta</h2>
-    <div class="card" id="memRoads"></div>
-    <h2>Atardeceres y paisajes</h2>
-    <div class="card" id="memFotos"></div>
-    <h2>El mismo sitio a lo largo del año</h2>
-    <div class="card" id="memSame"></div>
-    <h2>Calles de Ávila: cómo están</h2>
+      </div></details>
+    <details class="fold" data-fold="historia"><summary><span class="fold-ic">📖</span><span class="fold-t"><b>Viajes con historia</b><small id="sum-historia"></small></span><span class="fold-mini" id="mini-historia"></span></summary>
+      <div class="fold-body">
+        <div id="memStories"></div>
+      </div></details>
+    <details class="fold" data-fold="ruta"><summary><span class="fold-ic">🛣</span><span class="fold-t"><b>Libro de ruta</b><small id="sum-ruta">Las carreteras por las que has pasado</small></span><span class="fold-mini" id="mini-ruta"></span></summary>
+      <div class="fold-body">
+        <div id="memRoads"></div>
+      </div></details>
+    <details class="fold" data-fold="fotos"><summary><span class="fold-ic">🌅</span><span class="fold-t"><b>Atardeceres y paisajes</b><small id="sum-fotos"></small></span><span class="fold-mini" id="mini-fotos"></span></summary>
+      <div class="fold-body">
+        <div id="memFotos"></div>
+      </div></details>
+    <details class="fold" data-fold="mismo"><summary><span class="fold-ic">📍</span><span class="fold-t"><b>El mismo sitio a lo largo del año</b><small id="sum-mismo">El mismo sitio, por épocas</small></span><span class="fold-mini" id="mini-mismo"></span></summary>
+      <div class="fold-body">
+        <div id="memSame"></div>
+      </div></details>
+    <details class="fold" data-fold="calles"><summary><span class="fold-ic">🧱</span><span class="fold-t"><b>Calles de Ávila: cómo están</b><small id="sum-calles"></small></span><span class="fold-mini" id="mini-calles"></span></summary>
+      <div class="fold-body">
     <div class="card">
       <div id="roadsHead"></div>
       <div id="roadsMap" class="diary-map" hidden></div>
       <div id="roadsList"></div>
     </div>
-    <h2>Dudas de la cámara</h2>
-    <div class="card" id="camDoubts"></div>
-    <h2>Destinos frecuentes</h2>
+      </div></details>
+    <details class="fold" data-fold="dudas"><summary><span class="fold-ic">📷</span><span class="fold-t"><b>Dudas de la cámara</b><small id="sum-dudas"></small></span><span class="fold-mini" id="mini-dudas"></span></summary>
+      <div class="fold-body">
+        <div id="camDoubts"></div>
+      </div></details>
+    <details class="fold" data-fold="destinos"><summary><span class="fold-ic">⭐</span><span class="fold-t"><b>Destinos frecuentes</b><small id="sum-destinos"></small></span><span class="fold-mini" id="mini-destinos"></span></summary>
+      <div class="fold-body">
     <div class="card">
       <div id="destList"></div>
       <form id="destForm" class="row" style="margin-top:12px">
@@ -108,6 +130,7 @@ window.APP_V = 72;
         <button type="submit">Añadir</button>
       </form>
     </div>
+      </div></details>
   </section>
 
   <!-- COLECCIÓN -->
@@ -131,7 +154,7 @@ window.APP_V = 72;
       <div class="fold-body"><div id="colExplore"></div></div></details>
   </section>
 
-  <!-- COCHE -->
+  <!-- COCHE (v75: plegada como Colección. Lo que pide atención sigue a la vista arriba; cada apartado se abre al tocar) -->
   <section id="tab-coche" class="tab">
     <div class="card car3d-card">
       <div id="p3d" class="p3d"><span class="wx-chip" hidden></span></div>
@@ -139,54 +162,30 @@ window.APP_V = 72;
       <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
       <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
     </div>
-    <div class="sec">Estado</div>
     <div class="icons stat" id="carIcons"></div>
-    <div class="sec">El coche</div>
-    <div class="icons"><button data-sub="panel" class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span>Estado</span></button><button data-sub="dtc"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg><span>Averías</span></button><button data-sub="tendencias"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>Tendencias</span></button><button data-sub="guia"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/></svg><span>Guía</span></button></div>
-    <div class="sec">Mantenimiento</div>
-    <div class="icons"><button data-sub="libro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 19V5"/></svg><span>Libro</span></button><button data-sub="itv"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span>Pre-ITV</span></button><button data-sub="gas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M14 9h2a2 2 0 012 2v6a1.5 1.5 0 003 0V8l-3-3M7 7h4"/></svg><span>Gasoil</span></button><button data-sub="informe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a4 4 0 00-5 5l-6 6 3 3 6-6a4 4 0 005-5l-3 3-2-1-1-2z"/></svg><span>Javi</span></button></div>
-    <div class="sec">Menos coche</div>
-    <div class="icons"><button data-sub="freno"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13c0-4 3-6 7-6 0 4-3 6-7 6zM12 15c0-3-2.5-5-6-5 0 3 2.5 5 6 5z"/></svg><span>Rutinas y bici</span></button></div>
-
-
-    <section id="tab-panel" class="sub active">
-      <div id="parkCard"></div>
-      <div class="cards" id="summary"></div>
-      <h2>En directo</h2>
+    <div id="parkCard"></div>
+    <div class="cards" id="summary"></div>
+    <details class="fold" data-fold="directo"><summary><span class="fold-ic">📡</span><span class="fold-t"><b>En directo</b><small id="sum-directo"></small></span><span class="fold-mini" id="mini-directo"></span></summary>
+      <div class="fold-body">
+    <section id="tab-panel" class="sub">
     <p class="hint" id="liveHint">Conecta el adaptador para ver los datos del motor.</p>
     <div class="gauges" id="gauges"></div>
-      <h2>Intermitentes</h2>
-    <div class="card"><div id="turnInfo"></div>
-      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
-    </div>
-    <h2>Ruidos y baches</h2>
-    <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
-      <p class="hint">Con el salpicadero abierto: escucha el motor al ralentí (con la radio apagada sale mejor) y nota los baches si el iPhone o el iPad va sujeto.</p>
-    </div>
-    <h2>Rueda delantera derecha</h2>
-    <div class="card"><div id="tyreInfo"></div>
-      <p class="hint">Se gasta más que las otras y tiene la rótula medio suelta. Con el salpicadero abierto, la app cuenta rotondas, cuánto cargan las curvas a cada lado y los golpes de la rótula. Cuando pases por la máquina de las ruedas, pulsa «Hinchadas a 2,5 bar»: la app calcula cómo van bajando las cuatro con los días, la temperatura, los km y las curvas, y te avisa a las 3 semanas.</p>
-    </div>
-      <p class="hint night-row">Modo noche (pantalla oscura y roja):
-      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
     </section>
-  <section id="tab-tendencias" class="sub"><div id="trends"></div></section>
-
-  <section id="tab-itv" class="sub">
-    <div class="card" id="itvInfo"></div>
-    <h2>Comprobación con el OBD</h2>
-    <div class="card">
-      <button id="itvScan" class="primary">Hacer comprobación</button>
-      <div id="itvResult"></div>
-    </div>
-    <h2>Repaso a mano</h2>
-    <div class="card"><ul class="checklist" id="itvList"></ul>
-      <button id="itvReset" class="link">Desmarcar todo</button></div>
-  </section>
-
-  <!-- AVERÍAS -->
+      </div></details>
+    <details class="fold" data-fold="dtc" data-sub="dtc"><summary><span class="fold-ic">⚠️</span><span class="fold-t"><b>Averías y pruebas</b><small id="sum-dtc"></small></span><span class="fold-mini" id="mini-dtc"></span></summary>
+      <div class="fold-body">
   <section id="tab-dtc" class="sub">
-    <h2>Vigilante de averías</h2>
+    <div class="card">
+      <div class="row">
+        <button id="dtcRead" class="primary">Leer averías</button>
+        <button id="dtcClear" class="danger">Borrar averías</button>
+      </div>
+      <div id="dtcResult"><p class="hint">Con el motor en marcha o el contacto puesto.</p></div>
+    </div>
+    <details class="fold2"><summary>🗂 Averías vistas antes</summary>
+    <div class="card" id="dtcHistory"></div>
+    </details>
+    <details class="fold2"><summary>🔶 Vigilante del chivato de calentadores</summary>
     <div class="card">
       <p class="hint">Para pillar el chivato de los calentadores (la espiral) cuando parpadea: con el OBD conectado, la app mira sola si el coche apunta una avería y, en cuanto sale, guarda la hora, el sitio y cómo iba el motor, y te avisa con un pitido y en voz alta. Si ves el chivato, pulsa el botón: así queda apuntado aunque el coche no dé código.</p>
       <div id="vigState"></div>
@@ -198,14 +197,22 @@ window.APP_V = 72;
       <h3>Lo que se ha pillado</h3>
       <div id="vigEvents"></div>
     </div>
+    </details>
+    <details class="fold2"><summary>🔍 Buscar un código</summary>
     <div class="card">
-      <h3>🔋 Prueba de batería</h3>
+      <div class="row"><input id="dtcInput" placeholder="Ej.: P0401" autocapitalize="characters"><button id="dtcLookup">Buscar</button></div>
+      <div id="dtcLookupResult"></div>
+    </div>
+    </details>
+    <details class="fold2"><summary>🔋 Prueba de batería</summary>
+    <div class="card">
       <p class="hint">Con el OBD conectado, la llave en contacto y el motor parado: pulsa y arranca. Mide la batería parada, cuánto baja al arrancar y si el alternador carga. Además, la app lo mide sola cada vez que arrancas con el OBD conectado y avisa semanas antes si va a menos.</p>
       <div class="row"><button id="batTest" class="primary">Hacer la prueba</button></div>
       <div id="batTestResult"></div>
     </div>
+    </details>
+    <details class="fold2"><summary>🎛 Centralita y botones del volante</summary>
     <div class="card">
-      <h3>🎛 Centralita y botones del volante</h3>
       <p class="hint">Solo lee, no cambia nada del coche. Con la llave en contacto (motor parado vale).<br>
       <b>1. Ficha:</b> saca el número de pieza de la centralita del motor. Con él se sabe si es de las que llevan control de crucero.<br>
       <b>2. Prueba de botones:</b> pulsa «Foto en reposo» sin tocar nada. Luego elige qué vas a pulsar, mantenlo pulsado y toca «Foto pulsando». La app dice si la centralita se ha enterado. Empieza por el freno: si con el freno sí cambia algo, la prueba funciona en tu coche.</p>
@@ -223,32 +230,26 @@ window.APP_V = 72;
       <div id="ecuResult"></div>
       <div class="row"><button id="ecuCopy">Copiar resultados para Claude</button></div>
     </div>
+    </details>
+    <details class="fold2"><summary>🎙 Clase de sonidos</summary>
     <div class="card">
-      <h3>🎙 Clase de sonidos</h3>
       <p class="hint">Con el coche parado, el motor en marcha y el freno de mano puesto. La app te dice en voz alta qué hacer (freno de mano, embrague, meter una marcha, freno y volante), lo oye tres veces y se queda con cómo suena de verdad cada cosa. Unos 3 minutos; mejor con el motor caliente. Lo aprendido va solo a tus datos privados.</p>
       <div class="row"><button id="dashTeach" class="primary">Empezar la clase</button></div>
     </div>
-    <div class="card">
-      <div class="row">
-        <button id="dtcRead" class="primary">Leer averías</button>
-        <button id="dtcClear" class="danger">Borrar averías</button>
-      </div>
-      <div id="dtcResult"><p class="hint">Con el motor en marcha o el contacto puesto.</p></div>
-    </div>
-    <h2>Buscar un código</h2>
-    <div class="card">
-      <div class="row"><input id="dtcInput" placeholder="Ej.: P0401" autocapitalize="characters"><button id="dtcLookup">Buscar</button></div>
-      <div id="dtcLookupResult"></div>
-    </div>
-    <h2>Averías vistas antes</h2>
-    <div class="card" id="dtcHistory"></div>
+    </details>
   </section>
-
-  <!-- LIBRO -->
+      </div></details>
+    <details class="fold" data-fold="ruedas"><summary><span class="fold-ic">🛞</span><span class="fold-t"><b>Ruedas</b><small id="sum-ruedas"></small></span><span class="fold-mini" id="mini-ruedas"></span></summary>
+      <div class="fold-body">
+    <div class="card"><div id="tyreInfo"></div>
+      <p class="hint">Se gasta más que las otras y tiene la rótula medio suelta. Con el salpicadero abierto, la app cuenta rotondas, cuánto cargan las curvas a cada lado y los golpes de la rótula. Cuando pases por la máquina de las ruedas, pulsa «Hinchadas a 2,5 bar»: la app calcula cómo van bajando las cuatro con los días, la temperatura, los km y las curvas, y te avisa a las 3 semanas.</p>
+    </div>
+      </div></details>
+    <details class="fold" data-fold="libro"><summary><span class="fold-ic">📘</span><span class="fold-t"><b>Libro y mantenimiento</b><small id="sum-libro"></small></span><span class="fold-mini" id="mini-libro"></span></summary>
+      <div class="fold-body">
   <section id="tab-libro" class="sub">
-    <h2>Mantenimiento</h2>
     <div class="card" id="maint"></div>
-    <h2>Apuntar</h2>
+    <details class="fold2"><summary>✏️ Apuntar (repostaje, km, taller…)</summary>
     <div class="card">
       <form id="entryForm" class="form">
         <label>Tipo
@@ -270,7 +271,8 @@ window.APP_V = 72;
         <button class="primary wide" type="submit">Guardar</button>
       </form>
     </div>
-    <h2>Historial</h2>
+    </details>
+    <details class="fold2"><summary>🗂 Historial y copias</summary>
     <div class="card" id="log"></div>
     <div class="row">
       <button id="csvExport">Exportar CSV</button>
@@ -278,7 +280,8 @@ window.APP_V = 72;
       <label class="button">Recuperar copia<input type="file" id="backupImport" accept=".json,.txt,application/json,text/plain" hidden></label>
       <button id="icloudSave">Guardar en iCloud</button>
     </div>
-    <h2>Sincronización automática</h2>
+    </details>
+    <details class="fold2"><summary>🔄 Sincronización automática</summary>
     <div class="card">
       <p id="syncState" class="hint" style="margin:0 0 10px"></p>
       <form id="syncForm" class="form">
@@ -289,9 +292,41 @@ window.APP_V = 72;
       <button id="syncOff" class="link" hidden>Desactivar en este aparato</button>
       <p class="hint">iPhone e iPad se actualizan solos al abrir la app y al guardar algo. La clave se queda solo en este aparato.</p>
     </div>
+    </details>
   </section>
-
-  <!-- GASOLINERAS -->
+      </div></details>
+    <details class="fold" data-fold="itv"><summary><span class="fold-ic">📋</span><span class="fold-t"><b>ITV</b><small id="sum-itv"></small></span><span class="fold-mini" id="mini-itv"></span></summary>
+      <div class="fold-body">
+  <section id="tab-itv" class="sub">
+    <div class="card" id="itvInfo"></div>
+    <h2>Comprobación con el OBD</h2>
+    <div class="card">
+      <button id="itvScan" class="primary">Hacer comprobación</button>
+      <div id="itvResult"></div>
+    </div>
+    <h2>Repaso a mano</h2>
+    <div class="card"><ul class="checklist" id="itvList"></ul>
+      <button id="itvReset" class="link">Desmarcar todo</button></div>
+  </section>
+      </div></details>
+    <details class="fold" data-fold="tendencias"><summary><span class="fold-ic">📈</span><span class="fold-t"><b>Tendencias</b><small id="sum-tendencias">Cómo va el coche semana a semana</small></span><span class="fold-mini" id="mini-tendencias"></span></summary>
+      <div class="fold-body">
+  <section id="tab-tendencias" class="sub"><div id="trends"></div></section>
+      </div></details>
+    <details class="fold" data-fold="intermitentes"><summary><span class="fold-ic">↔️</span><span class="fold-t"><b>Intermitentes</b><small id="sum-intermitentes"></small></span><span class="fold-mini" id="mini-intermitentes"></span></summary>
+      <div class="fold-body">
+    <div class="card"><div id="turnInfo"></div>
+      <p class="hint">Al abrir el salpicadero, la app escucha el tic-tac del intermitente (el sonido no se graba ni sale del aparato; con 🎧 lo apagas o enciendes). Solo enciende un lado cuando está segura, y los cuatro si suena con el coche parado un rato fuera de un cruce. El lado lo saca del mapa, de lo que sueles hacer en cada cruce y de hacia dónde gira el coche. Lo aprendido va solo a tus datos privados.</p>
+    </div>
+      </div></details>
+    <details class="fold" data-fold="ruidos"><summary><span class="fold-ic">🎧</span><span class="fold-t"><b>Ruidos y baches</b><small id="sum-ruidos"></small></span><span class="fold-mini" id="mini-ruidos"></span></summary>
+      <div class="fold-body">
+    <div class="card"><div id="noiseInfo"></div><div id="bumpInfo" style="margin-top:10px"></div><div id="bumpMap" class="bump-map" hidden></div>
+      <p class="hint">Con el salpicadero abierto: escucha el motor al ralentí (con la radio apagada sale mejor) y nota los baches si el iPhone o el iPad va sujeto.</p>
+    </div>
+      </div></details>
+    <details class="fold" data-fold="gas"><summary><span class="fold-ic">⛽</span><span class="fold-t"><b>Gasoil barato cerca</b><small id="sum-gas">Precios oficiales con tus descuentos</small></span><span class="fold-mini" id="mini-gas"></span></summary>
+      <div class="fold-body">
   <section id="tab-gas" class="sub">
     <div class="card">
       <div class="row">
@@ -302,12 +337,9 @@ window.APP_V = 72;
     </div>
     <div id="gasResult"></div>
   </section>
-
-  <!-- GUÍA -->
-  <section id="tab-guia" class="sub"><div id="guia"></div></section>
-  <section id="tab-freno" class="sub"><h2>Menos coche</h2><div id="frenoCfg"></div></section>
-
-  <!-- INFORME -->
+      </div></details>
+    <details class="fold" data-fold="informe"><summary><span class="fold-ic">🔧</span><span class="fold-t"><b>Informe para Javi</b><small id="sum-informe">Por si hace falta llevarlo al taller</small></span><span class="fold-mini" id="mini-informe"></span></summary>
+      <div class="fold-body">
   <section id="tab-informe" class="sub">
     <div class="card">
       <label class="block">Qué le notas al coche (para Javi)
@@ -320,6 +352,17 @@ window.APP_V = 72;
     </div>
     <pre class="card report" id="reportText"></pre>
   </section>
+      </div></details>
+    <details class="fold" data-fold="guia"><summary><span class="fold-ic">🧰</span><span class="fold-t"><b>Guía para hacerlo tú</b><small id="sum-guia">Paso a paso, sin taller</small></span><span class="fold-mini" id="mini-guia"></span></summary>
+      <div class="fold-body">
+  <section id="tab-guia" class="sub"><div id="guia"></div></section>
+      </div></details>
+    <details class="fold" data-fold="frenocfg"><summary><span class="fold-ic">🌱</span><span class="fold-t"><b>Menos coche: rutinas y bici</b><small id="sum-frenocfg">Tus rutinas, el cupo y la hucha de la bici</small></span><span class="fold-mini" id="mini-frenocfg"></span></summary>
+      <div class="fold-body">
+  <section id="tab-freno" class="sub"><div id="frenoCfg"></div></section>
+      </div></details>
+      <p class="hint night-row">Modo noche (pantalla oscura y roja):
+      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
   </section>
 </main>
 
@@ -427,7 +470,7 @@ window.APP_V = 72;
 <script src="obd.js?v=59"></script>
 <script src="guia.js?v=59"></script>
 <script src="vlog.js?v=59"></script>
-<script src="app.js?v=72"></script>
+<script src="app.js?v=75"></script>
 <script src="turn.js?v=59"></script>
 <script src="extras.js?v=59"></script>
 <script src="sounds.js?v=59"></script>
@@ -438,12 +481,13 @@ window.APP_V = 72;
 <script src="nav.js?v=70"></script>
 <script src="camera.js?v=71"></script>
 <script src="predict.js?v=59"></script>
-<script src="calles.js?v=59"></script>
+<script src="calles.js?v=75"></script>
 <script src="viajecam.js?v=59"></script>
 <script src="fotos.js?v=59"></script>
 <script src="coleccion.js?v=61"></script>
 <script src="recuerdos.js?v=61"></script>
 <script src="freno.js?v=69"></script>
+<script src="pliegues.js?v=75"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module" src="car3d.js?v=59"></script>
 </body>
