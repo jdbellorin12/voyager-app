@@ -798,3 +798,9 @@ html.nav-on #itvLockBar span { display: none; }
 .navsheet .navzbe .navzl { background: none; padding: 0 0 0 8px; }
 .navzbebtn { float: right; margin-top: -40px; margin-right: 44px; background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
 .navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin-top: 6px; font-size: 15px; }
+/* v73: preguntas sobre viajes (Menos coche) */
+.fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+.fq > b { display: block; margin-bottom: 4px; }
+.fqi { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); } .fqi:first-of-type { border-top: 0; }
+.fqi small { display: block; color: #aab3c0; } .fqi span { display: block; }
+.fqi .btns { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; } .fqi .btns button { min-height: 38px; padding: 6px 12px; }

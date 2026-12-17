@@ -1492,7 +1492,11 @@
       db.freno = Object.assign({}, nw ? a : b, nw ? b : a);
       db.freno.why = Object.assign({}, b.why, a.why); db.freno.walk = Object.assign({}, b.walk, a.walk); db.freno.split = Object.assign({}, b.split, a.split);
       db.freno.alt = byId(a.alt, b.alt).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-1500);
-      db.freno.seenWeek = Math.max(a.seenWeek || 0, b.seenWeek || 0); }
+      db.freno.seenWeek = Math.max(a.seenWeek || 0, b.seenWeek || 0);
+      // v73: preguntas sobre viajes (q), sus respuestas (qa: gana la más nueva, venga de la app o del panel) y sitios (place)
+      db.freno.q = Object.assign({}, b.q, a.q); db.freno.place = Object.assign({}, b.place, a.place);
+      db.freno.shops = Object.assign({}, b.shops, a.shops); for (const [k, v] of Object.entries(b.shops || {})) if ((a.shops || {})[k]) db.freno.shops[k] = { ...v, v: Object.assign({}, v.v, a.shops[k].v) };
+      db.freno.qa = Object.assign({}, b.qa, a.qa); for (const [k, v] of Object.entries(b.qa || {})) if (!(a.qa || {})[k] || ((v && v.t) || 0) > ((a.qa[k] && a.qa[k].t) || 0)) db.freno.qa[k] = v; }
     db.updated = Math.max(db.updated || 0, data.updated || 0);
     window.dispatchEvent(new Event('voyager-shape'));
   }
