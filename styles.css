@@ -343,8 +343,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .icons button.on .ic { stroke: var(--accent); }
 .icons button.alert .ic, .icons .warn .ic { stroke: #ff5a4a; }
 .icons .warn { color: #ffb547; }
-#tab-coche > .sub { display: none; margin-top: 18px; scroll-margin-top: 90px; }
-#tab-coche > .sub.active { display: block; }
 .car3d-card { background: transparent; }
 .p3d { background: radial-gradient(80% 70% at 50% 40%, #2a2d33, #16171a); height: min(56vw, 300px); }
 .car3d-card > .hint { display: none; }
@@ -804,3 +802,25 @@ html.nav-on #itvLockBar span { display: none; }
 .fqi { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); } .fqi:first-of-type { border-top: 0; }
 .fqi small { display: block; color: #aab3c0; } .fqi span { display: block; }
 .fqi .btns { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; } .fqi .btns button { min-height: 38px; padding: 6px 12px; }
+/* v75: Coche y Viajes plegados como Colección (una línea por apartado con resumen; se abre al tocar) */
+#tab-coche .fold .sub { display: block; margin: 0; color: inherit; font-size: inherit; }
+#tab-coche .fold, #tab-viajes .fold { scroll-margin-top: 80px; }
+#tab-coche #summary { margin-bottom: 4px; }
+#tab-coche .icons.stat { margin: 6px 0 12px; }
+.fold-body .card { background: transparent; border: 0; padding: 0; margin: 0 0 14px; border-radius: 0; }
+.fold-body .card.report { background: var(--chip); padding: 12px; border-radius: 12px; }
+.fold-body h2 { margin: 16px 0 8px; }
+.fold-body > h2:first-child, .fold-body .sub > h2:first-child { margin-top: 0; }
+.fold-body .wide-btn { margin-bottom: 12px; }
+#frenoWeek > h2:first-child { display: none; }
+#frenoWeek .fcard { margin: 0; }
+.fold.alert > summary .fold-ic { background: #ff5a4a33; animation: vigblink 1s steps(2) infinite; }
+.fold.warn > summary .fold-t small { color: #ffb547; }
+.fold.bad > summary .fold-t small { color: #ff5a4a; }
+.fold2 { border-top: 1px solid var(--line); }
+.fold2 > summary { list-style: none; cursor: pointer; padding: 12px 2px; font-weight: 600; display: flex; align-items: center; gap: 8px; -webkit-tap-highlight-color: transparent; }
+.fold2 > summary::-webkit-details-marker { display: none; }
+.fold2 > summary::after { content: ''; margin-left: auto; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .2s; }
+.fold2[open] > summary::after { transform: rotate(-135deg); }
+.fold2[open] { padding-bottom: 6px; }
+h2.fold-h { margin-top: 8px; }

@@ -138,7 +138,7 @@
     for (const b of d.bumps || []) { const st = bumpState(b); if (!st) continue;
       L.circleMarker([b.lat, b.lon], { radius: 7, color: st === 'nuevo' ? '#7b1fa2' : '#757575', fillColor: '#fff', fillOpacity: 0.9, weight: 3 })
         .bindPopup(st === 'nuevo' ? 'Bache nuevo' : 'Este bache ya no se nota (¿arreglado?)').addTo(layer); }
-    if (pts.length && !draw.fitted) { map.fitBounds(pts, { padding: [20, 20], maxZoom: 16 }); draw.fitted = true; }
+    if (pts.length && !draw.fitted) { map.invalidateSize(); map.fitBounds(pts, { padding: [20, 20], maxZoom: 16 }); draw.fitted = el.offsetWidth > 0; }
     setTimeout(() => map.invalidateSize(), 60);
   }
   window.addEventListener('voyager-tab', e => { if (e.detail === 'viajes') { Q = null; render(); } });
