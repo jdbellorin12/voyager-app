@@ -1475,6 +1475,10 @@
       // v57: de los viajes de antes se queda la copia más avanzada (la que miró más puntos)
       for (const [k, g] of Object.entries(data.tripGeo)) if (/^old:/.test(k) && mine[k] && (g.done || (g.i || 0) > (mine[k].i || 0)) && !mine[k].done) db.tripGeo[k] = g; }
     if (data.memo) { db.memo = db.memo || {}; for (const [k, m] of Object.entries(data.memo)) if (!db.memo[k] || (m.t || 0) > (db.memo[k].t || 0)) db.memo[k] = m; }
+    // v78 uso de la app: cada aparato solo suma lo suyo, así que de cada día y cosa se queda el número mayor
+    if (data.uso) { db.uso = db.uso || {}; for (const [dv, u] of Object.entries(data.uso)) { const m = db.uso[dv];
+      if (!m) { db.uso[dv] = u; continue; } m.since = Math.min(m.since || Infinity, u.since || Infinity); if (!m.names && u.names) m.names = u.names;
+      m.days = m.days || {}; for (const [d, o] of Object.entries(u.days || {})) { const md = m.days[d] || (m.days[d] = {}); for (const [k, n] of Object.entries(o)) if ((n || 0) > (md[k] || 0)) md[k] = n; } } }
     if (data.awards) { db.awards = db.awards || {}; for (const [k, t] of Object.entries(data.awards)) db.awards[k] = Math.min(db.awards[k] || Infinity, t); }
     db.sounds = byId(db.sounds, data.sounds).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-60);
     db.dtcHistory = byId(db.dtcHistory, data.dtcHistory, 'code').filter(x => !gone.has('dtc:' + x.code));   // códigos falsos borrados
