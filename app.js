@@ -84,19 +84,21 @@
   }
 
   // ---------- Pestañas (v37): Conducir · Viajes · Colección · Coche ----------
-  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…) como iconos.
+  // Dentro de «Coche» van las secciones de antes (Estado, Averías, Libro, Pre-ITV…).
+  // v75: cada una va plegada en una línea con resumen (como Colección); showSub(k, true) la abre.
   const SUBS = ['panel', 'dtc', 'tendencias', 'guia', 'libro', 'itv', 'gas', 'informe', 'freno'];
+  const FOLD_OF = { panel: 'directo', freno: 'frenocfg' };
   let curTab = null;
-  function showSub(k) {
+  function showSub(k, open) {
     if (!SUBS.includes(k)) k = 'panel';
-    $$('#tab-coche > .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
-    $$('#tab-coche .icons button[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === k));
+    $$('#tab-coche .sub').forEach(t => t.classList.toggle('active', t.id === 'tab-' + k));
     if (k === 'dtc') { $$('[data-sub="dtc"], .tabs button[data-tab="coche"]').forEach(b => b.classList.remove('alert')); }
     try { localStorage.setItem('voyager.sub', k); } catch {}
     if (k === 'tendencias' && window.VoyagerTrends) window.VoyagerTrends.render();
+    if (open) { const f = $(`#tab-coche details.fold[data-fold="${FOLD_OF[k] || k}"]`); if (f && !f.open) f.open = true; }
   }
   function showTab(t, opts = {}) {
-    if (SUBS.includes(t)) { showSub(t); t = 'coche'; }
+    if (SUBS.includes(t)) { showSub(t, true); t = 'coche'; }
     if (!['conducir', 'viajes', 'coleccion', 'coche'].includes(t)) t = 'conducir';
     const was = curTab; curTab = t;
     $$('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
@@ -110,11 +112,6 @@
     window.dispatchEvent(new CustomEvent('voyager-tab', { detail: t }));
   }
   $$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-  $$('#tab-coche .icons button[data-sub]').forEach(b => b.addEventListener('click', () => {
-    showSub(b.dataset.sub);
-    const el = $('#tab-' + b.dataset.sub); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    render();
-  }));
 
   // ---------- Bluetooth ----------
   const status = msg => { const s = $('#btStatus'); s.hidden = !msg; s.style.whiteSpace = 'pre-line'; s.textContent = msg || ''; };
@@ -1026,7 +1023,7 @@
     let last = '';
     if (r && r.date) {
       const defs = (r.defects || []).map(x => `<li><b class="${x.level === 'grave' ? 'bad' : 'warn'}">${x.level === 'grave' ? 'Grave' : 'Leve'}</b> ${esc(x.text || '')}${x.code ? ` <small>(${esc(x.code)})</small>` : ''}</li>`).join('');
-      const extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
+      const P = r.prev || {}, extra = [r.km ? fmtKm(r.km) : '', r.opacity ? `opacidad ${n2(r.opacity)} m⁻¹` : P.opacity && P.date ? `opacidad ${n2(P.opacity)} m⁻¹ (medida el ${fmtDate(P.date)})` : '', r.cost === 0 ? 'gratis' : '', r.station ? esc(r.station) : '', r.report ? 'informe ' + esc(r.report) : ''].filter(Boolean).join(' · ');
       last = `<div class="label" style="margin-top:12px">Última ITV · ${fmtDate(r.date)}</div>
         <div class="big ${bad ? 'bad' : ''}">${bad ? 'Desfavorable' : r.result === 'favorable' ? 'Favorable' : esc(r.result || '')}</div>
         ${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
@@ -1045,7 +1042,9 @@
     if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = '¿Seguro que la ITV salió favorable? Toca otra vez'; return; }
     const r = db.car.itvResult || {};
     db.car.itvResult = { date: today(), result: 'favorable', prev: { date: r.date, result: r.result, deadline: r.deadline } };
-    db.car.itvDue = addMonths(today(), 12); db.car.updated = Date.now();
+    // Si se pasa dentro del mes antes de la fecha límite (o con la segunda visita de una desfavorable), se conserva el día: +1 año desde la fecha límite
+    const due0 = db.car.itvDue, keep = due0 && today() >= addMonths(due0, -1) && today() <= (r.deadline || due0);
+    db.car.itvDue = addMonths(keep ? due0 : today(), 12); db.car.updated = Date.now();
     save(); render(); if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
   });
   $('#itvReset').addEventListener('click', () => { db.itvChecks = {}; save(); renderItv(); });
@@ -1442,8 +1441,8 @@
     const newer = (data.updated || 0) > (db.updated || 0), mineDash = db.car && db.car.dash;
     db.car = newer ? Object.assign({}, db.car, data.car) : Object.assign({}, data.car, db.car);
     for (const k of Object.keys(data.car || {})) if (db.car[k] == null || db.car[k] === '') db.car[k] = data.car[k];
-    // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable), venga de donde venga
-    { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') : '';
+    // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable; y a igualdad, el que trae el informe escaneado), venga de donde venga
+    { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') + (r.report ? '1' : '0') : '';
       if (a && rank(a) > rank(b)) { db.car.itvResult = a; if (data.car.itvDue) db.car.itvDue = data.car.itvDue; } }
     // Disposición del salpicadero: de iPhone y de iPad, cada una se queda con la más reciente
     { const a = (newer ? mineDash : (data.car || {}).dash) || {}, b = (newer ? (data.car || {}).dash : mineDash) || {}, out = Object.assign({}, a);
@@ -1464,6 +1463,8 @@
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     // v50 calles: de cada tramo se queda la copia con más pasadas
     if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
+    // v76: calles que tú marcaste como de adoquín (o no): manda lo último que dijiste
+    if (data.roadSurf && (data.roadSurfT || 0) > (db.roadSurfT || 0)) { db.roadSurf = data.roadSurf; db.roadSurfT = data.roadSurfT; }
     // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
     db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
     (data.album || []).forEach(x => { if (x.chk) { const m = db.album.find(y => y.id === x.id); if (m) m.chk = 1; } });   // v56: pegatinas ya comprobadas
@@ -1490,7 +1491,11 @@
       db.freno = Object.assign({}, nw ? a : b, nw ? b : a);
       db.freno.why = Object.assign({}, b.why, a.why); db.freno.walk = Object.assign({}, b.walk, a.walk); db.freno.split = Object.assign({}, b.split, a.split);
       db.freno.alt = byId(a.alt, b.alt).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-1500);
-      db.freno.seenWeek = Math.max(a.seenWeek || 0, b.seenWeek || 0); }
+      db.freno.seenWeek = Math.max(a.seenWeek || 0, b.seenWeek || 0);
+      // v73: preguntas sobre viajes (q), sus respuestas (qa: gana la más nueva, venga de la app o del panel) y sitios (place)
+      db.freno.q = Object.assign({}, b.q, a.q); db.freno.place = Object.assign({}, b.place, a.place);
+      db.freno.shops = Object.assign({}, b.shops, a.shops); for (const [k, v] of Object.entries(b.shops || {})) if ((a.shops || {})[k]) db.freno.shops[k] = { ...v, v: Object.assign({}, v.v, a.shops[k].v) };
+      db.freno.qa = Object.assign({}, b.qa, a.qa); for (const [k, v] of Object.entries(b.qa || {})) if (!(a.qa || {})[k] || ((v && v.t) || 0) > ((a.qa[k] && a.qa[k].t) || 0)) db.freno.qa[k] = v; }
     db.updated = Math.max(db.updated || 0, data.updated || 0);
     window.dispatchEvent(new Event('voyager-shape'));
   }

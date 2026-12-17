@@ -48,9 +48,11 @@
     return L.map(x => `<div class="hint">${x}</div>`).join('');
   }
   function roughHtml(t) {
-    const r = t.rough; if (!r || !r.n) return '';
-    const avg = r.sum / r.n, R = window.VoyagerRoads;
-    return `<div class="hint">🛣 Calles: ${r.n} tramos medidos, en general ${R ? R.level(avg) : ''}${r.hard ? ` · ${r.hard} tramos muy duros` : ''}.</div>`;
+    const r = t.rough; if (!r || (!r.n && !r.ad)) return '';
+    const R = window.VoyagerRoads, out = [];
+    if (r.n) out.push(`${r.n} tramos medidos, en general ${R ? R.level(r.sum / r.n) : ''}${r.hard ? ` · ${r.hard} tramos muy duros` : ''}`);
+    if (r.ad) out.push(`${r.ad} de adoquín${r.adBad ? ` (${r.adBad} en mal estado para ser adoquín)` : ', normales para ser adoquín'}`);   // v76
+    return `<div class="hint">🛣 Calles: ${out.join(' · ')}.</div>`;
   }
   function html(t) {
     const sc = score(t), out = [];

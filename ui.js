@@ -123,7 +123,7 @@
     if (g && g.heading != null && (g.speed == null || g.speed > 3)) lastHead = g.heading;
     const parts = [];
     if (lastHead != null) { const d = DIRS[Math.round(lastHead / 45) % 8]; parts.push(`${d[0]} ${d[1]}`); }
-    if (eta && eta.min != null) parts.push(eta.min === 0 ? 'en casa' : `a casa ${eta.min} min`);
+    if (eta && eta.min != null) parts.push(eta.min === 0 ? 'en casa' : `a casa ${eta.min >= 60 ? Math.floor(eta.min / 60) + ' h ' + String(eta.min % 60).padStart(2, '0') + ' min' : eta.min + ' min'}`);
     return parts.join(' · ');
   }
   setInterval(() => {

@@ -343,8 +343,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .icons button.on .ic { stroke: var(--accent); }
 .icons button.alert .ic, .icons .warn .ic { stroke: #ff5a4a; }
 .icons .warn { color: #ffb547; }
-#tab-coche > .sub { display: none; margin-top: 18px; scroll-margin-top: 90px; }
-#tab-coche > .sub.active { display: block; }
 .car3d-card { background: transparent; }
 .p3d { background: radial-gradient(80% 70% at 50% 40%, #2a2d33, #16171a); height: min(56vw, 300px); }
 .car3d-card > .hint { display: none; }
@@ -461,6 +459,7 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 
 /* v50 calles de Ávila */
 .rq-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
+.rq-sq { border-radius: 2px; }
 .rq-list { margin: 6px 0 12px; padding-left: 22px; }
 .rq-list li { margin: 3px 0; }
 /* v51 viajes: nota y dudas de la cámara */
@@ -706,13 +705,14 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 #dash .navbtn { min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background: #3a3f47; color: #fff; font-size: 15px; }
 #dash .navbtn:first-of-type { margin-left: auto; }
 #dash .navbtn.red { background: #8a2c2c; }
-.navmap { position: absolute; z-index: 5; right: 10px; bottom: 70px; width: min(34%, 210px); height: min(32%, 210px, 30vw); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
+.navmap { position: absolute; z-index: 5; right: 10px; bottom: 70px; width: min(32%, 150px, 34vw); height: min(46%, 250px); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.5); background: #2a2d33; }
 #dash.nav-on .dov-tr { display: none; }
 #dash.nav-on .dov-tl { top: calc(var(--navh, 120px) + 16px + env(safe-area-inset-top)); }
 #dash.nav-on .dov-bl { display: none; }
-#dash.nav-on .dov-br { bottom: calc(78px + min(32%, 210px, 30vw)); }
+#dash.nav-on .dov-br { bottom: calc(78px + min(46%, 250px)); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 72px; }
 .navme { background: none; border: none; }
+.navmapin { position: absolute; transition: transform .6s linear; transform-origin: 50% 50%; }
 .navme svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); transition: transform .4s; }
 .navsheet .navq { display: flex; gap: 8px; margin: 6px 0 10px; }
 .navsheet .navq input { flex: 1; min-width: 0; font-size: 16px; }
@@ -745,6 +745,11 @@ input.tog:checked { background: var(--ok); } input.tog:checked::after { left: 21
 .navprev .navsum b { font-size: 24px; }
 .navcost, .navwalk { background: #2a2d33; border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 15px; line-height: 1.35; }
 .navcost small { color: #9aa3ad; }
+.navtoll, .navalt { background: #2a2d33; border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 15px; line-height: 1.4; }
+.navtoll small, .navalt small { color: #9aa3ad; }
+.navtolls { font-size: 13px; color: #c9d0d8; margin-top: 4px; }
+.navalt { border: 1px solid #3c4450; }
+.navbtns .navnotoll { background: #3a3f47; color: #fff; border: none; }
 .navwalk { background: #1f3a2a; }
 .navpk { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 6px 2px; }
 .navpk small { color: #9aa3ad; }
@@ -776,5 +781,47 @@ html.nav-on #itvLockBar span { display: none; }
 .naveta span { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #dash .navbtn { min-height: 34px; border-radius: 17px; padding: 0 12px; font-size: 14px; }
 .navmap { bottom: 50px; }
-#dash.nav-on .dov-br { bottom: calc(56px + min(32%, 210px, 30vw)); }
+#dash.nav-on .dov-br { bottom: calc(56px + min(46%, 250px)); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 50px; }
+
+/* ZBE (v74): la Voyager no tiene pegatina */
+.navzbe { background: #2a2d33; border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 15px; line-height: 1.4; }
+.navzbe.zbad { background: #4a1d20; border: 1px solid #e0262b; }
+.navzl { margin: 6px 0; }
+.navzl small { color: #9aa3ad; display: block; }
+.navzl.multa.bites, .navzl.cuidado.bites { color: #fff; }
+.navsheet .navzl { background: #2a2d33; border-radius: 10px; padding: 8px 10px; border-left: 4px solid #8a939c; }
+.navsheet .navzl.multa { border-left-color: #e0262b; }
+.navsheet .navzl.cuidado { border-left-color: #f08c00; }
+.navsheet .navzl.pronto { border-left-color: #2f8bff; }
+.navsheet .navzbe .navzl { background: none; padding: 0 0 0 8px; }
+.navzbebtn { float: right; margin-top: -40px; margin-right: 44px; background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
+.navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin-top: 6px; font-size: 15px; }
+/* v73: preguntas sobre viajes (Menos coche) */
+.fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+.fq > b { display: block; margin-bottom: 4px; }
+.fqi { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); } .fqi:first-of-type { border-top: 0; }
+.fqi small { display: block; color: #aab3c0; } .fqi span { display: block; }
+.fqi .btns { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; } .fqi .btns button { min-height: 38px; padding: 6px 12px; }
+/* v75: Coche y Viajes plegados como Colección (una línea por apartado con resumen; se abre al tocar) */
+#tab-coche .fold .sub { display: block; margin: 0; color: inherit; font-size: inherit; }
+#tab-coche .fold, #tab-viajes .fold { scroll-margin-top: 80px; }
+#tab-coche #summary { margin-bottom: 4px; }
+#tab-coche .icons.stat { margin: 6px 0 12px; }
+.fold-body .card { background: transparent; border: 0; padding: 0; margin: 0 0 14px; border-radius: 0; }
+.fold-body .card.report { background: var(--chip); padding: 12px; border-radius: 12px; }
+.fold-body h2 { margin: 16px 0 8px; }
+.fold-body > h2:first-child, .fold-body .sub > h2:first-child { margin-top: 0; }
+.fold-body .wide-btn { margin-bottom: 12px; }
+#frenoWeek > h2:first-child { display: none; }
+#frenoWeek .fcard { margin: 0; }
+.fold.alert > summary .fold-ic { background: #ff5a4a33; animation: vigblink 1s steps(2) infinite; }
+.fold.warn > summary .fold-t small { color: #ffb547; }
+.fold.bad > summary .fold-t small { color: #ff5a4a; }
+.fold2 { border-top: 1px solid var(--line); }
+.fold2 > summary { list-style: none; cursor: pointer; padding: 12px 2px; font-weight: 600; display: flex; align-items: center; gap: 8px; -webkit-tap-highlight-color: transparent; }
+.fold2 > summary::-webkit-details-marker { display: none; }
+.fold2 > summary::after { content: ''; margin-left: auto; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .2s; }
+.fold2[open] > summary::after { transform: rotate(-135deg); }
+.fold2[open] { padding-bottom: 6px; }
+h2.fold-h { margin-top: 8px; }
