@@ -1463,6 +1463,8 @@
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     // v50 calles: de cada tramo se queda la copia con más pasadas
     if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
+    // v76: calles que tú marcaste como de adoquín (o no): manda lo último que dijiste
+    if (data.roadSurf && (data.roadSurfT || 0) > (db.roadSurfT || 0)) { db.roadSurf = data.roadSurf; db.roadSurfT = data.roadSurfT; }
     // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
     db.album = byId(db.album, data.album).filter(x => !gone.has(x.id)).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-800);
     (data.album || []).forEach(x => { if (x.chk) { const m = db.album.find(y => y.id === x.id); if (m) m.chk = 1; } });   // v56: pegatinas ya comprobadas
