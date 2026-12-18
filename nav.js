@@ -274,7 +274,9 @@
       if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
     const left = N.R.total - (N.along || 0);
-    if (!N.arrivedT && N.along != null && (left < 30 || distM(g.lat, g.lon, N.to.lat, N.to.lon) < 35)) { N.arrivedT = NOW(); stat('llegada'); }
+    // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
+    const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
+    if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); }
     if (N.arrivedT && NOW() - N.arrivedT > 60000) stop();
     paint();
   }
@@ -546,7 +548,27 @@
   }
 
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
+  // v79: una dirección escrita a mano puede no existir en el mapa (p. ej. «Avenida Derechos Humanos 82»): el buscador
+  // la deja en cualquier punto de la calle y la app daba «Has llegado» unos 200 m antes. Si tus viajes suelen
+  // terminar cerca (≤ 400 m, al menos 2 veces), el destino pasa a ser el sitio donde aparcas de verdad.
+  function habitPoint(to) {
+    const d = D(); if (!d || !to || to.habit) return to;
+    const ends = [];
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2) continue;
+      const b = L[L.length - 1]; if (distM(b[0], b[1], to.lat, to.lon) <= 400) ends.push(b);
+    }
+    if (ends.length < 2) return to;
+    // el sitio con más finales de viaje a menos de 60 m (así uno raro no lo mueve)
+    let best = null, bn = 0;
+    for (const a of ends) { const n = ends.filter(b => distM(a[0], a[1], b[0], b[1]) <= 60).length; if (n > bn) { bn = n; best = a; } }
+    if (bn < 2) return to;
+    const near = ends.filter(b => distM(best[0], best[1], b[0], b[1]) <= 60), mid = k => near.map(b => b[k]).sort((u, v) => u - v)[near.length >> 1];
+    const lat = mid(0), lon = mid(1);
+    return distM(lat, lon, to.lat, to.lon) < 15 ? to : Object.assign({}, to, { lat, lon, habit: true });
+  }
   async function preview(to) {
+    to = habitPoint(to);
     sheet.hidden = false;
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3><div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
