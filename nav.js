@@ -294,12 +294,18 @@
   const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
-  let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0;
+  let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0, zoom = 16, wasHidden = true;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
     dash.classList.toggle('nav-on', on); document.documentElement.classList.toggle('nav-on', on);
-    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R || (view.clientHeight && view.clientHeight - ban.offsetHeight - 60 < 260);
+    ban.hidden = !on; bot.hidden = !on;
+    // v79: antes el mapa se escondía cada vez que el cartel crecía (carriles, «Luego…», ZBE) y volvía a salir al
+    // encogerse: en el iPhone aparecía y desaparecía a cada cruce. Ahora su tamaño depende solo del hueco del 3D
+    // (que no cambia en marcha): se encoge si hace falta y solo se quita si de verdad no cabe ni pequeño.
+    const vh = view.clientHeight || 0, mh = vh ? Math.max(0, Math.min(250, vh - 230)) : 250;
+    mapEl.hidden = !on || !mapOn || !N.R || mh < 130;
+    const mhp = mh + 'px'; if (!mapEl.hidden && mapEl.style.height !== mhp) { mapEl.style.height = mhp; dash.style.setProperty('--navmaph', mhp); }
     dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
@@ -342,7 +348,7 @@
     paintMap();
   }
   function paintMap() {
-    if (mapEl.hidden || typeof L === 'undefined') return;
+    if (mapEl.hidden || typeof L === 'undefined') { wasHidden = true; return; }
     const g = gpsNow();
     // Mapa con la dirección de la marcha hacia arriba: el mapa de dentro es un cuadrado del tamaño de la diagonal
     // y se gira al revés del rumbo; el recuadro de fuera (más alto que ancho) recorta lo que sobra.
@@ -353,10 +359,20 @@
       if (map) map.invalidateSize(false);
     }
     if (!map) {
-      map = L.map(mapIn, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
+      // sin animaciones de Leaflet (fundidos y zoom animado): dentro de un recuadro girado el iPhone las pinta mal
+      map = L.map(mapIn, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false,
+        fadeAnimation: false, zoomAnimation: false, markerZoomAnimation: false, inertia: false });
+      // servidor sin subdominios (lo que pide OpenStreetMap), teselas de reserva alrededor y reintento si una falla
+      // (con poca cobertura se quedaban huecos grises para siempre)
+      const tl = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, keepBuffer: 4, updateWhenIdle: false, updateWhenZooming: false });
+      tl.on('tileerror', e => {
+        const t = e.tile, n = (t._try || 0) + 1; if (n > 4) return; t._try = n;
+        setTimeout(() => { if (t.isConnected && e.coords) t.src = tl.getTileUrl(e.coords) + (tl.getTileUrl(e.coords).includes('?') ? '&' : '?') + 'r=' + n; }, 2500 * n);
+      });
+      tl.addTo(map);
+      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], zoom);
     }
+    if (wasHidden) { wasHidden = false; map.invalidateSize(false); map._lastPan = 0; }
     if (!line || line._r !== N.R) {
       if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R;
       // las ZBE que cruza la ruta: rojo si multa, naranja con cuidado, gris si no multa
@@ -384,8 +400,15 @@
       // giro del mapa por el camino corto (sin dar la vuelta entera al pasar de 359° a 0°)
       const want = -hd; rot += ((want - rot) % 360 + 540) % 360 - 180;
       const tf = `rotate(${rot.toFixed(1)}deg)`; if (mapIn.style.transform !== tf) mapIn.style.transform = tf;
-      const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
-      if (!map._lastPan || NOW() - map._lastPan > 1500) {
+      // zoom según la velocidad, con margen: antes, rodando a unos 40 km/h, saltaba de 15 a 16 y vuelta a cada momento,
+      // y cada salto borraba el mapa y lo volvía a pintar (el «parpadeo»)
+      const sp = g.speed || 0;
+      if (zoom === 16 && sp > 48) zoom = 15;
+      else if (zoom === 15 && sp > 78) zoom = 14;
+      else if (zoom === 15 && sp < 32) zoom = 16;
+      else if (zoom === 14 && sp < 62) zoom = 15;
+      const z = zoom;
+      if (!map._lastPan || NOW() - map._lastPan > 900 || map.getZoom() !== z) {
         // la Voyager abajo del recuadro, para ver más de lo que viene por delante
         const off = mapH * 0.22, r = hd * Math.PI / 180, pt = map.project([g.lat, g.lon], z);
         map.setView(map.unproject(L.point(pt.x + Math.sin(r) * off, pt.y - Math.cos(r) * off), z), z, { animate: false }); map._lastPan = NOW();

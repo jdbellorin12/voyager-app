@@ -781,8 +781,12 @@ html.nav-on #itvLockBar span { display: none; }
 .naveta span { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #dash .navbtn { min-height: 34px; border-radius: 17px; padding: 0 12px; font-size: 14px; }
 .navmap { bottom: 50px; }
-#dash.nav-on .dov-br { bottom: calc(56px + min(46%, 250px)); }
+#dash.nav-on .dov-br { bottom: calc(56px + var(--navmaph, min(46%, 250px))); }
 #dash.nav-on.nav-nomap .dov-br { bottom: 50px; }
+/* v79: el iPhone dejaba de pintar el mapa girado (o lo pintaba a trozos): el recuadro redondeado se recorta en su
+   propia capa y el mapa de dentro va en otra, así Safari/Bluefy no pierden las teselas al girar */
+.navmap { isolation: isolate; transform: translateZ(0); -webkit-transform: translateZ(0); -webkit-mask-image: -webkit-radial-gradient(white, black); }
+.navmapin { will-change: transform; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
 
 /* ZBE (v74): la Voyager no tiene pegatina */
 .navzbe { background: #2a2d33; border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 15px; line-height: 1.4; }
