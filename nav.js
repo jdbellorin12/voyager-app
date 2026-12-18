@@ -274,8 +274,13 @@
       if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
     const left = N.R.total - (N.along || 0);
-    if (!N.arrivedT && N.along != null && (left < 30 || distM(g.lat, g.lon, N.to.lat, N.to.lon) < 35)) { N.arrivedT = NOW(); stat('llegada'); }
-    if (N.arrivedT && NOW() - N.arrivedT > 60000) stop();
+    // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
+    const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
+    if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); }
+    // v79: «Has llegado» ya no corta la guía si sigues andando: si te alejas más de 80 m, vuelve a guiarte
+    // (antes, en la calle Bécquer, dejó de dar indicaciones antes de llegar). Se termina sola solo con la Voyager parada.
+    if (N.arrivedT && dTo > (N.to.approx ? 250 : 80) && (g.speed == null || g.speed > 5)) { N.arrivedT = 0; N.along = null; N.R = null; N.lastTry = 0; }
+    else if (N.arrivedT && NOW() - N.arrivedT > 60000 && (g.speed == null || g.speed < 3)) stop();
     paint();
   }
   window.addEventListener('voyager-gps', e => { try { onGps(e.detail); } catch {} });
@@ -294,17 +299,23 @@
   const VOY = '<svg viewBox="0 0 26 44" width="26" height="44"><rect x="3" y="2" width="20" height="40" rx="7" fill="#3a3f47" stroke="#fff" stroke-width="2"/>'
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
-  let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0;
+  let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0, zoom = 16, wasHidden = true;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
   function paint() {
     const on = !!N.to;
     dash.classList.toggle('nav-on', on); document.documentElement.classList.toggle('nav-on', on);
-    ban.hidden = !on; bot.hidden = !on; mapEl.hidden = !on || !mapOn || !N.R || (view.clientHeight && view.clientHeight - ban.offsetHeight - 60 < 260);
+    ban.hidden = !on; bot.hidden = !on;
+    // v79: antes el mapa se escondía cada vez que el cartel crecía (carriles, «Luego…», ZBE) y volvía a salir al
+    // encogerse: en el iPhone aparecía y desaparecía a cada cruce. Ahora su tamaño depende solo del hueco del 3D
+    // (que no cambia en marcha): se encoge si hace falta y solo se quita si de verdad no cabe ni pequeño.
+    const vh = view.clientHeight || 0, mh = vh ? Math.max(0, Math.min(250, vh - 230)) : 250;
+    mapEl.hidden = !on || !mapOn || !N.R || mh < 130;
+    const mhp = mh + 'px'; if (!mapEl.hidden && mapEl.style.height !== mhp) { mapEl.style.height = mhp; dash.style.setProperty('--navmaph', mhp); }
     dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
-    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}${N.to.approx ? ' · el número no está en el mapa: te he traído a la calle' : ''}</div></div></div>`
       + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
     else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
     else {
@@ -342,7 +353,7 @@
     paintMap();
   }
   function paintMap() {
-    if (mapEl.hidden || typeof L === 'undefined') return;
+    if (mapEl.hidden || typeof L === 'undefined') { wasHidden = true; return; }
     const g = gpsNow();
     // Mapa con la dirección de la marcha hacia arriba: el mapa de dentro es un cuadrado del tamaño de la diagonal
     // y se gira al revés del rumbo; el recuadro de fuera (más alto que ancho) recorta lo que sobra.
@@ -353,10 +364,20 @@
       if (map) map.invalidateSize(false);
     }
     if (!map) {
-      map = L.map(mapIn, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false });
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], 16);
+      // sin animaciones de Leaflet (fundidos y zoom animado): dentro de un recuadro girado el iPhone las pinta mal
+      map = L.map(mapIn, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false,
+        fadeAnimation: false, zoomAnimation: false, markerZoomAnimation: false, inertia: false });
+      // servidor sin subdominios (lo que pide OpenStreetMap), teselas de reserva alrededor y reintento si una falla
+      // (con poca cobertura se quedaban huecos grises para siempre)
+      const tl = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, keepBuffer: 4, updateWhenIdle: false, updateWhenZooming: false });
+      tl.on('tileerror', e => {
+        const t = e.tile, n = (t._try || 0) + 1; if (n > 4) return; t._try = n;
+        setTimeout(() => { if (t.isConnected && e.coords) t.src = tl.getTileUrl(e.coords) + (tl.getTileUrl(e.coords).includes('?') ? '&' : '?') + 'r=' + n; }, 2500 * n);
+      });
+      tl.addTo(map);
+      map.setView(g ? [g.lat, g.lon] : N.R.pts[0], zoom);
     }
+    if (wasHidden) { wasHidden = false; map.invalidateSize(false); map._lastPan = 0; }
     if (!line || line._r !== N.R) {
       if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R;
       // las ZBE que cruza la ruta: rojo si multa, naranja con cuidado, gris si no multa
@@ -384,8 +405,15 @@
       // giro del mapa por el camino corto (sin dar la vuelta entera al pasar de 359° a 0°)
       const want = -hd; rot += ((want - rot) % 360 + 540) % 360 - 180;
       const tf = `rotate(${rot.toFixed(1)}deg)`; if (mapIn.style.transform !== tf) mapIn.style.transform = tf;
-      const z = (g.speed || 0) > 70 ? 14 : (g.speed || 0) > 40 ? 15 : 16;
-      if (!map._lastPan || NOW() - map._lastPan > 1500) {
+      // zoom según la velocidad, con margen: antes, rodando a unos 40 km/h, saltaba de 15 a 16 y vuelta a cada momento,
+      // y cada salto borraba el mapa y lo volvía a pintar (el «parpadeo»)
+      const sp = g.speed || 0;
+      if (zoom === 16 && sp > 48) zoom = 15;
+      else if (zoom === 15 && sp > 78) zoom = 14;
+      else if (zoom === 15 && sp < 32) zoom = 16;
+      else if (zoom === 14 && sp < 62) zoom = 15;
+      const z = zoom;
+      if (!map._lastPan || NOW() - map._lastPan > 900 || map.getZoom() !== z) {
         // la Voyager abajo del recuadro, para ver más de lo que viene por delante
         const off = mapH * 0.22, r = hd * Math.PI / 180, pt = map.project([g.lat, g.lon], z);
         map.setView(map.unproject(L.point(pt.x + Math.sin(r) * off, pt.y - Math.cos(r) * off), z), z, { animate: false }); map._lastPan = NOW();
@@ -523,7 +551,28 @@
   }
 
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
+  // v79: una dirección escrita a mano puede no existir en el mapa (p. ej. «Avenida Derechos Humanos 82»): el buscador
+  // la deja en cualquier punto de la calle y la app daba «Has llegado» unos 200 m antes. Si tus viajes suelen
+  // terminar cerca (≤ 300 m, al menos 2 veces), el destino pasa a ser el sitio donde aparcas de verdad.
+  function habitPoint(to) {
+    // solo para tus destinos guardados: un sitio nuevo buscado nunca se cambia por otro donde sueles aparcar
+    const d = D(); if (!d || !to || to.habit || !to.saved) return to;
+    const ends = [];
+    for (const x of d.diary || []) {
+      const L = x.line; if (!L || L.length < 2) continue;
+      const b = L[L.length - 1]; if (distM(b[0], b[1], to.lat, to.lon) <= 300) ends.push(b);
+    }
+    if (ends.length < 2) return to;
+    // el sitio con más finales de viaje a menos de 60 m (así uno raro no lo mueve)
+    let best = null, bn = 0;
+    for (const a of ends) { const n = ends.filter(b => distM(a[0], a[1], b[0], b[1]) <= 60).length; if (n > bn) { bn = n; best = a; } }
+    if (bn < 2) return to;
+    const near = ends.filter(b => distM(best[0], best[1], b[0], b[1]) <= 60), mid = k => near.map(b => b[k]).sort((u, v) => u - v)[near.length >> 1];
+    const lat = mid(0), lon = mid(1);
+    return distM(lat, lon, to.lat, to.lon) < 15 ? to : Object.assign({}, to, { lat, lon, habit: true });
+  }
   async function preview(to) {
+    to = habitPoint(to);
     sheet.hidden = false;
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3><div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
@@ -617,11 +666,14 @@
       res.innerHTML = '<p class="hint">Buscando…</p>';
       try {
         const vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
-        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
+        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
         if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
-        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon }));
+        // si escribiste un número y el mapa no lo tiene, el sitio es la calle entera: se avisa en la lista y al llegar
+        const num = /\d/.test(q.replace(/\b\d{5}\b/g, ''));
+        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon,
+          approx: num && !(x.address && x.address.house_number) && /highway|road|street/.test((x.class || '') + ' ' + (x.addresstype || '')) }));
         if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
-        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}</span></button>`).join('');
+        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}${x.approx ? '<br><small>Sin ese número en el mapa: te llevo a la calle</small>' : ''}</span></button>`).join('');
         res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => preview(list[+b.dataset.s]));
       } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
     };
