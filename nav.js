@@ -277,7 +277,10 @@
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
     if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); }
-    if (N.arrivedT && NOW() - N.arrivedT > 60000) stop();
+    // v79: «Has llegado» ya no corta la guía si sigues andando: si te alejas más de 80 m, vuelve a guiarte
+    // (antes, en la calle Bécquer, dejó de dar indicaciones antes de llegar). Se termina sola solo con la Voyager parada.
+    if (N.arrivedT && dTo > (N.to.approx ? 250 : 80) && (g.speed == null || g.speed > 5)) { N.arrivedT = 0; N.along = null; N.R = null; N.lastTry = 0; }
+    else if (N.arrivedT && NOW() - N.arrivedT > 60000 && (g.speed == null || g.speed < 3)) stop();
     paint();
   }
   window.addEventListener('voyager-gps', e => { try { onGps(e.detail); } catch {} });
@@ -312,7 +315,7 @@
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
-    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}</div></div></div>`
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}${N.to.approx ? ' · el número no está en el mapa: te he traído a la calle' : ''}</div></div></div>`
       + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
     else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
     else {
@@ -550,13 +553,14 @@
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
   // v79: una dirección escrita a mano puede no existir en el mapa (p. ej. «Avenida Derechos Humanos 82»): el buscador
   // la deja en cualquier punto de la calle y la app daba «Has llegado» unos 200 m antes. Si tus viajes suelen
-  // terminar cerca (≤ 400 m, al menos 2 veces), el destino pasa a ser el sitio donde aparcas de verdad.
+  // terminar cerca (≤ 300 m, al menos 2 veces), el destino pasa a ser el sitio donde aparcas de verdad.
   function habitPoint(to) {
-    const d = D(); if (!d || !to || to.habit) return to;
+    // solo para tus destinos guardados: un sitio nuevo buscado nunca se cambia por otro donde sueles aparcar
+    const d = D(); if (!d || !to || to.habit || !to.saved) return to;
     const ends = [];
     for (const x of d.diary || []) {
       const L = x.line; if (!L || L.length < 2) continue;
-      const b = L[L.length - 1]; if (distM(b[0], b[1], to.lat, to.lon) <= 400) ends.push(b);
+      const b = L[L.length - 1]; if (distM(b[0], b[1], to.lat, to.lon) <= 300) ends.push(b);
     }
     if (ends.length < 2) return to;
     // el sitio con más finales de viaje a menos de 60 m (así uno raro no lo mueve)
@@ -662,11 +666,14 @@
       res.innerHTML = '<p class="hint">Buscando…</p>';
       try {
         const vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
-        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
+        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
         if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
-        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon }));
+        // si escribiste un número y el mapa no lo tiene, el sitio es la calle entera: se avisa en la lista y al llegar
+        const num = /\d/.test(q.replace(/\b\d{5}\b/g, ''));
+        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon,
+          approx: num && !(x.address && x.address.house_number) && /highway|road|street/.test((x.class || '') + ' ' + (x.addresstype || '')) }));
         if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
-        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}</span></button>`).join('');
+        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}${x.approx ? '<br><small>Sin ese número en el mapa: te llevo a la calle</small>' : ''}</span></button>`).join('');
         res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => preview(list[+b.dataset.s]));
       } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
     };
