@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="styles.css?v=79">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 79;
+window.APP_V = 80;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -264,6 +264,7 @@ window.APP_V = 79;
         <label>Km del cuadro <input type="number" name="km" inputmode="numeric" min="0"></label>
         <label data-for="repostaje">Litros <input type="number" name="liters" step="0.01" inputmode="decimal"></label>
         <label data-for="repostaje">Gasolinera <input name="station" placeholder="Carrefour, Alcampo…"></label>
+        <label data-for="repostaje" class="wide"><input type="checkbox" name="full" checked> He llenado el depósito (hasta que salta la manguera)</label>
         <label data-for="mantenimiento">Qué se ha hecho
           <select name="maintId" id="maintSelect"></select></label>
         <label>Importe (€) <input type="number" name="cost" step="0.01" inputmode="decimal"></label>

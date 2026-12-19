@@ -80,8 +80,9 @@
       note: bat.length ? `Parado ${rest ? num(rest.rest, 1) + ' V' : '—'} · en marcha ${run ? num(run.run, 1) + ' V' : '—'}` : 'Conecta el OBD antes de arrancar para medirla.' }));
 
     // 2. Consumo
-    const cons = weekly(trips.filter(t => t.fuelL && t.km >= 2).map(t => [t.start, t.fuelL / t.km * 100]));
-    cards.push(card({ icon: '⛽', title: 'Consumo', value: lastOf(cons) != null ? num(lastOf(cons), 1) : null, unit: 'L/100 km', series: cons, ch: change(cons), good: 'down', what: 'Tu consumo', note: 'Estimado con las revoluciones y el GPS.' }));
+    let cal = 1; try { cal = window.VoyagerApp.officialFuel().cal || 1; } catch {}
+    const cons = weekly(trips.filter(t => t.fuelL && t.km >= 2).map(t => [t.start, t.fuelL * cal / t.km * 100]));
+    cards.push(card({ icon: '⛽', title: 'Consumo', value: lastOf(cons) != null ? num(lastOf(cons), 1) : null, unit: 'L/100 km', series: cons, ch: change(cons), good: 'down', what: 'Tu consumo', note: 'Estimado viaje a viaje y ajustado a tus repostajes (consumo oficial en Coche).' }));
 
     // 3. Ralentí
     const idle = weekly(trips.filter(t => t.an && t.an.idleRpm).map(t => [t.start, t.an.idleRpm]));

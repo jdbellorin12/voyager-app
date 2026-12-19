@@ -160,7 +160,7 @@
     const temp = o.ok && live.coolant != null ? live.coolant : null;
     const bad = (d.dtcHistory || []).filter(h => h.last && Date.now() - new Date(h.last).getTime() < 30 * 86400000).length;
     const html = [
-      [ICON.fuel, K > 5 ? fmt1(L / K * 100) + ' L/100' : '— L/100'],
+      [ICON.fuel, (() => { const o = app.officialFuel ? app.officialFuel() : null; return o ? fmt1(o.l100) + ' L/100' : K > 5 ? fmt1(L / K * 100) + ' L/100' : '— L/100'; })()],
       [ICON.km, km != null ? Math.round(km).toLocaleString('es-ES') + ' km' : '— km'],
       [ICON.tyre, tyreTxt()],
       [bad ? ICON.bad : ICON.ok, bad ? `${bad} avería${bad > 1 ? 's' : ''}` : 'Sin averías'],
