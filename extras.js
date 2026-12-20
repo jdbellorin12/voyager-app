@@ -201,7 +201,7 @@
     box.innerHTML = `<b>⛽ ¿Has repostado en ${esc(a.name)}?</b>
       <div class="row"><input id="faL" type="text" inputmode="decimal" placeholder="Litros"><input id="faE" type="text" inputmode="decimal" placeholder="€">
       <button id="faOk" class="primary">Guardar</button><button id="faNo">No</button></div>
-      <label class="tiny"><input id="faFull" type="checkbox" checked> He llenado el depósito</label>`;
+      <label class="tiny"><input id="faFull" type="checkbox"> He llenado el depósito</label>`;
     document.body.appendChild(box);
     const close = () => { try { localStorage.removeItem(ASK); } catch {} box.remove(); };
     box.querySelector('#faNo').onclick = close;

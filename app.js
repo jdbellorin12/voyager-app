@@ -284,12 +284,18 @@
   function officialFuel() {
     // Antes de la v80 no se apuntaba si era lleno: el del 1/12/2026 (80 € en Alcampo) no lo fue (Jesús 20/12).
     const OLD_NOT_FULL = ['l1796134428110'];
-    const R = db.log.filter(l => l.type === 'repostaje' && l.km && l.liters && l.full !== false && !OLD_NOT_FULL.includes(l.id)).sort((a, b) => a.km - b.km);
+    // Entre dos repostajes llenos se suman TODOS los litros echados, también los de a medias (Jesús 20/12: no siempre puede llenar).
+    const isFull = l => l.km && l.liters && l.full !== false && !OLD_NOT_FULL.includes(l.id);
+    const ALL = db.log.filter(l => l.type === 'repostaje' && (l.liters > 0 || l.cost > 0))
+      .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.km || 0) - (b.km || 0));
+    const R = ALL.filter(isFull);
     const day = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
     let km = 0, l = 0, kmE = 0, lE = 0, from = null, to = null;
     for (let i = 1; i < R.length; i++) {
-      const a = R[i - 1], b = R[i], k = b.km - a.km; if (k < 50 || k > 1500) continue;
-      km += k; l += b.liters; from = from || a.date; to = b.date;
+      const a = R[i - 1], b = R[i], k = b.km - a.km; if (k < 50 || k > 3000) continue;
+      const pr = b.cost && b.liters ? b.cost / b.liters : a.cost && a.liters ? a.cost / a.liters : 1.6;
+      km += k; l += ALL.slice(ALL.indexOf(a) + 1, ALL.indexOf(b) + 1).reduce((s, x) => s + (x.liters > 0 ? x.liters : x.cost / pr), 0);
+      from = from || a.date; to = b.date;
       const tt = (db.trips || []).filter(t => t.start && t.fuelL != null && day(t.start) > a.date && day(t.start) <= b.date);
       const ke = tt.reduce((s, t) => s + (t.km || 0), 0);
       if (ke > 20) { kmE += k; lE += tt.reduce((s, t) => s + t.fuelL, 0) * k / ke; }
