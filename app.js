@@ -282,7 +282,9 @@
   // sumando todos los tramos de depósito lleno a depósito lleno. Es la misma cuenta que el panel «La Voyager en datos».
   // cal = cuánto hay que multiplicar los litros que estima la app en cada viaje para que cuadren con lo repostado.
   function officialFuel() {
-    const R = db.log.filter(l => l.type === 'repostaje' && l.km && l.liters && l.full !== false).sort((a, b) => a.km - b.km);
+    // Antes de la v80 no se apuntaba si era lleno: el del 1/12/2026 (80 € en Alcampo) no lo fue (Jesús 20/12).
+    const OLD_NOT_FULL = ['l1796134428110'];
+    const R = db.log.filter(l => l.type === 'repostaje' && l.km && l.liters && l.full !== false && !OLD_NOT_FULL.includes(l.id)).sort((a, b) => a.km - b.km);
     const day = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
     let km = 0, l = 0, kmE = 0, lE = 0, from = null, to = null;
     for (let i = 1; i < R.length; i++) {
