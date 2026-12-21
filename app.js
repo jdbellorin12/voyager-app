@@ -280,6 +280,33 @@
   // Se puede afinar con fuelFactor comparando con repostajes de lleno a lleno.
   const FUEL = { mass: 2215, crr: 0.011, cda: 1.0, rho: 1.2, eff: 0.30, jPerL: 36e6, idleLh: 0.9, idleRpm: 860 };
   const fuel = { lastT: null, lastV: null, lh: 0, push: null, lastPush: null };
+  // Consumo OFICIAL (Jesús 19/12: «cada vez me das un número diferente»): litros echados ÷ km del cuentakilómetros,
+  // sumando todos los tramos de depósito lleno a depósito lleno. Es la misma cuenta que el panel «La Voyager en datos».
+  // cal = cuánto hay que multiplicar los litros que estima la app en cada viaje para que cuadren con lo repostado.
+  function officialFuel() {
+    // Antes de la v80 no se apuntaba si era lleno: el del 1/12/2026 (80 € en Alcampo) no lo fue (Jesús 20/12).
+    const OLD_NOT_FULL = ['l1796134428110'];
+    // Entre dos repostajes llenos se suman TODOS los litros echados, también los de a medias (Jesús 20/12: no siempre puede llenar).
+    const isFull = l => l.km && l.liters && l.full !== false && !OLD_NOT_FULL.includes(l.id);
+    const ALL = db.log.filter(l => l.type === 'repostaje' && (l.liters > 0 || l.cost > 0))
+      .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.km || 0) - (b.km || 0));
+    const R = ALL.filter(isFull);
+    const day = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    let km = 0, l = 0, kmE = 0, lE = 0, from = null, to = null;
+    for (let i = 1; i < R.length; i++) {
+      const a = R[i - 1], b = R[i], k = b.km - a.km; if (k < 50 || k > 3000) continue;
+      const pr = b.cost && b.liters ? b.cost / b.liters : a.cost && a.liters ? a.cost / a.liters : 1.6;
+      km += k; l += ALL.slice(ALL.indexOf(a) + 1, ALL.indexOf(b) + 1).reduce((s, x) => s + (x.liters > 0 ? x.liters : x.cost / pr), 0);
+      from = from || a.date; to = b.date;
+      const tt = (db.trips || []).filter(t => t.start && t.fuelL != null && day(t.start) > a.date && day(t.start) <= b.date);
+      const ke = tt.reduce((s, t) => s + (t.km || 0), 0);
+      if (ke > 20) { kmE += k; lE += tt.reduce((s, t) => s + t.fuelL, 0) * k / ke; }
+    }
+    const ref = (db.car.fuelRef && db.car.fuelRef.l100) || 8.5;
+    if (!km) return { l100: ref, real: false, cal: 1 };
+    const cal = lE > 0 ? (l * kmE / km) / lE : 1;
+    return { l100: l / km * 100, real: true, km, from, to, cal: cal > 0.5 && cal < 1.6 ? cal : 1 };
+  }
   function fuelPrice() {
     if (db.car.fuelPrice) return { p: db.car.fuelPrice, src: 'tu precio' };
     const r = db.log.filter(l => l.type === 'repostaje' && l.liters > 0 && l.cost > 0).sort((a, b) => (b.date > a.date ? 1 : -1))[0];
@@ -1385,7 +1412,7 @@
     e.preventDefault();
     const f = Object.fromEntries(new FormData(form));
     const entry = { id: 'l' + Date.now(), type: f.type, date: f.date, km: f.km ? +f.km : null, cost: f.cost ? +f.cost : null, notes: f.notes || '' };
-    if (f.type === 'repostaje') { entry.liters = f.liters ? +f.liters : null; entry.station = f.station || ''; }
+    if (f.type === 'repostaje') { entry.liters = f.liters ? +f.liters : null; entry.station = f.station || ''; entry.full = !!f.full; }
     if (f.type === 'mantenimiento') {
       const m = db.maint.find(x => x.id === f.maintId);
       entry.maintId = f.maintId; entry.notes = (m ? m.name : '') + (f.notes ? ' · ' + f.notes : '');
@@ -1395,12 +1422,7 @@
     form.reset(); form.date.value = today(); syncForm();
     render();
   });
-  function consumption() {
-    const r = db.log.filter(e => e.type === 'repostaje' && e.km && e.liters).sort((a, b) => a.km - b.km);
-    if (r.length < 2) return null;
-    const km = r[r.length - 1].km - r[0].km, l = r.slice(1).reduce((s, e) => s + e.liters, 0);
-    return km > 0 ? l / km * 100 : null;
-  }
+  function consumption() { const o = officialFuel(); return o.real ? o.l100 : null; }
   function renderLibro() {
     $('#maint').innerHTML = `<table>${db.maint.map(m => {
       const s = maintStatus(m);
@@ -1410,7 +1432,7 @@
     const rows = [...db.log].sort((a, b) => a.date < b.date ? 1 : -1);
     const cons = consumption();
     const fuelCost = db.log.filter(e => e.type === 'repostaje' && e.cost).reduce((s, e) => s + e.cost, 0);
-    $('#log').innerHTML = (cons ? `<p><b>Consumo medio:</b> ${cons.toFixed(1).replace('.', ',')} L/100 km · gastado en gasoil: ${fmtEur(fuelCost)}</p>` : '<p class="hint">Apunta dos repostajes con los km para ver el consumo medio.</p>')
+    $('#log').innerHTML = (cons ? `<p><b>Consumo oficial:</b> ${cons.toFixed(1).replace('.', ',')} L/100 km (de depósito lleno a depósito lleno) · gastado en gasoil: ${fmtEur(fuelCost)}</p>` : '<p class="hint">Apunta dos repostajes seguidos llenando el depósito, con los km del cuadro, para ver el consumo oficial.</p>')
       + `<table><tr><th>Fecha</th><th>Qué</th><th class="num">Km</th><th class="num">€</th><th></th></tr>${rows.map(e => `
       <tr><td>${fmtDate(e.date)}</td><td><b>${TYPE_LABEL[e.type] || e.type}</b>${e.liters ? ` · ${String(e.liters).replace('.', ',')} L` : ''}${e.station ? ' · ' + esc(e.station) : ''}<div class="hint">${esc(e.notes)}</div></td>
       <td class="num">${e.km ? Math.round(e.km).toLocaleString('es-ES') : ''}</td><td class="num">${fmtEur(e.cost)}</td>
@@ -1786,7 +1808,7 @@
   })();
   // La app se abre siempre en «Conducir» (el salpicadero). El resto, en la barra de abajo.
   try { showSub(localStorage.getItem('voyager.sub') || 'panel'); } catch { showSub('panel'); }
-  window.VoyagerApp = { showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
+  window.VoyagerApp = { officialFuel: () => officialFuel(), showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
     obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
     live: () => live, trip: () => trip, stopTrip: () => stopTrip(), tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
   showTab('conducir');

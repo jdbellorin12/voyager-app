@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=81">
+<link rel="stylesheet" href="styles.css?v=82">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 81;
+window.APP_V = 82;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -265,6 +265,7 @@ window.APP_V = 81;
         <label>Km del cuadro <input type="number" name="km" inputmode="numeric" min="0"></label>
         <label data-for="repostaje">Litros <input type="number" name="liters" step="0.01" inputmode="decimal"></label>
         <label data-for="repostaje">Gasolinera <input name="station" placeholder="Carrefour, Alcampo…"></label>
+        <label data-for="repostaje" class="wide"><input type="checkbox" name="full"> He llenado el depósito (márcalo solo si saltó la manguera; los de a medias también cuentan)</label>
         <label data-for="mantenimiento">Qué se ha hecho
           <select name="maintId" id="maintSelect"></select></label>
         <label>Importe (€) <input type="number" name="cost" step="0.01" inputmode="decimal"></label>

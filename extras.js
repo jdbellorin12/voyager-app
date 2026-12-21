@@ -200,7 +200,8 @@
     box = document.createElement('div'); box.id = 'fuelAsk'; box.className = 'fuel-ask';
     box.innerHTML = `<b>⛽ ¿Has repostado en ${esc(a.name)}?</b>
       <div class="row"><input id="faL" type="text" inputmode="decimal" placeholder="Litros"><input id="faE" type="text" inputmode="decimal" placeholder="€">
-      <button id="faOk" class="primary">Guardar</button><button id="faNo">No</button></div>`;
+      <button id="faOk" class="primary">Guardar</button><button id="faNo">No</button></div>
+      <label class="tiny"><input id="faFull" type="checkbox"> He llenado el depósito</label>`;
     document.body.appendChild(box);
     const close = () => { try { localStorage.removeItem(ASK); } catch {} box.remove(); };
     box.querySelector('#faNo').onclick = close;
@@ -209,7 +210,7 @@
       if (!(L > 0) && !(E > 0)) return;
       const d = db(); if (!d) return;
       const km = DB().km();
-      d.log.push({ id: 'l' + NOW(), type: 'repostaje', date: DB().today(), km: km ? Math.round(km) : null, liters: L > 0 ? L : null, cost: E > 0 ? E : null,
+      d.log.push({ id: 'l' + NOW(), type: 'repostaje', date: DB().today(), km: km ? Math.round(km) : null, liters: L > 0 ? L : null, cost: E > 0 ? E : null, full: box.querySelector('#faFull').checked,
         station: a.name, notes: 'Apuntado al salir de la gasolinera (km aproximados)' });
       save(); close(); DB().render();
     };

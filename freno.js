@@ -39,7 +39,8 @@
     const x = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
   // Coste del coche que de verdad te ahorras al no cogerlo: gasoil de un viaje corto (~10 L/100) + desgaste.
   // El seguro y los impuestos se pagan igual, así que no cuentan.
-  const perKm = () => { let p = 1.5; try { p = APP().fuelPrice().p || p; } catch {} return p * 0.10 + 0.07; };
+  const offL = () => { try { return APP().officialFuel().l100 || 8.5; } catch { return 8.5; } };
+  const perKm = () => { let p = 1.5; try { p = APP().fuelPrice().p || p; } catch {} return p * offL() / 100 + 0.07; };
 
   // ---------------------------------------------------------------- Rutinas
   const inWindow = (r, t) => { const d = new Date(t).getDay(); if (r.days && !r.days.includes(d)) return false;
@@ -266,7 +267,7 @@
     if (h < COLD_H) return null;
     return { h: Math.round(h), temp: w && w.temp != null ? Math.round(w.temp) : null };
   }
-  const coldHtml = c => !c ? '' : `<div class="fcold">❄️ <b>Motor frío${c.h < 24 ? ' (parado ' + c.h + ' h)' : ''} y viaje corto.</b> Es cuando más gasta, casi la mitad más (unos 12 L/100 en vez de 8,5), y cuando más ensucia el motor.${c.temp != null && c.temp <= 8 ? ' Y hoy hace ' + c.temp + ' °C.' : ''}</div>`;
+  const coldHtml = c => !c ? '' : `<div class="fcold">❄️ <b>Motor frío${c.h < 24 ? ' (parado ' + c.h + ' h)' : ''} y viaje corto.</b> Es cuando más gasta (bastante más que tu consumo oficial de ${String((Math.round(offL() * 10) / 10)).replace('.', ',')} L/100) y cuando más ensucia el motor.${c.temp != null && c.temp <= 8 ? ' Y hoy hace ' + c.temp + ' °C.' : ''}</div>`;
 
   // Lo que te ha costado un viaje (el gasoil y lo que se lleva el coche por cada km), para verlo al aparcar
   const tripEur = x => x ? (x.eur != null ? x.eur : (x.km || 0) * perKm()) : 0;
