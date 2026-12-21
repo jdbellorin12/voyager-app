@@ -99,7 +99,9 @@
   }
   function showTab(t, opts = {}) {
     if (SUBS.includes(t)) { showSub(t, true); t = 'coche'; }
-    if (!['conducir', 'viajes', 'coleccion', 'coche'].includes(t)) t = 'conducir';
+    // v81 (Jesús 21/12): la app es solo para conducir y navegar; Viajes y Colección pasan al panel «La Voyager en datos».
+    // Coche se queda como menú pequeño (averías por OBD, ruedas y apuntar repostaje o taller).
+    if (!['conducir', 'coche'].includes(t)) t = 'conducir';
     const was = curTab; curTab = t;
     $$('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
     $$('main > .tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + t));

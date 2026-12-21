@@ -271,6 +271,7 @@
   // Lo que te ha costado un viaje (el gasoil y lo que se lleva el coche por cada km), para verlo al aparcar
   const tripEur = x => x ? (x.eur != null ? x.eur : (x.km || 0) * perKm()) : 0;
   function costToast(id) {
+    if (!ASK_IN_APP) return;
     const f = F(), x = ((db() || {}).diary || []).find(y => y.id === id); if (!f || !x) return;
     const ws = weekStart(x.start), L = weekTrips(ws).filter(y => !justified(y.why)), q = f.cfg.quota;
     const sum = L.reduce((a, y) => a + tripEur(y), 0);
@@ -301,8 +302,11 @@
     if (speed() > 8) { cur.late = true; return; }       // ya vas conduciendo: te pregunto al llegar
     ask();
   }
+  // v81 (Jesús 21/12): la app ya no pregunta «¿para qué sales?» ni enseña el precio al aparcar: lo pregunta el panel
+  // «La Voyager en datos» al abrirlo. Aquí solo se marcan solas las rutinas, la lluvia, el taller, etc.
+  const ASK_IN_APP = false;
   function ask(late) {
-    const f = F(); if (!cur || !f) return;
+    const f = F(); if (!cur || !f || !ASK_IN_APP) return;
     const L = libres(), q = f.cfg.quota, d = new Date(cur.t);
     const asks = askRoutines(cur.t);
     const opt = (k, ic, t, s) => `<button class="fopt" data-w="${k}"><span class="i">${ic}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></button>`;

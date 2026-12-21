@@ -829,3 +829,8 @@ html.nav-on #itvLockBar span { display: none; }
 .fold2[open] > summary::after { transform: rotate(-135deg); }
 .fold2[open] { padding-bottom: 6px; }
 h2.fold-h { margin-top: 8px; }
+
+/* v81: la app solo conduce y navega; en Coche queda un menú pequeño (averías, ruedas, apuntar). Lo demás va al panel. */
+#tab-coche > .car3d-card, #carIcons, #parkCard, #summary, #tab-viajes, #tab-coleccion,
+#tab-coche details.fold:not([data-fold="dtc"]):not([data-fold="ruedas"]):not([data-fold="libro"]) { display: none !important; }
+.solo-note { margin: 4px 2px 12px; }
