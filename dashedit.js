@@ -6,7 +6,7 @@
   const dash = $('#dash'), main = dash && dash.querySelector('.dmain'), pages = $('#dPages'), grid = dash && dash.querySelector('.dgrid');
   const speed = $('#dSpeed'), box = $('#dEdit');
   if (!dash || !main || !grid || !box || !window.VoyagerDB) return;
-  const TOP = ['dashSaw', 'dashMark', 'dashNight', 'dashMic', 'dashObd', 'dGps'];   // lo que se puede quitar de la barra de arriba
+  const TOP = ['dashMark', 'dashMic', 'dashObd', 'dGps'];   // lo que se puede quitar de la barra de arriba
   const tiles = () => [...grid.querySelectorAll('.dstat[data-k]')];
   const DEFAULT_ORDER = tiles().map(t => t.dataset.k);
   const kind = () => Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
@@ -78,7 +78,8 @@
     const el = $('#dMark'); if (!el) return;
     el.textContent = '✏️ ' + msg; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 5000);
   }
-  $('#dashEdit').addEventListener('click', () => editing ? endEdit(true) : startEdit());
+  // v84: Jesús quitó el lápiz de Conducir. Lo que ya estaba ajustado se sigue aplicando; para volver a abrirlo: VoyagerDashEdit()
+  window.VoyagerDashEdit = () => editing ? endEdit(true) : startEdit();
   $('#deDone').addEventListener('click', () => endEdit(true));
   $('#deCancel').addEventListener('click', () => endEdit(false));
   $('#deReset').addEventListener('click', () => {

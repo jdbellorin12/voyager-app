@@ -285,7 +285,7 @@ function claveEscena() {
   const k = Road.kind, set = Road.env.setting || 'campo', land = Road.env.land;
   if (k === 'rotonda') { if (Sitio.roD == null) { Sitio.roD = Date.now() - (MapPts.mini || 0) < 8000 ? 0 : roSize(); Sitio.ro = roundaboutScene(set, Sitio.roD); } return Sitio.ro; }
   Sitio.ro = null; Sitio.roD = null;
-  if (Sitio.muro && /^(casco|calle|avenida)$/.test(k)) return k === 'casco' ? 'muralla' : 'muralla_as';
+  if (Sitio.muro && /^(casco|calle|avenida)$/.test(k)) return (k === 'casco' ? 'muralla' : 'muralla_as') + (Sitio.muro === 'der' ? '_der' : '');
   if (k === 'casco') return set === 'ciudad' ? 'casco' : set === 'pueblo' || set === 'campo' ? 'pueblo' : 'casco';
   if (set === 'poligono' && /^(calle|carretera)$/.test(k)) return 'poligono';
   return land && set === 'campo' && /^(carretera|autovia|tierra)$/.test(k) ? k + '@' + land : k;
@@ -320,7 +320,9 @@ function urbano(g) {
 // En cada posición: muralla al lado (dos veces seguidas) y estado del asfalto de este tramo (calles.js)
 function entorno(g) {
   const T = window.VoyagerTurn, st = T && T.street && (!T.mapReady || T.mapReady()) ? T.street(g) : null;
-  const m = nearWall(g.lat, g.lon, st && st.bear != null ? st.bear : g.heading); if (m === Sitio.muro) Sitio.mc = 0; else if (++Sitio.mc >= 2) { Sitio.muro = m; Sitio.mc = 0; }
+  // el rumbo de la calle es más firme que el del GPS, pero el sentido lo pone hacia dónde vas (decide el lado de la muralla)
+  let b = st && st.bear != null ? st.bear : g.heading; if (b != null && g.heading != null && Math.cos((b - g.heading) * Math.PI / 180) < 0) b = (b + 180) % 360;
+  const m = nearWall(g.lat, g.lon, b); if (m === Sitio.muro) Sitio.mc = 0; else { if (m !== Sitio.mm) { Sitio.mm = m; Sitio.mc = 0; } if (++Sitio.mc >= 2) { Sitio.muro = m; Sitio.mc = 0; } }
   const R = window.VoyagerRoads, w = R && R.wear ? R.wear(g.lat, g.lon, st && st.d < 15 ? st.name : '', st && st.tags) : 0;
   if (w === Sitio.firme) Sitio.fn = 0; else { if (w !== Sitio.fc) { Sitio.fc = w; Sitio.fn = 0; } if (++Sitio.fn >= (w > Sitio.firme ? 2 : 4)) { Sitio.firme = w; Sitio.fn = 0; views.forEach(v => v.firme.set(w)); } }
   escenaAhora();

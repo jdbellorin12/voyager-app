@@ -154,15 +154,16 @@ export function interpret(els, lat, lon, extra = {}) {
 
 // ---------------------------------------------------------------- Muralla
 // La muralla de Ávila (OpenStreetMap, simplificada a 9 m). Solo cuenta si va al lado de la calle: a menos de 40 m y en
-// la misma dirección, así una calle que solo cruza una puerta no saca la muralla.
+// la misma dirección, así una calle que solo cruza una puerta no saca la muralla. Devuelve de qué lado queda según hacia
+// dónde vas: 'izq', 'der' o false.
 const MURALLA = [[40.65553,-4.69695],[40.65448,-4.69739],[40.65395,-4.69737],[40.6548,-4.7025],[40.65575,-4.70569],[40.65573,-4.70629],[40.65624,-4.70747],[40.657,-4.70741],[40.65882,-4.70658],[40.6585,-4.70361],[40.65872,-4.70247],[40.65856,-4.70212],[40.6586,-4.70148],[40.65829,-4.69981],[40.65817,-4.69731],[40.65702,-4.69717],[40.65665,-4.69676],[40.65604,-4.69686],[40.65553,-4.69695]];
 export function nearWall(lat, lon, bear) {
   if (bear == null || Math.abs(lat - 40.6564) > 0.004 || Math.abs(lon + 4.7022) > 0.007) return false;
-  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, h = bear * Math.PI / 180; let min = 40, lado = false;
   for (let i = 0; i + 1 < MURALLA.length; i++) {
     const a = MURALLA[i], b = MURALLA[i + 1], bx = (b[1] - a[1]) * kx, by = (b[0] - a[0]) * ky, px = (lon - a[1]) * kx, py = (lat - a[0]) * ky, L = bx * bx + by * by;
-    const t = Math.max(0, Math.min(1, (px * bx + py * by) / L)); if (Math.hypot(px - t * bx, py - t * by) > 40) continue;
-    const d = Math.abs(((bear - Math.atan2(bx, by) * 180 / Math.PI) % 180 + 270) % 180 - 90); if (d < 32) return true;
+    const t = Math.max(0, Math.min(1, (px * bx + py * by) / L)), wx = t * bx - px, wy = t * by - py, w = Math.hypot(wx, wy); if (w > min) continue;
+    const d = Math.abs(((bear - Math.atan2(bx, by) * 180 / Math.PI) % 180 + 270) % 180 - 90); if (d < 32) { min = w; lado = wx * Math.cos(h) - wy * Math.sin(h) > 0 ? 'der' : 'izq'; }
   }
-  return false;
+  return lado;
 }

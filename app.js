@@ -816,7 +816,7 @@
     $('#dash').hidden = false; document.body.classList.add('dash-on');
     keepAwake(); startGps();
     if (!trip) startTrip(true);   // al abrir el salpicadero el recorrido empieza solo
-    renderDash(); applyNight();
+    renderDash();
     // v55: ya no se enciende el micrófono solo al abrir (pedía permiso sin avisar): lo hace INICIALIZAR.
     // Si ya tenía permiso de antes en esta apertura (volver de Datos), se reanuda sin preguntar.
     const T = window.VoyagerTurn; if (T && T.earWanted() && earGranted) T.earStart().then(renderDash);
@@ -828,7 +828,6 @@
     if (!trip) stopGps();
     if (window.VoyagerTurn) { if (window.VoyagerTurn.ear().on) earGranted = true; window.VoyagerTurn.earStop(); }
     window.dispatchEvent(new Event('voyager-dash-close'));
-    applyNight();
   }
   // ---------- Momentos para la dashcam (frenazos fuertes, baches y marcas a mano) ----------
   const MARK = { frenazo: 'Frenazo fuerte', bache: 'Bache', manual: 'Marcado a mano', averia: 'Avería o chivato' };
@@ -934,10 +933,6 @@
   if ('IntersectionObserver' in window) new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !diaryVisible) { diaryVisible = true; drawDiaryMap(); } }).observe($('#diaryMap'));
   else diaryVisible = true;
 
-  // ---------- Modo noche (pantalla oscura y roja para no deslumbrar) ----------
-  const NIGHT_KEY = 'voyager.night';   // auto (de noche y solo en el coche) · on · off
-  let nightPref = 'auto'; try { nightPref = localStorage.getItem(NIGHT_KEY) || 'auto'; } catch {}
-  let lastSunPos = null; try { lastSunPos = JSON.parse(localStorage.getItem('voyager.sunPos')); } catch {}
   // Altura del sol en grados (cálculo astronómico sencillo, sin internet)
   function sunAlt(lat, lon, t) {
     const r = Math.PI / 180, d = t / 86400000 - 10957.5;
@@ -947,27 +942,7 @@
     const gmst = (18.697374558 + 24.06570982441908 * d) % 24, H = (gmst * 15 + lon) * r - ra;
     return Math.asin(Math.sin(lat * r) * Math.sin(dec) + Math.cos(lat * r) * Math.cos(dec) * Math.cos(H)) / r;
   }
-  function nightNow() {
-    if (nightPref === 'on') return true;
-    if (nightPref === 'off') return false;
-    if ($('#dash').hidden && !trip) return false;
-    const p = gps || lastSunPos || { lat: 40.656, lon: -4.7 };
-    return sunAlt(p.lat, p.lon, Date.now()) < -3;
-  }
-  function applyNight() {
-    if (gps && (!lastSunPos || Math.abs(gps.lat - lastSunPos.lat) + Math.abs(gps.lon - lastSunPos.lon) > 0.5)) {
-      lastSunPos = { lat: Math.round(gps.lat * 10) / 10, lon: Math.round(gps.lon * 10) / 10 }; try { localStorage.setItem('voyager.sunPos', JSON.stringify(lastSunPos)); } catch {}
-    }
-    const on = nightNow();
-    document.documentElement.classList.toggle('night', on);
-    const b = $('#dashNight'); if (b) { b.textContent = { auto: '🌙 A', on: '🌙', off: '☀️' }[nightPref]; b.title = { auto: 'Modo noche automático', on: 'Modo noche siempre', off: 'Modo noche apagado' }[nightPref]; }
-    const s = $('#nightSel'); if (s && s.value !== nightPref) s.value = nightPref;
-  }
-  const setNight = v => { nightPref = v; try { localStorage.setItem(NIGHT_KEY, v); } catch {} applyNight(); };
-  $('#dashNight').addEventListener('click', () => setNight({ auto: 'on', on: 'off', off: 'auto' }[nightPref]));
-  $('#nightSel').addEventListener('change', e => setNight(e.target.value));
   $('#dashMark').addEventListener('click', () => trip ? addMark('manual') : alert('Empieza un recorrido para poder marcar momentos.'));
-  setInterval(applyNight, 30000);
   window.VoyagerSun = { sunAlt };
 
   // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
@@ -1412,7 +1387,6 @@
     db.dtcEvents = (db.dtcEvents || []).filter(x => x.id !== id); markDeleted(id); save(); renderVig();
   });
   $('#vigSaw').addEventListener('click', sawLight);
-  $('#dashSaw').addEventListener('click', sawLight);
   setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
 
 

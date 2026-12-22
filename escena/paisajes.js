@@ -1,7 +1,7 @@
 // Variantes de los escenarios: los cultivos y el agua que hay a los lados, la calle de polígono y la calle de
 // asfalto junto a la muralla. Se piden con la clave «escenario@paisaje», por ejemplo «carretera@olivar».
 import { LEN, rng, canvasTex } from './comun.js?v=84';
-import { ESC, suelo, asfalto, GRIS, raya, aceras, farola, aparca, camion } from './escenarios.js?v=84';
+import { ESC, suelo, asfalto, GRIS, raya, aceras, farola, aparca, camion, junto } from './escenarios.js?v=84';
 
 const PAIS = {
   cereal: E => ({ veg: [4, 3, 0, 0, 8, 1700] }),
@@ -24,6 +24,8 @@ ESC.poligono = { n: 'Polígono', v: 40, bend: 0.2, urb: 1, T: { l: -14, r: 12, f
     const P = []; for (let z = -4; z > -LEN; z -= 6.4) if (R() < 0.5) P.push([5, z]); aparca(o, P); } };
 
 ESC.muralla_as = { ...ESC.muralla, v: 32, via: { x0: -1.6, x1: 5.0, asf: 1, tex: suelo(-1.6, 5.0, 20, { base: asfalto(GRIS, [1, 2.7], -1.6), marks: g => { raya(g, -1.1, 0, 20); raya(g, 4.45, 0, 20); } }) } };
+// Las mismas dos calles con la muralla a la derecha
+for (const k of ['muralla', 'muralla_as']) ESC[k + '_der'] = { ...ESC[k], base: k, T: { ...ESC[k].T, l: -4.6, r: 13.4 }, build: junto(1) };
 
 // Devuelve el escenario de una clave, y prepara la variante la primera vez que se pide
 export function escena(k) {
