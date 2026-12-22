@@ -1,7 +1,7 @@
 // Los escenarios de la app: carretera, autovía, calle, avenida, casco histórico, puerto… Todo se dibuja aquí, sin fotos.
 // Medidas en metros. La Voyager va siempre en x = 1,85 y el mundo se mueve hacia ella en trozos de LEN metros.
 import * as THREE from 'three';
-import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG } from './comun.js?v=86';
+import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG } from './comun.js?v=87';
 
 const ss = THREE.MathUtils.smoothstep, TAU = Math.PI * 2;
 
@@ -298,4 +298,4 @@ Object.assign(ESC, {
 });
 // Cómo queda aparcada en cada escenario; los que no tienen sitios para aparcar se quedan como están
 export const aparcada = k => /^(avenida|parking|garaje)$/.test(k) ? k + '_ap' : k === 'tunel' ? 'garaje_ap' : /^(calle|poligono|rotonda)/.test(k) ? 'calle_ap' : k;
-export { junto, Obra, coches, camion, PINT, asfalto, suelo, GRIS, raya, aceras, farola, aparca, hilera, redonda, letrero };
+export { adoquin, coches, junto, Obra, camion, PINT, asfalto, suelo, GRIS, raya, aceras, farola, aparca, hilera, redonda, letrero };
