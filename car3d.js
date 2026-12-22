@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Mundo } from './escena/mundo.js?v=86';
-import { TXT, aparcada } from './escena/escenarios.js?v=86';
-import { visto, funde, quita } from './escena/cosas.js?v=86';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=86';
+import { Ciudad } from './escena/ciudad.js?v=87';
+import { TXT, aparcada } from './escena/escenarios.js?v=87';
+import { visto, funde, quita } from './escena/cosas.js?v=87';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=87';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -295,9 +295,13 @@ function roSize() {   // metros de lado a lado de la rotonda en la que entras (o
   const q = T.ahead && lastFixFull ? T.ahead(lastFixFull, 45).find(p => p.k === 'rotonda' && p.way) : null, r = T.roundabout(q && q.lat != null ? q.lat : g.lat, q && q.lon != null ? q.lon : g.lon);
   return r ? r.d : null;
 }
+const FUERA = /^(tunel|garaje|parking|gasolinera|descanso)/;
 function escenaAhora() {
   if (Ap.on) return;   // aparcada: no cambia nada hasta que se mueva de verdad
-  const k = claveEscena(), now = Date.now(); if (k === Sitio.clave) return;
+  let k = claveEscena(); const now = Date.now(), v0 = views[0];
+  // v86: en Ávila, la calle de verdad; en túneles, garajes y sitios de aparcar siguen los paisajes de siempre
+  if (v0 && v0.ruta && !FUERA.test(Road.kind) && (Sitio.clave === 'ciudad' ? v0.ruta.vale() : v0.ciudadLista())) k = 'ciudad';
+  if (k === Sitio.clave) return;
   // sin parpadeos: un escenario dura al menos 4 s, salvo que llegues a una rotonda o a un túnel
   if (now - (Sitio.t || 0) < 4000 && !/^(rotonda|tunel)/.test(k)) return;
   Sitio.clave = k; Sitio.t = now;
@@ -512,18 +516,34 @@ let lastFixFull = null;
 // ---------------------------------------------------------------- Aparcada (v85)
 // Al abrir la app la Voyager está quieta donde se dejó, con las luces apagadas, y el error del GPS no la mueve.
 // Las luces se encienden cuando arranca el motor (revoluciones por OBD). Vuelve a la carretera cuando se mueve de verdad:
-// con el motor en marcha, a 7 km/h dos veces seguidas; sin OBD, a 8 km/h tres veces y tras alejarse del sitio (así no
+// con el motor en marcha, a 7 km/h dos veces; sin OBD, a 8 km/h dos veces y tras alejarse del sitio (así no
 // cuenta ir andando hacia ella).
 const AP_KEY = 'voyager.aparcada';
 const Ap = { on: true, motor: false, bajas: 0, rpmT: 0, sale: 0, n: 0, stillT: 0, ini: null, savedT: 0, rec: null, t0: Date.now() };
 try { Ap.rec = JSON.parse(localStorage.getItem(AP_KEY)); } catch {}
 function apEscena() {   // el sitio guardado; si no hay, o ahora está en otra parte, lo que diga el mapa
-  const p = lastFixFull, r = Ap.rec; if (r && !(p && p.acc < 50 && distM(r, p) > 300)) return aparcada(r.clave);
-  return aparcada(claveEscena());
+  const p = lastFixFull, r = Ap.rec && !(p && p.acc < 50 && distM(Ap.rec, p) > 300) ? Ap.rec : null, k = r ? r.clave : claveEscena();
+  const v = views[0], q = r || p; if (v && v.ruta && Ap.on && q && !FUERA.test(k)) {   // en Ávila, en su calle de verdad
+    let cara = Rev.face; if (cara == null) try { const f = JSON.parse(localStorage.getItem(FACE_KEY)); if (f && distM(f, q) < 60) cara = f.face; } catch {}
+    const [x, y] = v.ruta.xy(q.lat, q.lon); if (v.pide(x, y) && (Ap.en === q || v.ruta.aparca(q.lat, q.lon, cara))) { Ap.en = q; return 'ciudad'; }
+  }
+  return aparcada(k);
 }
+// al abrir: en cuanto está el trozo de ciudad donde se quedó, se cambia a su calle
+function apCiudad(v, n = 0) { if (!Ap.on || Sitio.clave === 'ciudad' || n > 40) return; if (views.includes(v) && (Ap.rec || lastFixFull)) apFija(); setTimeout(() => apCiudad(v, n + 1), 400); }
+// lo que ayuda a acertar en los cruces: la ruta del navegador, el intermitente y tus costumbres (lado: 1 derecha, -1 izquierda)
+function pistas(e, x, y, d) {
+  const T = window.VoyagerTurn, N = window.VoyagerNav && window.VoyagerNav._t.N, R = views[0].ruta, P = {};
+  if (N && N.to && N.R && N.R.pts && d < 400) { if (Nav3.R !== N.R) { Nav3.R = N.R; Nav3.p = N.R.pts.map(p => R.xy(p[0], p[1])); }
+    P.via = f => { const X = f.x + f.dx * Math.min(f.L, 12), Y = f.y + f.dy * Math.min(f.L, 12), L = Nav3.p; for (let i = 0; i + 1 < L.length; i++) { const [a, b] = L[i], c = L[i + 1][0] - a, g = L[i + 1][1] - b, l = c * c + g * g; if (!l || (c * f.dx + g * f.dy) < 0.6 * Math.sqrt(l)) continue; const t = Math.max(0, Math.min(1, ((X - a) * c + (Y - b) * g) / l)); if (Math.hypot(a + c * t - X, b + g * t - Y) < 9) return true; } return false; }; return P; }
+  const b = T && T.active ? T.active() : {}; if (d < 90 && !b.hazard && (b.left || b.right)) { P.lado = b.right ? 1 : -1; return P; }
+  const h = T && T.habit ? T.habit(R.lat + y / R.ky, R.lon + x / R.kx, (450 - e.h * 180 / Math.PI) % 360) : null; if (h && h.n >= 2 && !h.ro && Math.max(h.L, h.R) / h.n >= 0.7) { P.lado = h.R > h.L ? 1 : -1; P.k = 0.6; }
+  return P;
+}
+const Nav3 = { R: null, p: [] };
 function apPon(on) {
-  Ap.on = on; Ap.n = 0; Ap.ini = null; Ap.stillT = 0; if (on) Ap.motor = false; else { Ap.motor = true; Ap.sale = Date.now(); }
-  Sitio.t = 0; Ap.t0 = Date.now(); if (on) apFija(); else escenaAhora(); apLuces();
+  Ap.on = on; Ap.en = null; Ap.n = 0; Ap.ini = null; Ap.stillT = 0; if (on) Ap.motor = false; else { Ap.motor = true; Ap.sale = Date.now(); }
+  Sitio.t = 0; Ap.t0 = Date.now(); if (!on) views.forEach(v => { if (v.ruta) v.ruta.gracia = Date.now() + 8000; }); if (on) apFija(); else escenaAhora(); apLuces();
 }
 function apFija() { const k = apEscena(); if (k !== Sitio.clave) { Sitio.clave = k; views.forEach(v => v.cambia(k)); } }
 function apLuces() { const off = Ap.on && !Ap.motor; views.forEach(v => { if (v.apagado !== off) { v.apagado = off; v.applyCar(); } }); }
@@ -538,11 +558,12 @@ window.addEventListener('voyager-gps', e => {
   const v = g.speed || 0;
   if (Ap.on) {
     if (!Ap.ini) Ap.ini = { lat: g.lat, lon: g.lon };
-    const obd = now - Ap.rpmT < 10000 || now - Ap.sale < 1800000, lejos = distM(Ap.ini, g) > Math.max(15, g.acc || 0); Ap.n = v >= (obd ? 7 : 8) ? Ap.n + 1 : 0;
-    if (Ap.n >= (obd ? 2 : 3) && (obd || lejos)) apPon(false);
+    const obd = now - Ap.rpmT < 10000 || now - Ap.sale < 1800000, lejos = distM(Ap.ini, g) > Math.max(15, g.acc || 0); Ap.n = v >= (obd ? 7 : 8) ? Ap.n + 1 : v < 2 ? 0 : Ap.n;
+    if (Ap.n >= 2 && (obd || lejos || v >= 20)) apPon(false);
     else if (!Ap.rec || distM(Ap.rec, g) > 300) { if (now - Ap.t0 < 20000) apFija(); }   // sin sitio guardado: unos segundos para que conteste el mapa, y ya no cambia
     return;
   }
+  for (const w of views) if (w.ruta && !reverseOn()) { const [x, y] = w.ruta.xy(g.lat, g.lon); w.ruta.fix({ x, y, h: g.heading == null ? null : (90 - g.heading) * Math.PI / 180, v: v / 3.6, acc: g.acc }); }
   if (v >= 2) { Ap.stillT = 0; return; }
   if (!Ap.stillT) Ap.stillT = now;
   if (now - Ap.savedT > 5000) { Ap.savedT = now; Ap.rec = { clave: claveEscena(), lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), t: now }; try { localStorage.setItem(AP_KEY, JSON.stringify(Ap.rec)); } catch {} }
@@ -556,11 +577,11 @@ const views = [];
 function camObjects(list) { views.forEach(v => v.objs(Ap.on ? [] : list || [])); }
 const FPS = 30;   // 30 imágenes por segundo: se ve fluido y el iPhone, con la cámara y el GPS a la vez, se calienta bastante menos
 
-class Vista extends Mundo {
+class Vista extends Ciudad {
   constructor(el) {
     super(el, { hora: horaAhora(), esc: Ap.on ? Sitio.clave = apEscena() : Sitio.clave, dpr: 2 }); this.apagado = Ap.on && !Ap.motor;
     this.visible = false; this.kmh = 0; this.lastUser = 0; this.flash = 0; this.zoom = 1; this.pr = this.r.getPixelRatio(); this.nf = 0; this.tf = 0;
-    this.firme.set(Sitio.firme, true); this.applyWeather(wxInfo()); this.dedos();
+    this.firme.set(Sitio.firme, true); this.applyWeather(wxInfo()); this.dedos(); this.prepara().then(ok => { if (!ok) return; this.ruta.pista = pistas; apCiudad(this); });
     this.loaded.then(() => el.classList.add('loaded')).catch(e => { console.log(e); el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>'); });
     new IntersectionObserver(es => { this.visible = es[0].isIntersecting; if (this.visible) { this.resize(); this.start(); } }).observe(el);
   }
@@ -569,8 +590,10 @@ class Vista extends Mundo {
   cambia(k) {
     const c = this.r.domElement; this.prox = k; if (this.cambiando) return; if (!this.visible) { this.setEsc(k); return; }
     this.cambiando = true; c.style.transition = 'opacity .22s'; c.style.opacity = 0;
-    setTimeout(() => { try { this.setEsc(this.prox); this.dentro = 0; } finally { this.cambiando = false; c.style.opacity = 1; } }, 240);
+    setTimeout(() => { try { this.setEsc(this.prox); this.dentro = 0; } catch (e) { console.error('3D', e); if (this.prox === 'ciudad') this.sinCiudad(); } finally { this.cambiando = false; c.style.opacity = 1; } }, 240);
   }
+  // Si la ciudad falla o el aparato no puede con ella, se vuelve a los paisajes de siempre hasta cerrar la app
+  sinCiudad() { this.ruta = null; Sitio.clave = 'calle'; Sitio.t = 0; this.setEsc('calle'); }
   // Un dedo gira la vista, dos acercan o alejan, y a los 7 s vuelve sola
   dedos() {
     const c = this.r.domElement, P = new Map(); let d0 = 0; const toca = () => { this.lastUser = Date.now(); };
@@ -615,7 +638,7 @@ class Vista extends Mundo {
     }
     // v44: qué se dibuja. Nada aparcado (la cámara no los distingue bien de los parados); solo lo visto 3 veces
     // seguidas; como mucho 3 vehículos (los más cercanos que van delante o vienen de frente) y 2 personas.
-    if (this.E.gira) { this.cobj.forEach(m => { m.visible = false; m.userData.shown = false; }); return; }   // en la rotonda no se sabe bien dónde van
+    if (this.E.gira || this.E.giro) { this.cobj.forEach(m => { m.visible = false; m.userData.shown = false; }); return; }   // en la rotonda, o girando en la ciudad, no se sabe bien dónde van
     const slow = Math.abs(this.v) < 2.2, veh = [], per = [];
     // v48 (Jesús 5/12): sin fantasmas. Aparece solo tras verlo 6 veces seguidas en su sitio (unos 2 s) con mucha
     // seguridad; una vez a la vista no parpadea si la cámara lo pierde un momento (1,5 s), y entra y sale con fundido.
@@ -647,9 +670,9 @@ class Vista extends Mundo {
       requestAnimationFrame(loop); const ms = now - this.t0; if (ms < 1000 / FPS - 4) return;
       const dt = Math.min(0.1, ms / 1000); this.t0 = now;
       // un fallo suelto no puede dejar la imagen congelada: se apunta y se sigue
-      try { this.tick(dt, now / 1000); } catch (e) { if (!this.fallo) console.error('3D', e); this.fallo = (this.fallo || 0) + 1; try { this.step(dt, now / 1000); } catch {} }
+      try { this.tick(dt, now / 1000); } catch (e) { if (!this.fallo) console.error('3D', e); this.fallo = (this.fallo || 0) + 1; if (this.esc === 'ciudad' && this.fallo > 5) this.sinCiudad(); try { this.step(dt, now / 1000); } catch {} }
       // si el aparato no llega, baja un poco la nitidez en vez de ir a tirones
-      this.nf++; this.tf += ms; if (this.nf === 60) { if (this.tf / this.nf > 1000 / FPS + 9 && this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.r.setPixelRatio(this.pr); this.resize(); } this.nf = this.tf = 0; }
+      this.nf++; this.tf += ms; if (this.nf === 60) { this.lentas = this.esc === 'ciudad' && this.pr === 1 && this.tf / this.nf > 75 ? (this.lentas || 0) + 1 : 0; if (this.lentas >= 3) this.sinCiudad(); if (this.tf / this.nf > 1000 / FPS + 9 && this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.r.setPixelRatio(this.pr); this.resize(); } this.nf = this.tf = 0; }
     };
     requestAnimationFrame(loop);
   }
@@ -661,6 +684,7 @@ class Vista extends Mundo {
     // La carretera se curva lo que gira el coche (giroscopio o, si no, rumbo del GPS)
     const T = window.VoyagerTurn, gr = T && T.turnRate ? T.turnRate() : null, w = gr != null ? gr : Date.now() - Giro.t < 2500 ? Giro.v : 0;
     this.curva = this.v > 2.5 ? w * Math.PI / 180 / this.v : 0;
+    if (this.ruta && !Ap.on) this.ruta.anda(dt, this.v, gr);
     const lm = T ? T.lamps() : { left: 0, right: 0 };
     if (this.apagado) this.luces(dt, { izq: 0, der: 0 }, 0);
     else this.luces(dt, { freno: brakeOn() || window.__brakeTest, atras, izq: lm.left, der: lm.right }, window.__wiperTest || (window.VoyagerExtras ? window.VoyagerExtras.wipers() : 0));

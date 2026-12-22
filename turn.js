@@ -977,6 +977,7 @@
     // lado encendido ahora (para el registro de los vídeos de la dashcam)
     active: () => ({ left: !!(Blink.on && (Blink.hazard || Blink.side === 'left')), right: !!(Blink.on && (Blink.hazard || Blink.side === 'right')), hazard: !!(Blink.on && Blink.hazard) }),
     // grados por segundo que gira el coche ahora (null si el giroscopio no está activo)
+    habit: (lat, lon, head) => habitAt(lat, lon, head),   // v86: hacia dónde sueles girar aquí
     turnRate: () => gyroLive() ? Gyro.rate : null,
     inRoundabout: () => RO.in, gyroStart, gyroOn: () => gyroLive(),
     // v37: calle en la que estás (nombre, tipo y etiquetas del mapa), aparcamiento en el que estás y si el mapa está cargado
