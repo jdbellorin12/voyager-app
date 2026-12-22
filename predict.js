@@ -1,14 +1,13 @@
 // Anticipar lo que vas a hacer (v42), con lo que hay delante en el mapa y lo que ve la cámara:
-// · rotonda, stop, ceda el paso, semáforo en rojo o cruce delante → frenar y, si vas rápido, bajar marcha;
-// · coche de delante que se acerca deprisa (frena) → frenar ya.
+// · rotonda, stop o semáforo en rojo delante → frenar y, si vas rápido, bajar marcha.
 // Se enseña como un aviso pequeño, ayuda a reconocer los sonidos de freno, embrague y cambio, y al final
 // del viaje queda apuntado cuántas veces acertó (trip.pred).
 (() => {
   const $ = s => document.querySelector(s);
   const NOW = () => Date.now();
-  const P = { exp: null, shownT: 0, open: [], leadRun: 0 };   // exp = lo que espero ahora · open = predicciones por comprobar
+  const P = { exp: null, shownT: 0, open: [] };   // exp = lo que espero ahora · open = predicciones por comprobar
 
-  const WHY = { rotonda: 'rotonda', stop: 'stop', ceda: 'ceda el paso', semaforo: 'semáforo en rojo', cruce: 'cruce', coche: 'el de delante frena', paso: 'paso de peatones' };
+  const WHY = { rotonda: 'rotonda', stop: 'stop', semaforo: 'semáforo en rojo' };
   function guess() {
     const A = window.VoyagerApp, g = A && A.gps(); if (!g || NOW() - g.t > 6000) return null;
     const v = (g.speed || 0) / 3.6; if (v < 2.5) return null;
@@ -20,28 +19,14 @@
     // del mapa
     const T = window.VoyagerTurn, ahead = T && T.ahead ? T.ahead(g, 120) : [];
     const cam = window.VoyagerCam, cs = cam && cam.on() ? cam.state() : null, red = cs && NOW() - cs.t < 2000 && cs.lights.some(l => l.color === 'rojo' && l.size > 0.04);
-    // «Vas rápido» = para llegar a la línea a ~10 km/h tendrías que frenar con ganas (más de 1,5 m/s²)
-    const fast = d => d > 2 && (v * v - 2.8 * 2.8) / (2 * d) > 1.5;
-    // «Viene alguien» = la cámara ve ahora un coche cerca, una persona cerca o una bici
-    const someone = !!(cs && NOW() - cs.t < 2000 && (cs.carsNear > 0 || cs.personNear > 0 || cs.bikes > 0));
+    // v83: solo rotonda, stop y semáforo en rojo. Los demás acertaban menos de la mitad de las veces (ceda 39 %).
     for (const p of ahead) {
       if (p.k === 'rotonda') put('rotonda', p.d, 0.9, v > 8);
       else if (p.k === 'stop') put('stop', p.d, 0.95, v > 6);
-      else if (p.k === 'ceda' && (fast(p.d) || someone)) put('ceda', p.d, 0.6, v > 9);   // v49: solo si vas rápido o viene alguien
       else if (p.k === 'semaforo' && red) put('semaforo', p.d, 0.9, v > 8);
-      else if (p.k === 'cruce' && v > 8) put('cruce', p.d, 0.35, false);
-      else if (p.k === 'paso' && cs && cs.persons > 0) put('paso', p.d, 0.5, false);
     }
     // de la cámara
     if (red && !ahead.some(p => p.k === 'semaforo')) put('semaforo', 35, 0.8, v > 8);
-    const L = cam && cam.lead && cam.lead();
-    // v49 (Jesús 9/12: salía casi siempre y era falso el 99 %): solo si el mismo coche se acerca de verdad deprisa
-    // (más de 3 m/s y más de la mitad de lo que vas tú), está a menos de 25 m, chocarías en menos de 2,5 s,
-    // y se ve así en dos comprobaciones seguidas. Si ya estás frenando, no hace falta decírtelo.
-    const closing = L && L.rel != null && L.n >= 5 && L.rel < -Math.max(3, v * 0.5) && L.d < 25 && L.d / -L.rel < 2.5;
-    P.leadRun = closing ? P.leadRun + 1 : 0;
-    const brk = window.Car3D && window.Car3D.brakeOn && window.Car3D.brakeOn();
-    if (P.leadRun >= 2 && !brk && v > 4) best = { why: 'coche', d: Math.round(L.d), eta: 0.5, p: 0.9, s: 1, gear: false };
     if (cs && cs.stop && v > 3) put('stop', 25, 0.95, v > 6);
     return best && best.p >= 0.5 ? best : null;
   }
@@ -50,7 +35,7 @@
     const e = guess(); P.exp = e ? Object.assign({ t: NOW() }, e) : null;
     const el = $('#dPred');
     if (el) {
-      if (e) { el.hidden = false; el.textContent = (e.gear ? '⤵ Frenar y bajar marcha' : '⤵ Frenar') + ' · ' + WHY[e.why] + (e.why === 'coche' ? '' : ' a ' + e.d + ' m'); P.shownT = NOW(); }
+      if (e) { el.hidden = false; el.textContent = (e.gear ? '⤵ Frenar y bajar marcha' : '⤵ Frenar') + ' · ' + WHY[e.why] + ' a ' + e.d + ' m'; P.shownT = NOW(); }
       else if (NOW() - P.shownT > 1500) el.hidden = true;
     }
     // apuntar la predicción una vez (por motivo y sitio) y comprobar si frenaste o cambiaste

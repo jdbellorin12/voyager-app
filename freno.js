@@ -628,27 +628,11 @@
       <p class="hint">Lo ahorrado = gasoil y desgaste del viaje en coche (unos ${fmt(perKm(), 2)} €/km; el seguro y los impuestos se pagan igual), menos el bus si vas en bus.</p></div>`;
   }
 
-  // ---------------------------------------------------------------- Resumen del domingo (una vez por semana)
-  function sunday() {
-    const f = F(); if (!f) return;
-    const now = new Date(), ws = weekStart();
-    const isSun = now.getDay() === 0 && now.getHours() >= 18;
-    const target = isSun ? ws : ws - 7 * 864e5;           // el domingo por la tarde, esta semana; si no, la pasada
-    if ((f.seenWeek || 0) >= target || !weekTrips(target).some(x => x.why !== 'antes')) return;
-    if (!isSun && now.getDay() > 2) return;               // la pasada solo se enseña hasta el martes
-    f.seenWeek = target; save();
-    const p = plant(), e = new Date(target + 6 * 864e5);
-    sheet.innerHTML = `<div class="fs"><div class="grab"></div><div class="fhead"><b>Tu semana</b></div>
-      <div class="fsub">${new Date(target).getDate()} al ${e.getDate()} de ${e.toLocaleDateString('es-ES', { month: 'long' })}</div>
-      ${weekHtml(target)}<div class="fplant">${plantSvg(p, 90)}<div><b>${p.wilt ? 'Tu planta está mustia' : PLANT_TXT[p.level]}</b><div class="fsub small">Meta de la semana que viene: ${f.cfg.quota} libres como mucho.</div></div></div>
-      <button class="primary wide" data-close="1">Vale</button></div>`;
-    sheet.hidden = false; cur = null;
-  }
   sheet.addEventListener('click', e => { if (e.target.dataset.close) sheet.hidden = true; });
 
   // Para el panel de datos y para probar
-  window.VoyagerFreno = { render, busMonth, susDays, legs, legStats, loadUbi, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, sunday, coldShort, costToast, pendingQ, checkStops, onEnd, placeKind };
-  const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(sunday, 4000); setTimeout(() => loadUbi(), 6000); };
+  window.VoyagerFreno = { render, busMonth, susDays, legs, legStats, loadUbi, weekTrips, libres, plant, savings, bikeCalc, guessDest, ask: o => { cur = Object.assign(cur || { id: 'prueba', t: Date.now(), here: here(), dest: guessDest(here()) }, o || {}); ask(); }, coldShort, costToast, pendingQ, checkStops, onEnd, placeKind };
+  const boot = () => { if (!db()) return setTimeout(boot, 500); render(); setTimeout(() => loadUbi(), 6000); };
   boot();
   window.addEventListener('voyager-tab', () => { render(); loadUbi(); });
 })();

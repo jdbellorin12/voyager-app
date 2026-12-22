@@ -388,6 +388,85 @@
     Zone.loadedKey = key;
     return { elements };
   }
+  // v83 (22/12/2026): el mapa de fuera de Ávila. En los 6 viajes de más de 30 km, los servidores gratuitos fallaron 258
+  // veces y contestaron 3. Ahora la zona por la que se mueve (de Salamanca a Madrid, y de la sierra de Gredos a Segovia)
+  // va dentro de la propia app, en trozos de 0,1° (carpeta mapa/, hecha con tools/mapa): se bajan solos según avanzas y se
+  // quedan guardados. Más lejos, al elegir destino se pide de una vez el mapa del camino, y vale para todo el viaje.
+  const BK = 0.1, BLK_V = 1;
+  const Blk = { mem: new globalThis.Map(), have: null, haveP: null, wait: {} };
+  const blkOf = (lat, lon) => Math.floor(lat / BK + 1e-9) + '_' + Math.floor(lon / BK + 1e-9);
+  function blkHave() {
+    return Blk.have ? Promise.resolve(Blk.have) : Blk.haveP || (Blk.haveP = (async () => {
+      let l = null;
+      try { const r = await fetch('mapa/hay.json?v=' + BLK_V); if (r.ok) l = await r.json(); } catch {}
+      if (l) MapDB.tilePut('hay', { t: NOW(), l }); else l = ((await MapDB.tileGet('hay')) || {}).l;
+      Blk.haveP = null; return l ? (Blk.have = new Set(l)) : new Set();
+    })());
+  }
+  async function block(k, keep = true) {
+    if (Blk.mem.has(k)) return Blk.mem.get(k);
+    const db = 'b' + BLK_V + ':' + k; let j = ((await MapDB.tileGet(db)) || {}).j;
+    if (!j) {
+      if (Blk.wait[k] > NOW()) return null;
+      Blk.wait[k] = NOW() + 30000;
+      try { const r = await fetch(`mapa/${k}.json?v=${BLK_V}`); if (!r.ok) return null; j = await r.json(); } catch { return null; }
+      MapDB.tilePut(db, { t: NOW(), j }); delete Blk.wait[k];
+    }
+    if (!keep) return j;
+    for (const w of j.W) { let a = 0, o = 0, a0 = 1e9, a1 = -1e9, o0 = 1e9, o1 = -1e9;   // caja de cada calle, para coger solo las cercanas
+      for (let i = 2; i < w.length; i += 2) { a += w[i]; o += w[i + 1]; if (a < a0) a0 = a; if (a > a1) a1 = a; if (o < o0) o0 = o; if (o > o1) o1 = o; } w.box = [a0, a1, o0, o1]; }
+    Blk.mem.set(k, j); while (Blk.mem.size > 6) Blk.mem.delete(Blk.mem.keys().next().value);
+    return j;
+  }
+  // Mapa de ~1,5 km alrededor de c sacado de los trozos de la app (null si está fuera de la zona o no se pudo bajar)
+  async function fromBlocks(c) {
+    const la = Math.round(c.lat * 100) / 100, lo = Math.round(c.lon * 100) / 100, m = 0.014, key = 'B' + la + ':' + lo;
+    const ks = new Set([[-m, -m], [-m, m], [m, -m], [m, m]].map(([a, b]) => blkOf(la + a, lo + b))), have = await blkHave(), in0 = [...ks].filter(k => have.has(k));
+    if (!have.has(blkOf(c.lat, c.lon))) return null;
+    if (Zone.loadedKey === key) return 'same';
+    const elements = [], ways = new Set(), nodes = new Set(), a0 = (la - m) * 1e6, a1 = (la + m) * 1e6, o0 = (lo - m) * 1e6, o1 = (lo + m) * 1e6;
+    // el número de cada punto sale de su sitio: así las calles que comparten un cruce siguen unidas aunque vengan de trozos distintos
+    const node = (a, o, tags) => { const id = (a - 35e6) * 25e6 + o + 12e6; if (tags) elements.push({ type: 'node', id, lat: a / 1e6, lon: o / 1e6, tags }); else if (!nodes.has(id)) { nodes.add(id); elements.push({ type: 'node', id, lat: a / 1e6, lon: o / 1e6 }); } return id; };
+    for (const k of in0) {
+      const b = await block(k); if (!b) { if (k === blkOf(c.lat, c.lon)) return null; continue; }
+      for (const w of b.W) { const x = w.box; if (ways.has(w[0]) || x[1] < a0 || x[0] > a1 || x[3] < o0 || x[2] > o1) continue; ways.add(w[0]);
+        let a = 0, o = 0; const ids = []; for (let i = 2; i < w.length; i += 2) { a += w[i]; o += w[i + 1]; ids.push(node(a, o)); }
+        elements.push({ type: 'way', id: w[0], nodes: ids, tags: b.T[w[1]] }); }
+      for (const p of b.P) if (p[0] > a0 && p[0] < a1 && p[1] > o0 && p[1] < o1) node(p[0], p[1], b.T[p[2]]);
+    }
+    Zone.loadedKey = key;
+    return { elements };
+  }
+  // Bajar por adelantado los trozos de un camino (o de lo que hay por delante) para que ya estén al llegar
+  async function blocksAlong(pts) { const have = await blkHave(), ks = [...new Set(pts.map(p => blkOf(p[0], p[1])))].filter(k => have.has(k)); for (const k of ks.slice(0, 60)) if (!Blk.mem.has(k)) await block(k, false); }
+  // Fuera de la zona: el mapa del camino, en tramos de unos 40 km, pedido una sola vez al empezar la ruta
+  const Corr = { list: [], id: 0 };
+  MapDB.tileGet('camino').then(v => { if (v && NOW() - v.t < 2 * 86400000 && !Corr.list.length) Corr.list = v.l; });
+  async function corridor(line) {
+    const id = ++Corr.id; if (!line || line.length < 2) return;
+    blocksAlong(line);
+    const have = await blkHave(), segs = []; let cur = null, len = 0, last = null;
+    for (const p of line) {
+      if (have.has(blkOf(p[0], p[1])) || Corr.list.some(q => q.pts.some(x => distM(p[0], p[1], x[0], x[1]) < 250))) { cur = null; continue; }
+      if (last && cur && distM(p[0], p[1], last[0], last[1]) < 200) continue;
+      if (!cur || len > 40000) { segs.push(cur = []); len = 0; } else len += distM(p[0], p[1], last[0], last[1]);
+      cur.push([+p[0].toFixed(4), +p[1].toFixed(4)]); last = p;
+    }
+    for (const pts of segs) for (let n = 0; n < 3; n++) {
+      if (id !== Corr.id) return;   // otra ruta: esta ya no hace falta
+      try {
+        const j = await osmPost(`[out:json][timeout:60];way(around:180,${pts.map(p => p.join(',')).join(',')})[highway~"^(${HW})$"];(._;>;);out body;`, 70000);
+        const els = (j.elements || []).map(e => e.type === 'node' && !e.tags ? { type: 'node', id: e.id, lat: e.lat, lon: e.lon } : e);
+        if (els.length) { Corr.list.push({ pts, els }); Corr.list = Corr.list.slice(-25); MapDB.tilePut('camino', { t: NOW(), l: Corr.list }); }
+        break;
+      } catch { await new Promise(r => setTimeout(r, 60000 * (n + 1))); }
+    }
+  }
+  function fromCorridor(c) {
+    const i = Corr.list.findIndex(q => q.pts.some(p => distM(c.lat, c.lon, p[0], p[1]) < 260)); if (i < 0) return null;
+    const key = 'C' + Corr.list[i].pts[0].join(); if (Zone.loadedKey === key) return 'same';
+    Zone.loadedKey = key; return { elements: Corr.list[i].els };
+  }
   async function mapFetch(g) {
     if (Map.busy || NOW() - Map.lastT < 12000) return;
     const v = g.speed || 0, ahead = g.heading != null && v > 25 ? Math.min(250, v / 3.6 * 12) : 0;
@@ -396,7 +475,8 @@
     Map.busy = true; Map.lastT = NOW();
     try {
       // 0) el mapa de tu zona, ya descargado: sin preguntar a nadie
-      const z = await fromTiles(c);
+      const z = await fromTiles(c) || await fromBlocks(c) || fromCorridor(c);
+      if (g.heading != null && v > 40) { const f = move(g.lat, g.lon, g.heading, 6000); blocksAlong([[f.lat, f.lon]]); }
       if (z) { if (z !== 'same') mapLoad(z); Map.at = { lat: c.lat, lon: c.lon }; Map.gotT = NOW(); mapStat('zona'); return; }
       Zone.loadedKey = '';
       // 1) lo guardado en el aparato (menos de un mes): al momento y sin conexión
@@ -451,6 +531,25 @@
     Map.nodes = nodes; Map.ways = ways; Map.adj = adj; Map.lots = lots; Map.pts = pts;
     Map.fuel = (j.elements || []).filter(e => e.tags && e.tags.amenity === 'fuel').map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon),
       name: [e.tags.brand, e.tags.name].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') || 'Gasolinera' })).filter(f => f.lat != null);
+  }
+  // v83: la rotonda que hay en un punto, tal como está en el mapa: su anillo (puede tener cualquier forma y venir en
+  // varios trozos) y las calles que salen de él (hasta ~90 m). null si no está en el mapa cargado.
+  function roundaboutAt(lat, lon) {
+    let first = null, bd = 20;
+    for (const w of Map.ways) if (w.ro) for (const id of w.n) { const n = Map.nodes[id], d = distM(lat, lon, n[0], n[1]); if (d < bd) { bd = d; first = w; } }
+    if (!first) return null;
+    const set = new Set([first]), todo = [first];
+    while (todo.length) for (const id of todo.pop().n) for (const [x] of Map.adj[id] || []) if (x.ro && !set.has(x)) { set.add(x); todo.push(x); }
+    const ids = new Set([...set].flatMap(w => w.n)), arms = [];
+    for (const id of ids) for (const [w, i] of Map.adj[id] || []) {
+      if (set.has(w) || w.hw === 'service') continue;
+      for (const st of [1, -1]) {
+        const o = [Map.nodes[id]]; let len = 0;
+        for (let k = i + st; k >= 0 && k < w.n.length && len < 90; k += st) { const p = Map.nodes[w.n[k]], q = o[o.length - 1]; len += distM(q[0], q[1], p[0], p[1]); o.push(p); if (ids.has(w.n[k])) break; }
+        if (o.length > 1) arms.push(o);
+      }
+    }
+    return { ring: [...set].map(w => w.n.map(id => Map.nodes[id])), arms };
   }
   // Calle por la que voy: el tramo más cercano que lleva mi dirección
   function mapWhere(g) {
@@ -837,6 +936,7 @@
   // Al terminar el recorrido se olvida la ruta: si no, el próximo viaje usaba la de antes (otras calles)
   window.addEventListener('voyager-trip-end', () => { Route.r = null; Route.off = 0; lsSet('voyager.route', null); info.next = null; });
   window.VoyagerTurn = {
+    corridor,
     audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
     limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },
     // v52: velocidad máxima de la calle: la del mapa o, si el mapa no la dice, la que manda la norma en España
@@ -859,6 +959,7 @@
     turnRate: () => gyroLive() ? Gyro.rate : null,
     inRoundabout: () => RO.in, gyroStart, gyroOn: () => gyroLive(),
     // v37: calle en la que estás (nombre, tipo y etiquetas del mapa), aparcamiento en el que estás y si el mapa está cargado
+    roundabout: (lat, lon) => roundaboutAt(lat, lon),
     street: g => streetAt(g), ahead: (g, m) => pointsAhead(g, m), lot: (lat, lon) => lotAt(lat, lon), // v43: listo si el mapa cargado cubre donde estás (antes caducaba a los 15 min aunque siguieras en la zona,
     // y entonces la calle se quedaba pegada, como «Hornos Caleros»)
     mapReady: () => !!(Map.gotT && Map.at && (!lastGps || distM(lastGps.lat, lastGps.lon, Map.at.lat, Map.at.lon) < 480)),

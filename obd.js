@@ -50,12 +50,12 @@ const OBD = (() => {
   }
 
   // ¿El navegador recuerda el adaptador de otras veces? Así se conecta sin enseñar la lista
+  let last = null;   // el de esta misma apertura de la app: para volver tras un corte no hace falta la lista
   async function remembered() {
     try {
-      if (!navigator.bluetooth.getDevices) return null;
-      const list = await navigator.bluetooth.getDevices();
-      return list.find(d => /^OBD/i.test(d.name || '')) || list[0] || null;
-    } catch { return null; }
+      const list = navigator.bluetooth.getDevices ? await navigator.bluetooth.getDevices() : [];
+      return list.find(d => /^OBD/i.test(d.name || '')) || list[0] || last;
+    } catch { return last; }
   }
   // Una sola conexión a la vez: si la app pide conectar dos veces seguidas (al abrir y al tocar el
   // botón, 2/12/2026), las dos preguntas se mezclaban en el adaptador y tardaba el triple.
@@ -101,7 +101,7 @@ const OBD = (() => {
     }
     if (!server && known && !opts.silent) { log('El recordado no contesta: abro la lista'); return connectOnce({ noRemember: true }); }
     if (!server) throw fail('Conectar por Bluetooth', lastErr);
-    log('Conectado por Bluetooth');
+    log('Conectado por Bluetooth'); last = device;
 
     // Camino rápido: ir directo al servicio y las partes conocidas, sin repasar todo el aparato
     try {
@@ -219,13 +219,12 @@ const OBD = (() => {
   // «Sí, te entiendo» del coche: una línea que EMPIECE por 41 00 y siga con 4 bytes. Antes valía con que
   // apareciera «4100» en cualquier sitio, y una respuesta basura con otra forma de hablar (automático el
   // 30/11, J1850 el 1/12) se daba por buena: ese viaje entero se quedó sin rpm.
-  const answered = r => String(r || '').toUpperCase().split(/[\r\n]+/).map(l => l.replace(/\s/g, '')).some(l => /^4100[0-9A-F]{8}$/.test(l));
+  // v83: también vale si trae pegado un byte de más al final (la suma de control) o la cabecera ISO delante: el 18/12 el
+  // coche contestó «4100983B80106C» y se tiró una respuesta buena.
+  const answered = r => String(r || '').toUpperCase().split(/[\r\n]+/).map(l => l.replace(/\s/g, '').replace(/^BUSINIT:?\.*(OK)?/, '')).some(l => /^(486B[0-9A-F]{2})?4100[0-9A-F]{8}([0-9A-F]{2})?$/.test(l));
   const BASE = ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1'];
   // Formas de hablar a probar. La primera que conteste se recuerda para la próxima vez.
   const TRIES = [
-    { id: 'kwp5', label: 'KWP rápido', cmds: ['ATSP5', 'ATKW0'] },
-    { id: 'kwp5-10', label: 'KWP rápido (motor 10)', cmds: ['ATSP5', 'ATKW0', 'ATSH8110F1'] },
-    { id: 'kwp5-15', label: 'KWP rápido (motor 15)', cmds: ['ATSP5', 'ATKW0', 'ATSH8115F1'] },
     { id: 'kwp4', label: 'KWP lento', cmds: ['ATSP4', 'ATKW0'] },
     { id: 'kwp4-st', label: 'KWP lento con espera larga', cmds: ['ATSP4', 'ATKW0', 'ATAT0', 'ATSTFF'] },
     { id: 'auto', label: 'automático', cmds: ['ATSP0'] },
@@ -237,6 +236,10 @@ const OBD = (() => {
     // Igual que Car Scanner (sus ajustes, 11/12): reinicia el adaptador (ATZ y un respiro), KWP lento SIN quitar
     // la comprobación de palabras clave (nosotros siempre mandábamos ATKW0), espera de respuesta 96 (0,6 s).
     { id: 'kwp4-z', label: 'KWP lento como Car Scanner', cmds: ['ATSP4', 'ATST96'], reset: true },
+    // nunca ha funcionado en esta Voyager: va lo último
+    { id: 'kwp5', label: 'KWP rápido', cmds: ['ATSP5', 'ATKW0'] },
+    { id: 'kwp5-10', label: 'KWP rápido (motor 10)', cmds: ['ATSP5', 'ATKW0', 'ATSH8110F1'] },
+    { id: 'kwp5-15', label: 'KWP rápido (motor 15)', cmds: ['ATSP5', 'ATKW0', 'ATSH8115F1'] },
   ];
   const KEEP = id => /^(kwp|iso$|auto3$)/.test(id);   // formas que se recuerdan para la próxima vez
   const SAVED = 'voyager.obdProto';
@@ -305,6 +308,9 @@ const OBD = (() => {
     { id: 'i3', form: 'iso', pause: 2500, label: 'ISO 9141, 2,5 s' },
     { id: 'a3', form: 'auto3', pause: 2500, label: 'automático desde ISO 9141' },
     { id: 'z4', form: 'kwp4-z', pause: 1500, label: 'como Car Scanner', prior: 0.5 },
+    // v83: esperar más nunca ha ayudado; se prueba a esperar menos (a prueba: si no funcionan, bajan solas en la lista)
+    { id: 'n1', form: 'kwp4', pause: 1000, label: 'normal, 1 s', prior: 0.25 },
+    { id: 'i1', form: 'iso', pause: 1000, label: 'ISO 9141, 1 s', prior: 0.25 },
   ];
   const salStats = () => { try { return JSON.parse(localStorage.getItem(SAL)) || (hint && hint.sal) || {}; } catch { return {}; } };
   // v55: una forma nueva vale 0,25 al principio: se prueba antes que las de siempre (~1 de cada 10), y si falla
@@ -313,11 +319,18 @@ const OBD = (() => {
   async function slowTries(first, maxN = 7) {
     const st = salStats();
     if (first && first.id === 'kwp4-st' && !Object.keys(st).length) st.s25 = { n: 1, ok: 1 };   // sin datos: lo último que funcionó
-    let prev = null, lastR = '';
+    let prev = null, lastR = '', mute = 0;
     for (let i = 0; i < maxN; i++) {
       const v = VARS.slice().sort((x, y) => salScore(st, y) - salScore(st, x))[0], t = TRIES.find(x => x.id === v.form);
       emit('status', 'Conectando con el coche' + (i ? ' (intento ' + (i + 1) + ')' : '') + '…');
       if (i) await sleep(/BUS\s*INIT|ERROR|UNABLE/i.test(lastR) ? v.pause : 800);   // silencio para que el coche acepte otro saludo
+      // v83: «NO DATA» = el adaptador cree que sigue hablando con el coche, pero nadie contesta. Repetir la pregunta no
+      // sirve (el 21/12 lo hizo 7 veces): hay que cerrar esa conversación y saludar de nuevo; a la segunda, reiniciarlo.
+      if (/NO\s*DATA/i.test(lastR)) {
+        mute++; prev = null;
+        try { await send(mute > 1 ? 'ATZ' : 'ATPC', 6000); } catch {}
+        await sleep(mute > 1 ? 1000 : v.pause);
+      }
       if (t !== prev || t.reset) {
         if (t.reset) { try { await send('ATZ', 6000); } catch {} await sleep(1000); }
         for (const c of [...BASE, ...t.cmds]) { try { await send(c, 1500); } catch {} } prev = t;
@@ -333,8 +346,11 @@ const OBD = (() => {
     emit('saludo', st);
     return null;
   }
+  // Tras un corte en marcha se empieza reiniciando el adaptador: si no, sigue mudo aunque el Bluetooth haya vuelto
+  let hard = false;
   async function init() {
     ecuOk = false;
+    if (hard) { hard = false; log('Reinicio del adaptador tras el corte'); try { await send('ATZ', 6000); } catch {} await sleep(1000); }
     let saved = null; try { saved = localStorage.getItem(SAVED); } catch {}
     if (!saved && hint && hint.id) saved = hint.id;
     const form = saved && TRIES.find(t => t.id === saved && KEEP(t.id) && t.id !== 'kwp5') || TRIES.find(t => t.id === 'kwp4');
@@ -363,6 +379,7 @@ const OBD = (() => {
   // El coche ha dejado de contestar con el Bluetooth aún conectado: volver a saludarle con la forma
   // que funcionó, sin cortar el Bluetooth (tarda unos 3-6 s en KWP lento)
   let reviving = null;
+  function hardReset() { hard = true; const d = device; disconnect(); setTimeout(() => { if (writer && device === d && !d.gatt.connected) { writer = notifier = null; ecuOk = false; emit('disconnected'); } }, 1500); }
   function revive() {
     if (reviving) return reviving;
     reviving = (async () => {
@@ -373,7 +390,7 @@ const OBD = (() => {
       // silencio que necesita. Ahora, primero preguntar sin más (a veces basta) y si no, los saludos con pausa.
       let ok = false;
       try { ok = answered(await send('0100', 4000)); } catch {}
-      if (!ok) { const k = await slowTries(t, 4); ok = !!k; if (k) raw._forma = k.id; }
+      if (!ok) { const k = await slowTries(t, 2); ok = !!k; if (k) raw._forma = k.id; }
       ecuOk = ok;
       return ok;
     })().finally(() => { reviving = null; });
@@ -458,152 +475,6 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  // Lectura a fondo: pregunta a la centralita del motor con su propio idioma (KWP2000),
-  // que a veces enseña averías que la lectura normal no ve. Solo con los protocolos KWP.
-  const ADDRS = ['10', '15', '11'];
-  function headerOf(forma) {
-    const t = TRIES.find(x => x.id === forma);
-    const h = t && t.cmds.find(c => c.startsWith('ATSH'));
-    return h ? h.slice(4) : 'C133F1';   // C1 33 F1 = cabecera normal del OBD en KWP
-  }
-  function parseKwpDtcs(text) {
-    const clean = text.replace(/\s/g, '').toUpperCase();
-    if (/NODATA|ERROR|UNABLE|STOPPED|\?/.test(clean)) return null;
-    const i = clean.indexOf('58');
-    if (i < 0) return null;
-    const n = parseInt(clean.substr(i + 2, 2), 16);
-    const hex = clean.slice(i + 4), out = [];
-    for (let j = 0; j + 5 < hex.length && out.length < (isNaN(n) ? 40 : n); j += 6) {
-      const a = parseInt(hex.substr(j, 2), 16), b = parseInt(hex.substr(j + 2, 2), 16), st = parseInt(hex.substr(j + 4, 2), 16);
-      if (isNaN(a) || isNaN(b) || (a === 0 && b === 0)) continue;
-      out.push({ code: decodeDtc(a, b), status: st });
-    }
-    return out;
-  }
-  async function readDtcsDeep() {
-    const forma = raw._forma || '';
-    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.' };
-    const base = headerOf(forma);
-    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
-    const addrs = mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS;
-    let result = null, used = null;
-    try {
-      for (const a of addrs) {
-        try { await send('ATSH81' + a + 'F1'); } catch { continue; }
-        let r = '';
-        try { r = await send('1802FF00', 5000); } catch { r = ''; }
-        let codes = parseKwpDtcs(r);
-        if (codes == null) { try { codes = parseKwpDtcs(await send('1800FF00', 5000)); } catch {} }
-        log('Lectura a fondo en ' + a + ': ' + (r.replace(/\s+/g, ' ').slice(0, 80) || 'sin respuesta'));
-        if (codes != null) { result = codes; used = a; break; }
-      }
-    } finally {
-      // Volver siempre a la cabecera de antes para no estropear los datos en directo
-      try { await send('ATSH' + base); } catch {}
-      let back = '';
-      try { back = await send('0100', 6000); } catch {}
-      if (!answered(back)) {
-        const t = TRIES.find(x => x.id === forma);
-        if (t) { log('Tras la lectura a fondo el coche no contestaba: reconectando'); await tryProto(t); }
-      }
-    }
-    if (result == null) return { ok: false, why: 'La centralita no contestó a la lectura a fondo.' };
-    return { ok: true, addr: used, codes: result };
-  }
-
-  // ---- Solo lectura: ficha de la centralita y «fotos» de sus datos internos ----
-  // Ninguna de estas preguntas cambia nada en el coche: 1A = «dime quién eres», 21 = «enséñame un bloque de datos».
-  // Notas de lo que contesta el coche en cada pregunta, para poder copiarlas y ver por qué falla.
-  let ecuNotes = [];
-  const shortR = r => (r || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'sin respuesta';
-  async function ask(cmd, t) { let r = ''; try { r = await send(cmd, t || 4000); } catch (e) { r = '(' + e.message + ')'; } ecuNotes.push(cmd + ' → ' + shortR(r)); return r; }
-  async function withEcu(fn) {
-    ecuNotes = [];
-    const forma = raw._forma || '';
-    if (!forma.startsWith('kwp')) return { ok: false, why: 'Tu coche no está usando KWP en esta conexión.', notes: [] };
-    const base = headerOf(forma);
-    const mine = (base.match(/^81(1[0-9A-F])F1$/) || [])[1];
-    // Primero con la cabecera que ya funciona (sin cambiar nada); luego hablando directamente al motor.
-    const addrs = [null, ...(mine ? [mine, ...ADDRS.filter(a => a !== mine)] : ADDRS)];
-    try {
-      for (const a of addrs) {
-        if (a) { try { await send('ATSH81' + a + 'F1'); } catch { continue; } }
-        ecuNotes.push('— dirección ' + (a || 'normal (' + base + ')'));
-        let r = await fn(a);
-        if (!r) {
-          // Algunas centralitas solo contestan después de «abrir la conversación de diagnosis» (10 81).
-          // Es solo lectura: no cambia nada y se cierra sola a los pocos segundos.
-          const s = await ask('1081');
-          if (/50\s*81/i.test(s)) r = await fn(a);
-        }
-        if (r) return Object.assign({ ok: true, addr: a || 'normal', notes: ecuNotes.slice() }, r);
-      }
-      return { ok: false, why: 'La centralita no contestó.', notes: ecuNotes.slice() };
-    } finally {
-      try { await send('ATSH' + base); } catch {}
-      let back = '';
-      try { back = await send('0100', 6000); } catch {}
-      if (!answered(back)) {
-        const t = TRIES.find(x => x.id === forma);
-        if (t) { log('Tras leer la centralita el coche no contestaba: reconectando'); await tryProto(t); }
-      }
-    }
-  }
-  function replyBytes(text, prefix) {
-    const clean = text.replace(/\s/g, '').toUpperCase();
-    if (/NODATA|ERROR|UNABLE|STOPPED|\?/.test(clean)) return null;
-    const i = clean.indexOf(prefix);
-    if (i < 0) return null;
-    const hex = clean.slice(i + prefix.length), out = [];
-    for (let j = 0; j + 1 < hex.length; j += 2) { const v = parseInt(hex.substr(j, 2), 16); if (!isNaN(v)) out.push(v); }
-    return out;
-  }
-  const asText = b => b.map(x => (x >= 32 && x < 127) ? String.fromCharCode(x) : ' ').join('').replace(/\s+/g, ' ').trim();
-  const asHex = b => b.map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
-  const ID_NAMES = { '80': 'Todo junto', '86': 'Fabricante de la centralita', '87': 'Número de pieza de Chrysler', '88': 'Número de pieza (otro)', '8A': 'Proveedor', '8C': 'Número de serie', '90': 'Bastidor (VIN)', '91': 'Pieza física', '92': 'Pieza del fabricante', '94': 'Programa', '97': 'Nombre del sistema', '99': 'Fecha de programación', '9A': 'Calibración', '9B': 'Versión' };
-  async function readEcuId() {
-    // Lo normal del OBD (modo 09): bastidor y número de calibración, si los da
-    const std = [];
-    for (const [pid, name] of [['02', 'Bastidor (VIN, OBD normal)'], ['04', 'Calibración (OBD normal)'], ['0A', 'Nombre de la centralita (OBD normal)']]) {
-      let r = ''; try { r = await send('09' + pid, 4000); } catch {}
-      const b = replyBytes(r, '49' + pid);
-      if (b && b.length > 1) std.push({ id: '09' + pid, name, text: asText(b.slice(1)), hex: asHex(b) });
-    }
-    const d = await withEcu(async () => {
-      const items = [];
-      // Prueba rápida con dos preguntas; si ninguna contesta, no se pierde tiempo con el resto
-      const quickIds = ['87', '9B', '80'];
-      for (const id of Object.keys(ID_NAMES).sort((x, y) => (quickIds.includes(y) - quickIds.includes(x)))) {
-        const r = await ask('1A' + id);
-        const b = replyBytes(r, '5A' + id);
-        if (b && b.length) items.push({ id, name: ID_NAMES[id], text: asText(b), hex: asHex(b) });
-        if (!items.length && id === quickIds[quickIds.length - 1]) break;
-      }
-      return items.length ? { items } : null;
-    });
-    if (std.length) {
-      if (d.ok) d.items = std.concat(d.items);
-      else return { ok: true, addr: 'OBD normal', items: std, notes: d.notes, partial: d.why };
-    }
-    return d;
-  }
-  // Una «foto» de los bloques de datos internos (21 01 … 21 1F). Comparando una foto en reposo con otra
-  // pisando el freno o pulsando un botón del volante se ve si la centralita se entera.
-  async function snapshotBlocks() {
-    return withEcu(async () => {
-      const blocks = {};
-      for (let n = 1; n <= 0x1F; n++) {
-        const id = n.toString(16).padStart(2, '0').toUpperCase();
-        const r = n <= 3 ? await ask('21' + id, 3000) : await send('21' + id, 3000).catch(() => '');
-        const b = replyBytes(r, '61' + id);
-        if (b && b.length) blocks[id] = b;
-        if (n === 3 && !Object.keys(blocks).length) break;   // no enseña bloques: no esperar a los 31
-      }
-      log('Foto de bloques: ' + (Object.keys(blocks).join(',') || 'ninguno'));
-      return Object.keys(blocks).length ? { blocks } : null;
-    });
-  }
-
   async function readVoltage() {
     try {
       const r = await send('ATRV');
@@ -686,5 +557,5 @@ const OBD = (() => {
     } catch { return null; }
   }
 
-  return { supported, setHint, getLog, getRaw, revive, timeouts: () => timeouts, connecting: () => !!connecting, ecuOk: () => ecuOk, connect, disconnect, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, readDtcsDeep, readEcuId, snapshotBlocks, clearDtcs, readReadiness, PIDS };
+  return { supported, setHint, getLog, getRaw, revive, timeouts: () => timeouts, connecting: () => !!connecting, ecuOk: () => ecuOk, connect, disconnect, hardReset, isConnected, on, send, readPid, readVoltage, readMil, readDtcs, readFreeze, clearDtcs, readReadiness, PIDS };
 })();

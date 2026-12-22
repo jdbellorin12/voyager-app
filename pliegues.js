@@ -49,7 +49,7 @@
     safe(() => { const A = W().VoyagerApp; if (!A) return; const o = A.obd(), l = A.live ? A.live() : {};
       sum('directo', o.ok ? ['Conectado', o.rpm != null ? Math.round(o.rpm) + ' rpm' : '', l.volt ? fmt1(l.volt) + ' V' : ''].filter(Boolean).join(' · ') : 'OBD sin conectar'); });
     safe(() => { const bad = (d.dtcHistory || []).filter(h => h.last && Date.now() - new Date(h.last).getTime() < 30 * 864e5).length;
-      sum('dtc', bad ? `${plural(bad, 'avería', 'averías')} este mes` : 'Sin averías · batería, centralita, sonidos', bad ? 'bad' : ''); });
+      sum('dtc', bad ? `${plural(bad, 'avería', 'averías')} este mes` : 'Sin averías · lector y chivato', bad ? 'bad' : ''); });
     safe(() => { const T = W().VoyagerTyre; if (!T) return; const e = T.estimate(), due = T.due();
       sum('ruedas', e ? `~${fmt1(e.low)} bar la más baja · hinchadas hace ${plural(Math.floor(e.days), 'día', 'días')}` : 'Apunta cuando las hinches a 2,5', due ? 'warn' : ''); });
     safe(() => { const bad = document.querySelectorAll('#maint td.bad').length, warn = document.querySelectorAll('#maint td.warn').length;

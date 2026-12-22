@@ -800,7 +800,7 @@ html.nav-on #itvLockBar span { display: none; }
 .navsheet .navzl.pronto { border-left-color: #2f8bff; }
 .navsheet .navzbe .navzl { background: none; padding: 0 0 0 8px; }
 .navzbebtn { float: right; margin-top: -40px; margin-right: 44px; background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
-.navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin-top: 6px; font-size: 15px; }
+.navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin: 6px 10px 10px; position: relative; z-index: 1; font-size: 15px; }
 /* v73: preguntas sobre viajes (Menos coche) */
 .fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
 .fq > b { display: block; margin-bottom: 4px; }
@@ -834,3 +834,36 @@ h2.fold-h { margin-top: 8px; }
 #tab-coche > .car3d-card, #carIcons, #parkCard, #summary, #tab-viajes, #tab-coleccion,
 #tab-coche details.fold:not([data-fold="dtc"]):not([data-fold="ruedas"]):not([data-fold="libro"]) { display: none !important; }
 .solo-note { margin: 4px 2px 12px; }
+
+/* v83: rotonda con su forma real (rotonda.js): dibujo grande, tu camino en color y las demás calles en gris */
+.navro { width: 100%; height: 100%; display: block; }
+.navmain.ro .navico { width: 104px; height: 104px; margin: -2px 0; }
+.navmain.ro .navs { font-size: 19px; font-weight: 700; }
+.navs small { font-weight: 400; font-size: 13px; opacity: .75; }
+.navthen .navro { width: 26px; height: 26px; flex: none; }
+.roway { stroke: #ffd21f; } .rotip { fill: #ffd21f; stroke: #ffd21f; stroke-width: 2; } .rohalo { stroke: #0b2f66; }
+.navban[data-k="white"] .roway { stroke: #0f6fd6; } .navban[data-k="white"] .rotip { fill: #0f6fd6; stroke: #0f6fd6; } .navban[data-k="white"] .rohalo { stroke: #fff; }
+.navban[data-k="gray"] .rohalo { stroke: #33383f; }
+
+/* v83: antes de salir, solo precio, tiempo y si multan */
+.navopts { display: flex; gap: 10px; }
+#dash .navopt { flex: 1; background: #2a2d33; border: none; border-radius: 18px; padding: 14px 8px; text-align: center; color: #fff; min-height: 132px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#dash .navopt.on { background: #0f6fd6; }
+.navopt small { font-size: 16px; color: #dbe4f0; } .navopt b { font-size: 40px; line-height: 1.15; } .navopt span { font-size: 22px; }
+.navopt.off { opacity: .55; } .navopt.off span { font-size: 17px; margin-top: 8px; }
+.navone { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 4px; } .navone b { font-size: 46px; line-height: 1.1; } .navone span { font-size: 30px; }
+.navfine { border-radius: 16px; padding: 12px 14px; margin: 10px 0; font-size: 20px; font-weight: 700; color: #fff; }
+.navfine.ok { background: #1c4a2d; } .navfine.no { background: #b3161c; } .navfine.eh { background: #8a5200; } .navfine small { display: block; font-size: 16px; font-weight: 400; }
+#dash .navbig { width: 100%; min-height: 58px; border-radius: 18px; font-size: 22px; font-weight: 700; }
+#dash .navwalkbtn { width: 100%; min-height: 48px; border-radius: 16px; margin-top: 10px; font-size: 17px; background: #1f3a2a; color: #fff; border: none; }
+.navmore { margin-top: 12px; } .navmore summary { list-style: none; text-align: center; color: #8fd3ff; font-size: 16px; padding: 10px; } .navmore summary::-webkit-details-marker { display: none; }
+#dash .navsave { min-height: 36px; border-radius: 18px; padding: 0 14px; margin: 0 0 10px; font-size: 15px; background: #2a2d33; color: #fff; border: none; }
+#dash .navedit { float: right; min-height: 30px; padding: 0 12px; margin-top: -8px; border-radius: 15px; font-size: 14px; background: #2a2d33; color: #fff; border: none; text-transform: none; }
+#fullBar { position: fixed; z-index: 99; left: 12px; right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); background: #b3161c; color: #fff; padding: 12px 14px; border-radius: 14px; font-weight: 700; }
+#fullBar[hidden] { display: none; }
+.navopt i { font-style: normal; font-size: 16px; display: flex; justify-content: space-between; width: 100%; padding: 0 6px; box-sizing: border-box; margin-top: 4px; } .navopt i u { text-decoration: none; opacity: .8; }
+.navopt span + i { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.22); }
+.navone small { font-size: 17px; font-weight: 400; opacity: .8; }
+.navstop { background: rgba(255,255,255,.07); border-radius: 14px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 3px; font-size: 16px; line-height: 1.35; } .navstop small { opacity: .75; font-size: 14px; } .navstop b { font-size: 20px; }
+.navtwo { display: flex; gap: 10px; margin: 10px 0; } .navtwo button { flex: 1; min-height: 48px; font-size: 16px; } .navtwo .navforce { opacity: .75; }
+.navgoon { display: block; width: 100%; box-sizing: border-box; min-height: 54px; padding: 15px 16px; margin-top: 10px; border-radius: 14px; background: rgba(255,255,255,.1); color: inherit; font: 600 18px/1.3 inherit; font-family: inherit; text-align: left; text-decoration: none; border: 0; }
