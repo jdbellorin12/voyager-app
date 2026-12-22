@@ -123,6 +123,19 @@
     if (s && learned(s, lat, lon, sf)) return true;
     return Now.v && Now.s === s && NOW() - Now.t < 30000;
   }
+  // v84 (Jesús 22/12/2026): cómo está el asfalto donde vas, para dibujarlo en el 3D: 0 bueno, 1 gastado, 2 roto con baches.
+  // Sale de la mediana de los tramos medidos a menos de 45 m (de la misma calle), con las 3 últimas pasadas de cada uno:
+  // si arreglan la calle, en un par de pasadas vuelve a verse bien. Un bache notado 3 veces o más también cuenta como roto.
+  const WEAR = [0.6, 0.85];
+  function wear(lat, lon, name) {
+    const R = (db() && db().roads) || {}, i0 = Math.round(lat / 0.00022), j0 = Math.round(lon / 0.0003), v = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const c = R[`${i0 + i}_${j0 + j}`];
+      if (!c || !c.p || (name && c.s && c.s !== name) || distM(c.la, c.lo, lat, lon) > 45) continue; for (const x of c.p.slice(-3)) v.push(x[1]); }
+    let w = 0;
+    if (v.length >= 2) { v.sort((a, b) => a - b); const m = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; w = m >= WEAR[1] ? 2 : m >= WEAR[0] ? 1 : 0; }
+    if (w < 2 && ((db() && db().bumps) || []).some(b => b.n >= 3 && Math.abs(b.lat - lat) < 0.0003 && distM(b.lat, b.lon, lat, lon) < 20 && bumpState(b) !== 'arreglado')) w = 2;
+    return w;
+  }
   // Las calles que ha aprendido ella sola (ni las dijiste tú ni constan en el mapa)
   function learnedStreets() {
     const out = {}; for (const c of Object.values((db() && db().roads) || {})) if (c.s && c.sf !== 'ad' && !own()[c.s] && kind(c) === 'ad') out[c.s] = (out[c.s] || 0) + 1;
@@ -264,5 +277,5 @@
   }
   window.addEventListener('voyager-tab', e => { if (e.detail === 'viajes') { Q = null; render(); fillSurf(); } });
   window.addEventListener('voyager-shape', () => { Q = null; });
-  window.VoyagerRoads = { render, summary, cobble, learned: learnedStreets, level: r => LV[level(r)][0], adLevel: r => LVA[adLevel(r)][0], setSurf, _t: { add, feel, trend, bumpState, key, kind, cellLevel, levels, fillSurf } };
+  window.VoyagerRoads = { render, summary, cobble, wear, learned: learnedStreets, level: r => LV[level(r)][0], adLevel: r => LVA[adLevel(r)][0], setSurf, _t: { add, feel, trend, bumpState, key, kind, cellLevel, levels, fillSurf } };
 })();
