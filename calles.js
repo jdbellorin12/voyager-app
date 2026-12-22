@@ -111,7 +111,9 @@
   // la primera vez que pasas, lo que se nota ahora mismo: dos medidas seguidas (50 m) altas y parejas.
   const Now = { s: null, v: false };
   function feel(s, r, cf) {
-    if (s !== Now.s) { Now.s = s; Now.v = false; Now.hi = 0; Now.lo = 0; }
+    if (s !== Now.s) { Now.s = s; Now.v = false; Now.hi = 0; Now.lo = 0; Now.rs = []; }
+    if (NOW() - (Now.t || 0) > 30000) Now.rs = [];
+    Now.rs.push(r); if (Now.rs.length > 3) Now.rs.shift();
     if (r >= 1.3 && !(cf >= 4.5)) { Now.hi++; Now.lo = 0; } else if (r < 1) { Now.lo++; Now.hi = 0; }
     if (Now.hi >= 2) Now.v = true; else if (Now.lo >= 2) Now.v = false;
     Now.t = NOW();
@@ -127,12 +129,20 @@
   // Sale de la mediana de los tramos medidos a menos de 45 m (de la misma calle), con las 3 últimas pasadas de cada uno:
   // si arreglan la calle, en un par de pasadas vuelve a verse bien. Un bache notado 3 veces o más también cuenta como roto.
   const WEAR = [0.6, 0.85];
-  function wear(lat, lon, name) {
+  // La primera vez que pasas por una calle no hay medidas de antes. Entonces, por este orden: lo que se nota ahora mismo
+  // (los 2 o 3 últimos tramos, unos 50 m), cómo está el resto de esa calle si ya la conoces en parte, y lo que diga el mapa.
+  const SMOOTH = { intermediate: 1, bad: 2, very_bad: 2, horrible: 2, very_horrible: 2, impassable: 2 };
+  const grade = v => { v = v.slice().sort((a, b) => a - b); const m = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; return m >= WEAR[1] ? 2 : m >= WEAR[0] ? 1 : 0; };
+  function guess(name, tags) {
+    if (Now.rs && Now.rs.length >= 2 && Now.s === (name || '') && NOW() - Now.t < 30000) return grade(Now.rs);
+    const all = name ? streetCells(name).filter(c => c.r > 0) : []; if (all.length >= 4) return grade(all.map(c => c.r));
+    return SMOOTH[(tags || {}).smoothness] || 0;
+  }
+  function wear(lat, lon, name, tags) {
     const R = (db() && db().roads) || {}, i0 = Math.round(lat / 0.00022), j0 = Math.round(lon / 0.0003), v = [];
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const c = R[`${i0 + i}_${j0 + j}`];
       if (!c || !c.p || (name && c.s && c.s !== name) || distM(c.la, c.lo, lat, lon) > 45) continue; for (const x of c.p.slice(-3)) v.push(x[1]); }
-    let w = 0;
-    if (v.length >= 2) { v.sort((a, b) => a - b); const m = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; w = m >= WEAR[1] ? 2 : m >= WEAR[0] ? 1 : 0; }
+    let w = v.length >= 2 ? grade(v) : guess(name, tags);
     if (w < 2 && ((db() && db().bumps) || []).some(b => b.n >= 3 && Math.abs(b.lat - lat) < 0.0003 && distM(b.lat, b.lon, lat, lon) < 20 && bumpState(b) !== 'arreglado')) w = 2;
     return w;
   }
