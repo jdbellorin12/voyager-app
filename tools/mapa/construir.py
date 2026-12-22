@@ -16,7 +16,7 @@ from collections import defaultdict
 
 STEP = 0.1
 WAY = ('highway', 'name', 'ref', 'oneway', 'junction', 'maxspeed', 'maxspeed:forward', 'maxspeed:backward', 'lanes',
-       'surface', 'tunnel', 'amenity', 'parking')
+       'surface', 'smoothness', 'tunnel', 'amenity', 'parking')
 POINT = {'traffic_signals', 'crossing', 'mini_roundabout', 'stop', 'give_way'}
 
 

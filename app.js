@@ -816,7 +816,7 @@
     $('#dash').hidden = false; document.body.classList.add('dash-on');
     keepAwake(); startGps();
     if (!trip) startTrip(true);   // al abrir el salpicadero el recorrido empieza solo
-    renderDash(); applyNight();
+    renderDash();
     // v55: ya no se enciende el micrófono solo al abrir (pedía permiso sin avisar): lo hace INICIALIZAR.
     // Si ya tenía permiso de antes en esta apertura (volver de Datos), se reanuda sin preguntar.
     const T = window.VoyagerTurn; if (T && T.earWanted() && earGranted) T.earStart().then(renderDash);
@@ -828,7 +828,6 @@
     if (!trip) stopGps();
     if (window.VoyagerTurn) { if (window.VoyagerTurn.ear().on) earGranted = true; window.VoyagerTurn.earStop(); }
     window.dispatchEvent(new Event('voyager-dash-close'));
-    applyNight();
   }
   // ---------- Momentos para la dashcam (frenazos fuertes, baches y marcas a mano) ----------
   const MARK = { frenazo: 'Frenazo fuerte', bache: 'Bache', manual: 'Marcado a mano', averia: 'Avería o chivato' };
@@ -934,10 +933,6 @@
   if ('IntersectionObserver' in window) new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !diaryVisible) { diaryVisible = true; drawDiaryMap(); } }).observe($('#diaryMap'));
   else diaryVisible = true;
 
-  // ---------- Modo noche (pantalla oscura y roja para no deslumbrar) ----------
-  const NIGHT_KEY = 'voyager.night';   // auto (de noche y solo en el coche) · on · off
-  let nightPref = 'auto'; try { nightPref = localStorage.getItem(NIGHT_KEY) || 'auto'; } catch {}
-  let lastSunPos = null; try { lastSunPos = JSON.parse(localStorage.getItem('voyager.sunPos')); } catch {}
   // Altura del sol en grados (cálculo astronómico sencillo, sin internet)
   function sunAlt(lat, lon, t) {
     const r = Math.PI / 180, d = t / 86400000 - 10957.5;
@@ -947,27 +942,7 @@
     const gmst = (18.697374558 + 24.06570982441908 * d) % 24, H = (gmst * 15 + lon) * r - ra;
     return Math.asin(Math.sin(lat * r) * Math.sin(dec) + Math.cos(lat * r) * Math.cos(dec) * Math.cos(H)) / r;
   }
-  function nightNow() {
-    if (nightPref === 'on') return true;
-    if (nightPref === 'off') return false;
-    if ($('#dash').hidden && !trip) return false;
-    const p = gps || lastSunPos || { lat: 40.656, lon: -4.7 };
-    return sunAlt(p.lat, p.lon, Date.now()) < -3;
-  }
-  function applyNight() {
-    if (gps && (!lastSunPos || Math.abs(gps.lat - lastSunPos.lat) + Math.abs(gps.lon - lastSunPos.lon) > 0.5)) {
-      lastSunPos = { lat: Math.round(gps.lat * 10) / 10, lon: Math.round(gps.lon * 10) / 10 }; try { localStorage.setItem('voyager.sunPos', JSON.stringify(lastSunPos)); } catch {}
-    }
-    const on = nightNow();
-    document.documentElement.classList.toggle('night', on);
-    const b = $('#dashNight'); if (b) { b.textContent = { auto: '🌙 A', on: '🌙', off: '☀️' }[nightPref]; b.title = { auto: 'Modo noche automático', on: 'Modo noche siempre', off: 'Modo noche apagado' }[nightPref]; }
-    const s = $('#nightSel'); if (s && s.value !== nightPref) s.value = nightPref;
-  }
-  const setNight = v => { nightPref = v; try { localStorage.setItem(NIGHT_KEY, v); } catch {} applyNight(); };
-  $('#dashNight').addEventListener('click', () => setNight({ auto: 'on', on: 'off', off: 'auto' }[nightPref]));
-  $('#nightSel').addEventListener('change', e => setNight(e.target.value));
   $('#dashMark').addEventListener('click', () => trip ? addMark('manual') : alert('Empieza un recorrido para poder marcar momentos.'));
-  setInterval(applyNight, 30000);
   window.VoyagerSun = { sunAlt };
 
   // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
@@ -990,6 +965,17 @@
     let best = null, err = 1;
     GEARS.forEach((g, i) => { const e = Math.abs(Math.log(k / g)); if (e < err) { err = e; best = i + 1; } });
     return err < 0.12 ? best : null;   // si no cuadra con ninguna, está con el embrague pisado o en punto muerto
+  }
+  // Escala de vueltas (v84): rayas finas hasta 5.000, en rojo desde 4.200 (el 2.5 CRD corta poco después)
+  const TACH = { n: 46, max: 5000, red: 4200 };
+  function drawTach(rpm, g) {
+    const s = $('#dTach'), b = $('#dGearBox');
+    b.hidden = !g; b.textContent = g || '';
+    s.toggleAttribute('hidden', rpm == null); if (rpm == null) return;
+    if (!s.firstChild) s.innerHTML = Array.from({ length: TACH.n }, (_, i) => `<rect x="${(i * 4.7).toFixed(1)}" y="${i % 9 ? 5 : 0}" width="2" height="${i % 9 ? 12 : 17}" rx="1"${i / (TACH.n - 1) * TACH.max >= TACH.red ? ' class="red"' : ''}/>`).join('')
+      + [1, 2, 3, 4, 5].map(k => `<text x="${(k * 42.3 + 1).toFixed(1)}" y="31">${k}</text>`).join('');
+    const on = Math.round(rpm / TACH.max * (TACH.n - 1));
+    s.querySelectorAll('rect').forEach((r, i) => r.classList.toggle('on', i <= on));
   }
   function renderDash() {
     const d = $('#dash'); if (!d || d.hidden) return;
@@ -1052,8 +1038,9 @@
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
     $('#dSpeedSrc').textContent = 'km/h';
-    const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
-    $('#dSub').textContent = sub || (ok ? '' : 'OBD sin conectar');
+    // v84: la marcha va en su recuadro y las vueltas en la escala de rayas; debajo solo queda el aviso, si lo hay
+    drawTach(ok ? rpm : null, g);
+    $('#dSub').textContent = hint !== 'marcha' ? hint : ok ? '' : 'OBD sin conectar';
     $('#dSub').classList.toggle('warn', hint !== 'marcha' && hint !== '');
     if ($('#dClock2')) $('#dClock2').textContent = $('#dClock').textContent;
   }
@@ -1400,7 +1387,6 @@
     db.dtcEvents = (db.dtcEvents || []).filter(x => x.id !== id); markDeleted(id); save(); renderVig();
   });
   $('#vigSaw').addEventListener('click', sawLight);
-  $('#dashSaw').addEventListener('click', sawLight);
   setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
 
 

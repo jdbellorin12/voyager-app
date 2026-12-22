@@ -54,9 +54,10 @@
     const d = db(); if (!d) return;
     const R = d.roads = d.roads || {}, k = key(lat, lon), t = Math.round(NOW() / 60000);   // minutos
     let c = R[k];
-    if (!c) { c = R[k] = { la: +lat.toFixed(5), lo: +lon.toFixed(5), n: 0, r: 0, p: [] }; }
+    if (!c) { c = R[k] = { la: +lat.toFixed(5), lo: +lon.toFixed(5), n: 0, r: 0, p: [] }; ST = null; }
     const T = window.VoyagerTurn, g = window.VoyagerApp && window.VoyagerApp.gps(), st = T && T.street && T.mapReady && T.mapReady() && g ? T.street(g) : null;
-    if (st && st.name && st.d < 15) { c.s = st.name; c.sf = surfOf(st.tags); }
+    if (st && st.name && st.d < 15) { if (c.s !== st.name) ST = null; c.s = st.name; c.sf = surfOf(st.tags); }
+    feel(st && st.d < 15 ? st.name || '' : null, r, cf);
     // la misma pasada (mismo viaje, menos de 2 min): se junta con la anterior
     const lastP = c.p[c.p.length - 1];
     if (lastP && M.trip[k] && t - lastP[0] <= 2) { lastP[1] = Math.round((lastP[1] + r) / 2 * 100) / 100; if (cf) lastP[2] = Math.max(lastP[2] || 0, cf); }
@@ -75,27 +76,84 @@
 
   // ---------------------------------------------------------------- Qué tal está cada tramo
   // ¿Asfalto o adoquín? Manda lo que tú digas para esa calle; luego el mapa; si el mapa no lo sabe, la vibración:
-  // alta (≥ VIB) en todas las pasadas (al menos 2) o en casi toda la calle, y pareja (sin picos sueltos).
+  // alta (≥ VIB) en todas las pasadas (al menos 2) o en casi toda la calle o ese trozo, y pareja (sin picos sueltos).
   const VIB = 1.2;
   const own = () => (db() && db().roadSurf) || {};
-  let K = null;   // calles sin dato en el mapa que por la vibración parecen de adoquín
-  function vibStreets() {
-    const R = (db() && db().roads) || {}, by = {};
-    for (const c of Object.values(R)) if (c.s && !c.sf) (by[c.s] = by[c.s] || []).push(c.r);
-    K = new Set(Object.entries(by).filter(([, v]) => v.length >= 3 && v.filter(x => x >= VIB).length >= v.length * 0.7).map(([s]) => s));
-    return K;
+  const VIBL = 1.1;   // v84: para aprender una calle entera basta algo menos, porque cuentan muchas medidas a la vez
+  const evenL = cs => { const cf = cs.flatMap(c => (c.p || []).map(x => x[2])).filter(Boolean); return !cf.length || cf.filter(x => x < 4.5).length >= cf.length / 2; };
+  let ST = null, stR = null;   // tramos medidos de cada calle (se rehace al medir un tramo nuevo)
+  function streetCells(s) {
+    const R = (db() && db().roads) || {};
+    if (!ST || R !== stR) { ST = {}; stR = R; for (const c of Object.values(R)) if (c.s) (ST[c.s] = ST[c.s] || []).push(c); }
+    return ST[s] || [];
+  }
+  // v84 (Jesús 22/12/2026): la app aprende sola qué calles son de adoquín, aunque el mapa no lo diga o diga asfalto.
+  // Cuentan las medidas de esa calle a menos de 60 m (una calle puede ser de adoquín solo a trozos) y las de toda la
+  // calle. Si el mapa dice que es asfalto se piden más pruebas, porque un asfalto muy roto también vibra.
+  // Probado con sus 10.870 tramos: reconoce 118 de los 136 que el mapa ya da como adoquín.
+  const share = cs => { let n = 0, hi = 0; for (const c of cs) for (const x of c.p || []) { n++; if (x[1] >= VIBL) hi++; } return { n, q: n ? hi / n : 0 }; };
+  function learned(s, lat, lon, sf) {
+    const all = streetCells(s); if (all.length < 2) return false;
+    const N = sf === 'as' ? 5 : 3, Q0 = sf === 'as' ? 0.8 : 0.75;
+    const near = all.filter(c => distM(c.la, c.lo, lat, lon) < 60), a = share(near);
+    if (near.length >= 2 && a.n >= N && a.q >= Q0 && evenL(near)) return true;
+    if (near.length && a.q < 0.5) return false;                         // justo aquí no vibra: este trozo no lo es
+    const b = share(all); return all.length >= 3 && b.n >= N && b.q >= Q0 && evenL(all);
   }
   const even = c => { const cf = c.p.map(x => x[2]).filter(Boolean); return !cf.length || cf.filter(x => x < 4.5).length >= cf.length / 2; };
   function kind(c) {
     const o = c.s && own()[c.s]; if (o) return o;
-    if (c.sf === 'ad' || c.sf === 'as') return c.sf;
-    if (c.p && c.p.length >= 2 && c.p.every(x => x[1] >= VIB) && even(c)) return 'ad';
-    if (c.s && (K || vibStreets()).has(c.s) && c.r >= VIB * 0.8) return 'ad';
-    return 'as';
+    if (c.sf === 'ad') return 'ad';
+    if (c.sf !== 'as' && c.p && c.p.length >= 2 && c.p.every(x => x[1] >= VIB) && even(c)) return 'ad';
+    return c.s && c.r >= VIBL * 0.8 && learned(c.s, c.la, c.lo, c.sf) ? 'ad' : 'as';
+  }
+  // ¿Es de adoquín la calle por la que vas? (para el escenario 3D). Manda lo que tú digas; luego el mapa, lo aprendido y,
+  // la primera vez que pasas, lo que se nota ahora mismo: dos medidas seguidas (50 m) altas y parejas.
+  const Now = { s: null, v: false };
+  function feel(s, r, cf) {
+    if (s !== Now.s) { Now.s = s; Now.v = false; Now.hi = 0; Now.lo = 0; Now.rs = []; }
+    if (NOW() - (Now.t || 0) > 30000) Now.rs = [];
+    Now.rs.push(r); if (Now.rs.length > 3) Now.rs.shift();
+    if (r >= 1.3 && !(cf >= 4.5)) { Now.hi++; Now.lo = 0; } else if (r < 1) { Now.lo++; Now.hi = 0; }
+    if (Now.hi >= 2) Now.v = true; else if (Now.lo >= 2) Now.v = false;
+    Now.t = NOW();
+  }
+  function cobble(st, lat, lon) {
+    if (!st) return false;
+    const s = st.name || '', o = s && own()[s]; if (o) return o === 'ad';
+    const sf = surfOf(st.tags); if (sf === 'ad') return true;
+    if (s && learned(s, lat, lon, sf)) return true;
+    return Now.v && Now.s === s && NOW() - Now.t < 30000;
+  }
+  // v84 (Jesús 22/12/2026): cómo está el asfalto donde vas, para dibujarlo en el 3D: 0 bueno, 1 gastado, 2 roto con baches.
+  // Sale de la mediana de los tramos medidos a menos de 45 m (de la misma calle), con las 3 últimas pasadas de cada uno:
+  // si arreglan la calle, en un par de pasadas vuelve a verse bien. Un bache notado 3 veces o más también cuenta como roto.
+  const WEAR = [0.6, 0.85];
+  // La primera vez que pasas por una calle no hay medidas de antes. Entonces, por este orden: lo que se nota ahora mismo
+  // (los 2 o 3 últimos tramos, unos 50 m), cómo está el resto de esa calle si ya la conoces en parte, y lo que diga el mapa.
+  const SMOOTH = { intermediate: 1, bad: 2, very_bad: 2, horrible: 2, very_horrible: 2, impassable: 2 };
+  const grade = v => { v = v.slice().sort((a, b) => a - b); const m = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; return m >= WEAR[1] ? 2 : m >= WEAR[0] ? 1 : 0; };
+  function guess(name, tags) {
+    if (Now.rs && Now.rs.length >= 2 && Now.s === (name || '') && NOW() - Now.t < 30000) return grade(Now.rs);
+    const all = name ? streetCells(name).filter(c => c.r > 0) : []; if (all.length >= 4) return grade(all.map(c => c.r));
+    return SMOOTH[(tags || {}).smoothness] || 0;
+  }
+  function wear(lat, lon, name, tags) {
+    const R = (db() && db().roads) || {}, i0 = Math.round(lat / 0.00022), j0 = Math.round(lon / 0.0003), v = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const c = R[`${i0 + i}_${j0 + j}`];
+      if (!c || !c.p || (name && c.s && c.s !== name) || distM(c.la, c.lo, lat, lon) > 45) continue; for (const x of c.p.slice(-3)) v.push(x[1]); }
+    let w = v.length >= 2 ? grade(v) : guess(name, tags);
+    if (w < 2 && ((db() && db().bumps) || []).some(b => b.n >= 3 && Math.abs(b.lat - lat) < 0.0003 && distM(b.lat, b.lon, lat, lon) < 20 && bumpState(b) !== 'arreglado')) w = 2;
+    return w;
+  }
+  // Las calles que ha aprendido ella sola (ni las dijiste tú ni constan en el mapa)
+  function learnedStreets() {
+    const out = {}; for (const c of Object.values((db() && db().roads) || {})) if (c.s && c.sf !== 'ad' && !own()[c.s] && kind(c) === 'ad') out[c.s] = (out[c.s] || 0) + 1;
+    return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([s, n]) => ({ s, n }));
   }
   let Q = null;   // límites de los colores, sacados de tus propias calles (asfalto con asfalto, adoquín con adoquín)
   function levels() {
-    const R = (db() && db().roads) || {}; K = null;
+    const R = (db() && db().roads) || {}; ST = null;
     const cs = Object.values(R).filter(c => c.r > 0), as = [], ad = [];
     for (const c of cs) (kind(c) === 'ad' ? ad : as).push(c.r);
     const pc = (v, q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
@@ -229,5 +287,5 @@
   }
   window.addEventListener('voyager-tab', e => { if (e.detail === 'viajes') { Q = null; render(); fillSurf(); } });
   window.addEventListener('voyager-shape', () => { Q = null; });
-  window.VoyagerRoads = { render, summary, level: r => LV[level(r)][0], adLevel: r => LVA[adLevel(r)][0], setSurf, _t: { add, trend, bumpState, key, kind, cellLevel, levels, fillSurf } };
+  window.VoyagerRoads = { render, summary, cobble, wear, learned: learnedStreets, level: r => LV[level(r)][0], adLevel: r => LVA[adLevel(r)][0], setSurf, _t: { add, feel, trend, bumpState, key, kind, cellLevel, levels, fillSurf } };
 })();

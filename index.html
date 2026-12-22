@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=83">
+<link rel="stylesheet" href="styles.css?v=84">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 83;
+window.APP_V = 84;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -156,12 +156,6 @@ window.APP_V = 83;
 
   <!-- COCHE (v75: plegada como Colección. Lo que pide atención sigue a la vista arriba; cada apartado se abre al tocar) -->
   <section id="tab-coche" class="tab">
-    <div class="card car3d-card">
-      <div id="p3d" class="p3d"><span class="wx-chip" hidden></span></div>
-      <div id="pWx" class="wx"></div>
-      <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
-      <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
-    </div>
     <p class="hint solo-note">Aquí solo queda lo que necesita el coche delante: averías, ruedas y apuntar repostajes o taller. Todo lo demás (viajes, colección, gastos, ITV…) está en el panel «La Voyager en datos».</p>
     <div class="icons stat" id="carIcons"></div>
     <div id="parkCard"></div>
@@ -335,8 +329,6 @@ window.APP_V = 83;
       <div class="fold-body">
   <section id="tab-freno" class="sub"><div id="frenoCfg"></div></section>
       </div></details>
-      <p class="hint night-row">Modo noche (pantalla oscura y roja):
-      <select id="nightSel"><option value="auto">Automático, de noche en el coche</option><option value="on">Siempre</option><option value="off">Nunca</option></select></p>
   </section>
 </main>
 
@@ -354,8 +346,8 @@ window.APP_V = 83;
     <div class="dpage dview">
       <div id="d3d" class="d3d"></div>
       <div class="dov dov-tl">
-        <div class="dspeedrow"><span id="dSpeed">—</span><span id="dLimit" class="dlimit" hidden></span></div>
-        <small id="dSpeedSrc">km/h</small><div id="dSub" class="dsub"></div>
+        <div class="dspeedrow"><span id="dSpeed">—</span><span class="dside"><span id="dGearBox" class="dgear" hidden></span><small id="dSpeedSrc">km/h</small></span></div>
+        <svg id="dTach" class="dtach" viewBox="0 0 216 34" aria-hidden="true" hidden></svg><div id="dSub" class="dsub"></div><span id="dLimit" class="dlimit" hidden></span>
       </div>
       <div class="dov dov-tr"><div id="dStreet" class="dstreet"></div><div id="dHead" class="dsub"></div></div>
       <div class="dov dov-br" id="dNotices">
@@ -378,12 +370,9 @@ window.APP_V = 83;
     <span class="wx-chip dsmall" hidden></span>
     <span class="road-chip dsmall" hidden></span>
     <span class="dspacer"></span>
-        <button id="dashSaw" title="Apuntar que ves el chivato de los calentadores">🔶 Chivato</button>
     <button id="dashMark" title="Apuntar este momento para buscarlo en la dashcam">📌</button>
-    <button id="dashNight" title="Modo noche">🌙 A</button>
     <button id="dashMic" title="Escuchar el intermitente">🎧</button>
     <button id="dashCam" title="Cámara: apagada → oculta → a la vista">📷</button>
-    <button id="dashEdit" title="Cambiar el tamaño del coche y qué datos se ven">✏️</button>
     <button id="dashObd">OBD</button>
   </div>
       <div id="dEdit" class="dedit" hidden>
@@ -396,7 +385,7 @@ window.APP_V = 83;
     </div>
     <div class="derow"><span class="dsmall">Columnas</span><span id="deCols" class="deseg"><button data-c="1">1</button><button data-c="2">2</button><button data-c="3">3</button><button data-c="4">4</button></span>
       <label class="dechk"><input type="checkbox" id="deDest"> Destinos</label></div>
-    <div class="derow"><span class="dsmall">Arriba</span><span id="deTop" class="deseg"><button data-b="dashSaw">🔶</button><button data-b="dashMark">📌</button><button data-b="dashNight">🌙</button><button data-b="dashMic">🎧</button><button data-b="dashObd">OBD</button><button data-b="dGps">GPS</button></span></div>
+    <div class="derow"><span class="dsmall">Arriba</span><span id="deTop" class="deseg"><button data-b="dashMark">📌</button><button data-b="dashMic">🎧</button><button data-b="dashObd">OBD</button><button data-b="dGps">GPS</button></span></div>
     <p class="dsmall dehint">Arrastra un recuadro para moverlo. Tócalo para ocultarlo.</p>
   </div>
       <div class="dmain">
@@ -435,39 +424,39 @@ window.APP_V = 83;
   <p>El resto de la app (libro, gasolineras, informe) funciona en cualquier navegador.</p>
   <form method="dialog"><button class="primary">Entendido</button></form>
 </dialog>
-<div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=83"></script>
-<script src="obd.js?v=83"></script>
-<script src="guia.js?v=83"></script>
-<script src="vlog.js?v=83"></script>
-<script src="app.js?v=83"></script>
-<script src="turn.js?v=83"></script>
-<script src="extras.js?v=83"></script>
-<script src="sounds.js?v=83"></script>
-<script src="tyre.js?v=83"></script>
-<script src="trends.js?v=83"></script>
-<script src="dashedit.js?v=83"></script>
-<script src="ui.js?v=83"></script>
-<script src="peajes-datos.js?v=83"></script>
-<script src="peajes.js?v=83"></script>
-<script src="zbe-datos.js?v=83"></script>
-<script src="zbe-aparca.js?v=83"></script>
-<script src="zbe.js?v=83"></script>
-<script src="rotonda.js?v=83"></script>
-<script src="nav.js?v=83"></script>
-<script src="camera.js?v=83"></script>
-<script src="predict.js?v=83"></script>
-<script src="calles.js?v=83"></script>
-<script src="viajecam.js?v=83"></script>
-<script src="fotos.js?v=83"></script>
-<script src="coleccion.js?v=83"></script>
-<script src="recuerdos.js?v=83"></script>
-<script src="freno.js?v=83"></script>
-<script src="pliegues.js?v=83"></script>
-<script src="uso.js?v=83"></script>
+<script src="iconos.js?v=84"></script>
+<script src="dtc.js?v=84"></script>
+<script src="obd.js?v=84"></script>
+<script src="guia.js?v=84"></script>
+<script src="vlog.js?v=84"></script>
+<script src="app.js?v=84"></script>
+<script src="turn.js?v=84"></script>
+<script src="extras.js?v=84"></script>
+<script src="sounds.js?v=84"></script>
+<script src="tyre.js?v=84"></script>
+<script src="trends.js?v=84"></script>
+<script src="dashedit.js?v=84"></script>
+<script src="ui.js?v=84"></script>
+<script src="peajes-datos.js?v=84"></script>
+<script src="peajes.js?v=84"></script>
+<script src="zbe-datos.js?v=84"></script>
+<script src="zbe-aparca.js?v=84"></script>
+<script src="zbe.js?v=84"></script>
+<script src="rotonda.js?v=84"></script>
+<script src="nav.js?v=84"></script>
+<script src="camera.js?v=84"></script>
+<script src="predict.js?v=84"></script>
+<script src="calles.js?v=84"></script>
+<script src="viajecam.js?v=84"></script>
+<script src="fotos.js?v=84"></script>
+<script src="coleccion.js?v=84"></script>
+<script src="recuerdos.js?v=84"></script>
+<script src="freno.js?v=84"></script>
+<script src="pliegues.js?v=84"></script>
+<script src="uso.js?v=84"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=83"></script>
+<script type="module" src="car3d.js?v=84"></script>
 </body>
 </html>

@@ -549,7 +549,9 @@
         if (o.length > 1) arms.push(o);
       }
     }
-    return { ring: [...set].map(w => w.n.map(id => Map.nodes[id])), arms };
+    const la = [...ids].map(id => Map.nodes[id][0]), lo = [...ids].map(id => Map.nodes[id][1]);
+    const d = Math.max((Math.max(...la) - Math.min(...la)) * 110540, (Math.max(...lo) - Math.min(...lo)) * 111320 * Math.cos(rad(lat)));   // de lado a lado, en metros
+    return { d, ring: [...set].map(w => w.n.map(id => Map.nodes[id])), arms };
   }
   // Calle por la que voy: el tramo más cercano que lleva mi dirección
   function mapWhere(g) {
@@ -568,6 +570,24 @@
   }
   // Para el nombre de la calle y el escenario: con rumbo, el tramo que lleva tu dirección; sin rumbo
   // (parado o muy despacio), el más cercano si está muy pegado.
+  // v84: cómo de urbano es el sitio según el mapa guardado: metros de calles de barrio a menos de 300 m y cuántas calles
+  // con nombre hay a poco más de 1 km. Funciona sin conexión.
+  const URB = /^(residential|living_street)$/;
+  function aroundAt(lat, lon) {
+    if (!Map.ways.length) return null;
+    const kx = 111320 * Math.cos(rad(lat)), names = new Set(); let res = 0;
+    for (const w of Map.ways) {
+      const u = URB.test(w.hw); if (!u && w.hw !== 'tertiary') continue;
+      let min = 1e9, p = null;
+      for (const id of w.n) {
+        const n = Map.nodes[id], q = [(n[1] - lon) * kx, (n[0] - lat) * 110540]; min = Math.min(min, Math.hypot(q[0], q[1]));
+        if (u && p) { const L = Math.hypot(q[0] - p[0], q[1] - p[1]), k = Math.max(1, Math.round(L / 20)); for (let i = 0; i < k; i++) { const f = (i + 0.5) / k; if (Math.hypot(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f) < 300) res += L / k; } }
+        p = q;
+      }
+      const nm = w.t && w.t.name; if (nm && min < 1100) names.add(nm);
+    }
+    return { res, names: names.size };
+  }
   function streetAt(g) {
     if (!Map.ways.length) return null;
     let w = g.heading != null && (g.speed == null || g.speed >= 4) ? mapWhere(g) : null;
@@ -590,7 +610,7 @@
       const off = Math.abs(angDiff(g.heading, bearing(g.lat, g.lon, lat, lon))); return off < 28 && d * Math.sin(rad(off)) < 14 ? d : null; };
     for (const p of Map.pts || []) { const d = cone(p.lat, p.lon); if (d != null) out.push({ id: p.id, k: p.k, d }); }
     let ro = null;
-    for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true }; }
+    for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true, lat: n[0], lon: n[1] }; }
     if (ro) out.push(ro);
     // v42: cruces (un nudo donde se juntan dos calles o más), para anticipar frenadas
     const here = mapWhere(g), mine = here && here.w;
@@ -936,6 +956,7 @@
   // Al terminar el recorrido se olvida la ruta: si no, el próximo viaje usaba la de antes (otras calles)
   window.addEventListener('voyager-trip-end', () => { Route.r = null; Route.off = 0; lsSet('voyager.route', null); info.next = null; });
   window.VoyagerTurn = {
+    around: aroundAt,
     corridor,
     audio: () => Ear.on && Ear.ctx ? { ctx: Ear.ctx, src: Ear.src } : null,
     limit: () => { const h = Map.here; if (!h) return null; const w = h.w; return (h.dir === 1 ? w.msF : w.msB) || w.ms || null; },

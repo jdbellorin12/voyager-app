@@ -166,19 +166,8 @@ body.dash-on { overflow: hidden; }
 @media (max-width: 400px) { .tabs button { font-size: 11px; } .tabs button span { font-size: 20px; } }
 
 /* ---------- Voyager en 3D y tiempo ---------- */
-.car3d-card { padding: 0; overflow: hidden; }
-.p3d { position: relative; height: min(52vw, 340px); min-height: 220px; background: #1a2230; touch-action: none; }
-.p3d canvas, .d3d canvas { display: block; width: 100% !important; height: 100% !important; }
-.car3d-card .wx { padding: 10px 14px 0; }
-.car3d-card > .hint { padding: 0 14px 12px; margin: 4px 0 0; }
-.shape-edit { padding: 0 14px 14px; }
-.shape-edit summary { cursor: pointer; font-weight: 600; color: var(--accent, #1a73e8); padding: 4px 0; }
-.shape-row { display: block; margin: 10px 0 0; font-size: 14px; }
-.shape-row span { display: flex; justify-content: space-between; gap: 8px; }
-.shape-row b { font-weight: 600; white-space: nowrap; }
-.shape-row input { width: 100%; min-height: 0; padding: 0; margin: 4px 0 0; accent-color: var(--accent, #1a73e8); }
+.d3d canvas { display: block; width: 100% !important; height: 100% !important; }
 #shapeReset { margin-top: 14px; }
-.p3d .wx-chip { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(10,14,20,.6); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 14px; }
 .dspeed { position: relative; align-self: stretch; border-radius: 16px; overflow: hidden; min-height: 38vh; }
 .d3d { position: absolute; inset: 0; touch-action: none; background: #11161e; }
 .dspeed > span, .dspeed > small { position: relative; z-index: 1; pointer-events: none; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
@@ -201,10 +190,10 @@ body.dash-on { overflow: hidden; }
 .dtop .dturn { white-space: nowrap; color: #ffb43a; font-weight: 600; }
 #dashMic.on { background: #3a2a08; color: #ffb43a; border-color: #ffb43a; }
 /* Límite de velocidad, repostaje, aparcamiento y baches */
-.dspeed > span.dlimit { position: absolute; top: 10px; right: 10px; z-index: 2; width: 74px; height: 74px; margin: 0; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: #fff; color: #111; border: 8px solid #d93025; box-sizing: border-box; font-size: 30px !important; letter-spacing: -0.03em; text-shadow: none; }
+.dlimit { display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; margin-top: 10px; border: 6px solid #d93025; border-radius: 50%; background: #fff; color: #111;
+  box-sizing: border-box; font-size: 22px; font-weight: 600; letter-spacing: -0.03em; text-shadow: none; }
 .dlimit.over { animation: limpulse 1s ease-in-out infinite; }
-.dlimit.guess { border-style: dashed !important; opacity: .85; }
+.dlimit.guess { opacity: .6; }
 .dlimit[hidden] { display: none !important; }
 @keyframes limpulse { 50% { transform: scale(1.08); } }
 #dSpeed.over { color: #ff6b5e; }
@@ -227,20 +216,11 @@ body.dash-on { overflow: hidden; }
 .dtile span { color: var(--muted); font-size: 13px; }
 .diary-map { height: 320px; border-radius: 10px; margin: 12px 0; z-index: 0; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
-.night-row select { margin-left: 4px; }
 .wide-btn.button { display: block; text-align: center; margin: 4px 0 12px; }
 
 /* ---------- Dashcam: aviso de momento apuntado ---------- */
 #dash .dmark { color: #e3a008; font-weight: 600; }
 
-/* ---------- Modo noche: todo oscuro y solo en rojo ---------- */
-:root.night { color-scheme: dark; --bg: #000; --card: #0a0a0a; --text: #d9d9d9; --muted: #8c8c8c; --line: #222;
-  --accent: #d9d9d9; --ok: #bbb; --warn: #ddd; --bad: #fff; --chip: #141414; }
-:root.night body, :root.night #dash { background: #000; }
-:root.night button:not(.link), :root.night .button, :root.night input, :root.night select, :root.night textarea { background: #111; color: #d9d9d9; border-color: #2a2a2a; }
-:root.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.7); }
-#night { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; background: rgb(210, 24, 10); mix-blend-mode: multiply; }
-:root.night #night { display: block; }
 
 /* ---------- Tendencias ---------- */
 .tcards { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
@@ -308,9 +288,9 @@ body.dash-on { overflow: hidden; }
    v37 · Fase 1 del rediseño (maqueta aprobada el 2/12/2026)
    Gris grafito liso, iconos de línea finos, acento azul. iPad: fondo aurora.
    ===================================================================== */
-:root, :root:not(.night) { color-scheme: dark; --bg: #16171a; --card: #1f2024; --text: #f2f3f5; --muted: #8a8f98; --line: #2b2d33;
+:root, :root:root { color-scheme: dark; --bg: #16171a; --card: #1f2024; --text: #f2f3f5; --muted: #8a8f98; --line: #2b2d33;
   --accent: #4f8bff; --ok: #2fd27a; --warn: #ffb547; --bad: #ff6b6b; --chip: #27292e; --tabh: calc(62px + env(safe-area-inset-bottom)); }
-@media (prefers-color-scheme: light) { :root:not(.night) { color-scheme: dark; --bg: #16171a; --card: #1f2024; --text: #f2f3f5; --muted: #8a8f98; --line: #2b2d33; --accent: #4f8bff; --chip: #27292e; } }
+@media (prefers-color-scheme: light) { :root:root { color-scheme: dark; --bg: #16171a; --card: #1f2024; --text: #f2f3f5; --muted: #8a8f98; --line: #2b2d33; --accent: #4f8bff; --chip: #27292e; } }
 body { background: var(--bg); font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; padding-bottom: calc(var(--tabh) + 12px); }
 .card { border-color: transparent; border-radius: 16px; }
 button.primary, .bt { background: var(--accent); }
@@ -343,9 +323,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .icons button.on .ic { stroke: var(--accent); }
 .icons button.alert .ic, .icons .warn .ic { stroke: #ff5a4a; }
 .icons .warn { color: #ffb547; }
-.car3d-card { background: transparent; }
-.p3d { background: radial-gradient(80% 70% at 50% 40%, #2a2d33, #16171a); height: min(56vw, 300px); }
-.car3d-card > .hint { display: none; }
 .cards.soon .card b { display: block; margin-bottom: 4px; }
 
 /* ---------------- CONDUCIR ---------------- */
@@ -371,7 +348,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 .dov-tr { right: 18px; top: calc(18px + env(safe-area-inset-top)); text-align: right; max-width: 52%; }
 .dstreet { font-size: 19px; font-weight: 600; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .dov-tr .dsub { color: #aab3c7; font-size: 13px; margin-top: 2px; }
-#dash .dov .dlimit { position: static; width: 54px; height: 54px; border-width: 6px; font-size: 22px !important; text-shadow: none; }
 .dov-bl { left: 16px; bottom: 30px; display: flex; gap: 12px; }
 #dash .dround { width: 54px; height: 54px; min-height: 0; padding: 0; border-radius: 50%; border: none; background: rgba(58,62,72,.92); box-shadow: 0 0 0 1px #ffffff22; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 #dash .dround.blue { background: #3a73f0; }
@@ -433,9 +409,6 @@ body[data-tab="conducir"] .top, body[data-tab="conducir"] #btStatus:not(.keep) {
 }
 /* iPad sin margen lateral si la pantalla es baja (apaisado en el coche) */
 @media (min-width: 700px) and (max-height: 700px) { .dhead { padding-top: calc(8px + env(safe-area-inset-top)); padding-bottom: 6px; } .dview .d3d { bottom: 12px; } }
-/* Modo noche: el salpicadero sin aurora */
-:root.night #dash, :root.night .dview { background: #000; }
-:root.night .dov-br > span, :root.night #dash .dround { background: #111; }
 .wide-btn.button { text-decoration: none; color: inherit; }
 
 /* v38: en horizontal los datos a la derecha, con su margen de arriba */
@@ -831,7 +804,7 @@ html.nav-on #itvLockBar span { display: none; }
 h2.fold-h { margin-top: 8px; }
 
 /* v81: la app solo conduce y navega; en Coche queda un menú pequeño (averías, ruedas, apuntar). Lo demás va al panel. */
-#tab-coche > .car3d-card, #carIcons, #parkCard, #summary, #tab-viajes, #tab-coleccion,
+#carIcons, #parkCard, #summary, #tab-viajes, #tab-coleccion,
 #tab-coche details.fold:not([data-fold="dtc"]):not([data-fold="ruedas"]):not([data-fold="libro"]) { display: none !important; }
 .solo-note { margin: 4px 2px 12px; }
 
@@ -867,3 +840,35 @@ h2.fold-h { margin-top: 8px; }
 .navstop { background: rgba(255,255,255,.07); border-radius: 14px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 3px; font-size: 16px; line-height: 1.35; } .navstop small { opacity: .75; font-size: 14px; } .navstop b { font-size: 20px; }
 .navtwo { display: flex; gap: 10px; margin: 10px 0; } .navtwo button { flex: 1; min-height: 48px; font-size: 16px; } .navtwo .navforce { opacity: .75; }
 .navgoon { display: block; width: 100%; box-sizing: border-box; min-height: 54px; padding: 15px 16px; margin-top: 10px; border-radius: 14px; background: rgba(255,255,255,.1); color: inherit; font: 600 18px/1.3 inherit; font-family: inherit; text-align: left; text-decoration: none; border: 0; }
+
+/* =====================================================================
+   v84 · Línea fina: iconos de trazo en lugar de emojis (iconos.js) y números ligeros
+   ===================================================================== */
+.ico { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.26em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ico-ok { stroke: var(--ok); } .ico-warn { stroke: var(--warn); } .ico-bad { stroke: var(--bad); }
+.ico-pais { width: 1.6em; } .ico-pais text { font: 600 11.5px -apple-system, system-ui, sans-serif; text-anchor: middle; fill: currentColor; stroke: none; letter-spacing: .4px; }
+.fold-ic { background: none; width: 30px; } .fold-ic .ico { width: 26px; height: 26px; stroke-width: 1.5; vertical-align: 0; }
+.fold > summary { gap: 14px; }
+.fold.alert > summary .fold-ic { background: none; color: #ff5a4a; }
+.big, .gauge .v, .tcard .tval, .dtile b, .fnums b, .tyw b, .vc-score, .station .price { font-weight: 300; letter-spacing: -.02em; }
+/* Conducir: velocidad grande y fina, marcha en su recuadro y escala de vueltas */
+#dSpeed { font-weight: 200; letter-spacing: -.05em; font-size: clamp(64px, 21vw, 104px); }
+.dov-tl .dside { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; align-self: flex-end; padding-bottom: 4px; }
+.dov-tl .dside small { color: #e3e7ee; font-size: 13px; }
+.dgear { display: grid; place-items: center; width: 34px; height: 39px; border: 1.5px solid #fffc; border-radius: 6px; font-size: 24px; font-weight: 300; }
+.dgear[hidden], .dtach[hidden] { display: none; }
+.dtach { display: block; width: 216px; height: 34px; margin-top: 10px; }
+.dtach rect { fill: #fff; opacity: .28; } .dtach rect.red { fill: #ff4b33; } .dtach rect.on { opacity: 1; }
+.dtach text { fill: #fff; opacity: .8; font-size: 12px; text-anchor: middle; }
+.dstreet { font-weight: 500; font-size: 22px; letter-spacing: -.01em; }
+#dash .dstat { background: none; border-radius: 0; padding: 6px 2px; border-top: 1px solid #ffffff1f; }
+#dash .dstat span { font-weight: 300; letter-spacing: -.02em; }
+#dash .dtop button { background: none; border: 1px solid #ffffff24; border-radius: 12px; }
+#dash .dtop button.on { border-color: var(--accent); color: #fff; background: #4f8bff26; }
+#dash .dtop button .ico { width: 21px; height: 21px; vertical-align: -5px; }
+#dash .dtop #dClock { font-weight: 400; }
+@media (max-height: 500px) and (orientation: landscape) { .dtach { width: 168px; height: 27px; margin-top: 4px; } .dgear { width: 26px; height: 30px; font-size: 19px; } }
+.fold:not(.alert) > summary .fold-ic .ico { stroke: currentColor; }
+.dview::after { content: ''; position: absolute; inset: 0 0 auto; height: 170px; background: linear-gradient(#000a, #0000); pointer-events: none; z-index: 1; }
+.dov-tr .dsub { color: #e3e7ee; }
+#dash .dtop button { gap: 6px; }

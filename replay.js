@@ -31,8 +31,9 @@ function skyFor(el) {   // color del cielo según la altura del sol
 function emojiSprite(e) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d'); g.fillStyle = 'rgba(255,255,255,.92)'; g.beginPath(); g.arc(64, 64, 58, 0, 7); g.fill();
-  g.font = '80px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 64, 70);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
+  const map = new THREE.CanvasTexture(c), im = new Image();
+  im.onload = () => { g.drawImage(im, 28, 28, 72, 72); map.needsUpdate = true; }; im.src = window.VoyagerIconos.url(e);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false }));
   s.scale.set(4, 4, 1); return s;
 }
 
