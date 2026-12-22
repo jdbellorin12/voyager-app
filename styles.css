@@ -885,3 +885,12 @@ h2.fold-h { margin-top: 8px; }
 #recuerda .rv span { flex: 1; } #recuerda .rv small { display: block; color: #b9c2ce; font-size: 14px; } #recuerda .rv button { flex: none; min-height: 44px; padding: 0 12px; font-size: 14px; }
 #recuerda details { margin: 10px 0; } #recuerda summary { min-height: 32px; color: #9cc9ff; }
 #recuerda #recDes { width: 100%; background: #3a4250; margin: 6px 0; }
+/* v92: JuLIÁn y TOR-P. Tapa la pantalla menos la barra de abajo; los colores del chat común, los de la app */
+#julian { position: fixed; inset: 0 0 var(--tabh) 0; z-index: 59; background: var(--bg); display: flex; justify-content: center; }
+#julian[hidden] { display: none; }
+#julian .jl { --jl-fondo: var(--bg); --jl-tarjeta: var(--card); --jl-campo: var(--card); --jl-linea: #3a3d44; --jl-texto: var(--text); --jl-suave: #9aa0a8; --jl-mio: #2f62c9; --jl-mio-t: #fff;
+  --jl-ac: #2f62c9; --jl-ac-t: #fff; --jl-bien: var(--ok); --jl-mal: var(--bad); --jl-radio: 14px; width: 100%; max-width: 720px; padding: calc(12px + env(safe-area-inset-top)) 16px 0; box-sizing: border-box; }
+#julian .jl-hilo { overflow-y: auto; }
+.tabs button img { width: 32px; height: 32px; border-radius: 50%; margin: -7px 0 0; }
+.tabs button[aria-expanded="true"] { color: #fff; }
+.tabs button[aria-expanded="true"] img { box-shadow: 0 0 0 1.5px var(--accent); }
