@@ -156,12 +156,6 @@ window.APP_V = 84;
 
   <!-- COCHE (v75: plegada como Colección. Lo que pide atención sigue a la vista arriba; cada apartado se abre al tocar) -->
   <section id="tab-coche" class="tab">
-    <div class="card car3d-card">
-      <div id="p3d" class="p3d"><span class="wx-chip" hidden></span></div>
-      <div id="pWx" class="wx"></div>
-      <p class="hint">Gíralo con el dedo. Con dos dedos, acerca o aleja.</p>
-      <details class="shape-edit"><summary>Ajustar el coche</summary><div id="shapeForm"></div><button type="button" id="shapeReset">Volver a la forma original</button></details>
-    </div>
     <p class="hint solo-note">Aquí solo queda lo que necesita el coche delante: averías, ruedas y apuntar repostajes o taller. Todo lo demás (viajes, colección, gastos, ITV…) está en el panel «La Voyager en datos».</p>
     <div class="icons stat" id="carIcons"></div>
     <div id="parkCard"></div>
@@ -354,8 +348,8 @@ window.APP_V = 84;
     <div class="dpage dview">
       <div id="d3d" class="d3d"></div>
       <div class="dov dov-tl">
-        <div class="dspeedrow"><span id="dSpeed">—</span><span class="dside"><span id="dGearBox" class="dgear" hidden></span><small id="dSpeedSrc">km/h</small></span><span id="dLimit" class="dlimit" hidden></span></div>
-        <svg id="dTach" class="dtach" viewBox="0 0 216 34" aria-hidden="true" hidden></svg><div id="dSub" class="dsub"></div>
+        <div class="dspeedrow"><span id="dSpeed">—</span><span class="dside"><span id="dGearBox" class="dgear" hidden></span><small id="dSpeedSrc">km/h</small></span></div>
+        <svg id="dTach" class="dtach" viewBox="0 0 216 34" aria-hidden="true" hidden></svg><div id="dSub" class="dsub"></div><span id="dLimit" class="dlimit" hidden></span>
       </div>
       <div class="dov dov-tr"><div id="dStreet" class="dstreet"></div><div id="dHead" class="dsub"></div></div>
       <div class="dov dov-br" id="dNotices">
