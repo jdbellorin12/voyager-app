@@ -104,7 +104,8 @@
   // Intermitentes (turn.js): cruces y costumbres aprendidos; viajan solo con tus datos privados
   window.VoyagerTurnStore = { turns: () => db.turns, car: () => db.car, save: () => { save(); renderTurnInfo(); } };
   // Detecciones extra (extras.js): ruidos, baches, repostaje, aparcamiento; todo a tus datos privados
-  window.VoyagerDB = { db: () => db, save: () => save(), saveRoads: () => { pruneRoads(); saveRoads(); save(); }, render: () => render(), km: () => estimatedKm(), today: () => today() };
+  window.VoyagerDB = { db: () => db, save: () => save(), saveRoads: () => { pruneRoads(); saveRoads(); save(); }, render: () => render(), km: () => estimatedKm(), today: () => today(),
+    addEntry: f => addEntry(f), addDest: (name, query) => { db.destinations.push({ id: 'd' + Date.now(), name, query }); save(); renderDest(); renderDash(); }, maint: () => db.maint.map(m => ({ m, s: maintStatus(m) })), report: () => makeReport() };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -1402,9 +1403,8 @@
   $('#maintSelect').innerHTML = db.maint.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
   form.date.value = today();
   syncForm();
-  form.addEventListener('submit', e => {
-    e.preventDefault();
-    const f = Object.fromEntries(new FormData(form));
+  // Un apunte del libro: lo usan el formulario y JuLIÁn (julian.js)
+  function addEntry(f) {
     const entry = { id: 'l' + Date.now(), type: f.type, date: f.date, km: f.km ? +f.km : null, cost: f.cost ? +f.cost : null, notes: f.notes || '' };
     if (f.type === 'repostaje') { entry.liters = f.liters ? +f.liters : null; entry.station = f.station || ''; entry.full = !!f.full; }
     if (f.type === 'mantenimiento') {
@@ -1413,8 +1413,12 @@
       if (m && (!m.last || m.last.date <= f.date)) m.last = { date: f.date, km: entry.km };
     }
     db.log.push(entry); save();
-    form.reset(); form.date.value = today(); syncForm();
     render();
+  }
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    addEntry(Object.fromEntries(new FormData(form)));
+    form.reset(); form.date.value = today(); syncForm();
   });
   function consumption() { const o = officialFuel(); return o.real ? o.l100 : null; }
   function renderLibro() {
