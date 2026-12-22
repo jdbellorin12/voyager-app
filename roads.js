@@ -53,6 +53,15 @@ export function settingOf(b150, places) {
   if (b150 > 6 || inside.length) return 'pueblo';
   return 'campo';
 }
+// v84: qué rotonda se dibuja. El tamaño real (metros de lado a lado por el centro de la calzada; 0 si es una de las
+// pintadas en el suelo) decide la isleta y el entorno decide lo que la rodea: 1 de cada 4 rotondas de Ávila es pequeña.
+export const RO_SMALL = 22;
+export function roundaboutScene(setting, d) {
+  const small = d != null && d < RO_SMALL;
+  if (setting === 'ciudad') return small ? 'rotonda_barrio' : 'rotonda_ciudad';
+  if (setting === 'pueblo') return d != null && d >= 30 ? 'rotonda_ciudad' : 'rotonda_mini';
+  return setting === 'poligono' ? 'rotonda_poligono' : 'rotonda';
+}
 // Lo que hay a los lados en el campo, según los usos del suelo cercanos
 export function landOf(tags) {
   const has = f => tags.some(f);
@@ -132,7 +141,7 @@ export function interpret(els, lat, lon, extra = {}) {
   else if (svc && tagsAll.some(t => /^(rest_area|services)$/.test(t.highway || ''))) kind = 'descanso';
   else if (kind === 'calle' && /^(sett|cobblestone|unhewn_cobblestone|paving_stones)$/.test(w0.surface || '')) kind = 'casco';
   else if ((kind === 'carretera' || kind === 'tierra') && setting === 'campo' && (Math.abs(extra.slope || 0) > 0.05 || tagsAll.some(t => t.mountain_pass === 'yes'))) kind = 'puerto';
-  return { kind, name: w0.name || w0.ref || '', setting, land, town: town ? town.name : '', features: [...f] };
+  return { kind, tags: w0, name: w0.name || w0.ref || '', setting, land, town: town ? town.name : '', features: [...f] };
 }
 
 // ---------------------------------------------------------------- Escenarios

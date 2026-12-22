@@ -549,7 +549,9 @@
         if (o.length > 1) arms.push(o);
       }
     }
-    return { ring: [...set].map(w => w.n.map(id => Map.nodes[id])), arms };
+    const la = [...ids].map(id => Map.nodes[id][0]), lo = [...ids].map(id => Map.nodes[id][1]);
+    const d = Math.max((Math.max(...la) - Math.min(...la)) * 110540, (Math.max(...lo) - Math.min(...lo)) * 111320 * Math.cos(rad(lat)));   // de lado a lado, en metros
+    return { d, ring: [...set].map(w => w.n.map(id => Map.nodes[id])), arms };
   }
   // Calle por la que voy: el tramo más cercano que lleva mi dirección
   function mapWhere(g) {

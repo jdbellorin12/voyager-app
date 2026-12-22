@@ -306,6 +306,8 @@ function showStreet() {
 // gasolinera y el casco histórico en 1-2 segundos, sin esperar a otra consulta (antes se quedaban pegados).
 const Fast = { cand: null, n: 0, nameCand: '', nameN: 0, label: '', t: 0 };
 const COBBLE = /^(sett|cobblestone|unhewn_cobblestone|paving_stones)$/;
+// v84: adoquín según lo que tú digas, el mapa o lo que la app ha aprendido por la vibración (calles.js)
+const cobbled = (st, g) => window.VoyagerRoads && VoyagerRoads.cobble ? VoyagerRoads.cobble(st, g.lat, g.lon) : COBBLE.test((st.tags || {}).surface || '');
 function fastKind(g) {
   const T = window.VoyagerTurn; if (!T || !T.street || !T.mapReady()) return null;
   const kmh = g.speed != null ? g.speed : (Brake.ms || 0) * 3.6;
@@ -317,7 +319,7 @@ function fastKind(g) {
   else if (st) {
     const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0;
     kind = classify([{ tags: st.tags }], urban, false, false);
-    if (kind === 'calle' && COBBLE.test(st.tags.surface || '')) kind = 'casco';
+    if (kind === 'calle' && cobbled(st, g)) kind = 'casco';
     road = kind;
     // lo que solo sabe la consulta grande (área de descanso, puerto de montaña) se respeta en carretera
     if (/^(descanso|puerto)$/.test(Road.heavy || '') && /^(carretera|autovia|tierra)$/.test(kind || '') && Date.now() - Road.heavyT < 60000) kind = Road.heavy;
@@ -397,6 +399,7 @@ async function roadFromGps(g) {
   Road.busy = true; Road.lastQ = now; Road.lastPos = here;
   try {
     const r = await detectRoad(g.lat, g.lon, { alt: g.alt, slope: slopeNow(), ms: Brake.ms });
+    if (/^(calle|casco)$/.test(r.kind)) r.kind = cobbled({ name: r.name, tags: r.tags }, g) ? 'casco' : 'calle';
     const kind = r.kind || (Brake.ms > 26 ? 'autovia' : null), env = { setting: r.setting, land: r.land };
     spawnFeatures(r.features);
     Road.heavy = kind; Road.heavyT = Date.now();
