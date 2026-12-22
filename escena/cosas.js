@@ -1,8 +1,8 @@
 // Cosas sueltas sobre la carretera: lo que aparece delante según el mapa (paso de cebra, semáforo, stop…) y los
 // coches y personas que ve la cámara. Medidas en metros; la Voyager va en x = 1,85 y mira hacia −Z.
 import * as THREE from 'three';
-import { canvasTex, bend, rng } from './comun.js?v=90';
-import { Obra, materiales, coches, camion, PINT } from './escenarios.js?v=90';
+import { canvasTex, bend, rng } from './comun.js?v=91';
+import { Obra, materiales, coches, camion, PINT } from './escenarios.js?v=91';
 
 const tx = new Map(); export const tex = (k, f) => { if (!tx.has(k)) tx.set(k, canvasTex(256, 256, f)); return tx.get(k); };
 const poli = (g, n, r, a0, c) => { g.fillStyle = c; g.beginPath(); for (let i = 0; i < n; i++) { const a = a0 + i / n * Math.PI * 2; g.lineTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); } g.fill(); };

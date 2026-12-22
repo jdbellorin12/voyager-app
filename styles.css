@@ -880,3 +880,8 @@ h2.fold-h { margin-top: 8px; }
 #recuerda .rbt { display: flex; gap: 8px; margin-top: 10px; }
 #recuerda button { flex: 1; min-height: 46px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 600; background: #3a4250; color: #fff; }
 #recuerda #recVer, #recuerda #recYa { background: #1f8f5f; } #recuerda #recYa { width: 100%; }
+/* v91: qué vídeos sacar, con «Está borrado» */
+#recuerda .rnota { margin: 10px 0 4px; color: #cfd6e0; } #recuerda .rv { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #ffffff1f; }
+#recuerda .rv span { flex: 1; } #recuerda .rv small { display: block; color: #b9c2ce; font-size: 14px; } #recuerda .rv button { flex: none; min-height: 44px; padding: 0 12px; font-size: 14px; }
+#recuerda details { margin: 10px 0; } #recuerda summary { min-height: 32px; color: #9cc9ff; }
+#recuerda #recDes { width: 100%; background: #3a4250; margin: 6px 0; }
