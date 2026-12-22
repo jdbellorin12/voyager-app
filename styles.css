@@ -800,7 +800,7 @@ html.nav-on #itvLockBar span { display: none; }
 .navsheet .navzl.pronto { border-left-color: #2f8bff; }
 .navsheet .navzbe .navzl { background: none; padding: 0 0 0 8px; }
 .navzbebtn { float: right; margin-top: -40px; margin-right: 44px; background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
-.navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin-top: 6px; font-size: 15px; }
+.navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin: 6px 10px 10px; position: relative; z-index: 1; font-size: 15px; }
 /* v73: preguntas sobre viajes (Menos coche) */
 .fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
 .fq > b { display: block; margin-bottom: 4px; }
@@ -864,3 +864,6 @@ h2.fold-h { margin-top: 8px; }
 .navopt i { font-style: normal; font-size: 16px; display: flex; justify-content: space-between; width: 100%; padding: 0 6px; box-sizing: border-box; margin-top: 4px; } .navopt i u { text-decoration: none; opacity: .8; }
 .navopt span + i { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.22); }
 .navone small { font-size: 17px; font-weight: 400; opacity: .8; }
+.navstop { background: rgba(255,255,255,.07); border-radius: 14px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 3px; font-size: 16px; line-height: 1.35; } .navstop small { opacity: .75; font-size: 14px; } .navstop b { font-size: 20px; }
+.navtwo { display: flex; gap: 10px; margin: 10px 0; } .navtwo button { flex: 1; min-height: 48px; font-size: 16px; } .navtwo .navforce { opacity: .75; }
+.navgoon { display: block; width: 100%; box-sizing: border-box; min-height: 54px; padding: 15px 16px; margin-top: 10px; border-radius: 14px; background: rgba(255,255,255,.1); color: inherit; font: 600 18px/1.3 inherit; font-family: inherit; text-align: left; text-decoration: none; border: 0; }

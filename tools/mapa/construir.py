@@ -3,7 +3,7 @@
 
 Uso: python3 -I tools/mapa/construir.py <carpeta con *.json de Overpass> <carpeta de salida>
 
-Consulta de cada descarga (0,2° x 0,2°): calles y carreteras (motorway … living_street y sus enlaces), aparcamientos y
+Cada descarga cubre 0,2° x 0,2° y se llama <lat>_<lon>.json (o <lat>_<lon>_0.1.json si es de 0,1° x 0,1°). Consulta: calles y carreteras (motorway … living_street y sus enlaces), aparcamientos y
 gasolineras, con `out body` de las vías y sus nodos. Datos © colaboradores de OpenStreetMap, licencia ODbL.
 
 Cada trozo cubre 0,1° x 0,1° y se llama <lat*10>_<lon*10>.json (por la esquina de abajo a la izquierda):
@@ -29,8 +29,9 @@ def main(src, out):
     for name in sorted(os.listdir(src)):
         if not name.endswith('.json'):
             continue
-        a, o = map(float, name[:-5].split('_'))
-        region |= {(cell(a) + i, cell(o) + j) for i in (0, 1) for j in (0, 1)}
+        a, o, size = map(float, (name[:-5] + '_0.2').split('_')[:3])
+        side = range(round(size / STEP))
+        region |= {(cell(a) + i, cell(o) + j) for i in side for j in side}
         with open(os.path.join(src, name)) as f:
             els = json.load(f)['elements']
         for e in els:
