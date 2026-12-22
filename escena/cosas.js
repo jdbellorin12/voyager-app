@@ -1,8 +1,8 @@
 // Cosas sueltas sobre la carretera: lo que aparece delante según el mapa (paso de cebra, semáforo, stop…) y los
 // coches y personas que ve la cámara. Medidas en metros; la Voyager va en x = 1,85 y mira hacia −Z.
 import * as THREE from 'three';
-import { canvasTex, bend, rng } from './comun.js?v=85';
-import { Obra, materiales, coches, camion, PINT } from './escenarios.js?v=85';
+import { canvasTex, bend, rng } from './comun.js?v=86';
+import { Obra, materiales, coches, camion, PINT } from './escenarios.js?v=86';
 
 const tx = new Map(), tex = (k, f) => { if (!tx.has(k)) tx.set(k, canvasTex(256, 256, f)); return tx.get(k); };
 const poli = (g, n, r, a0, c) => { g.fillStyle = c; g.beginPath(); for (let i = 0; i < n; i++) { const a = a0 + i / n * Math.PI * 2; g.lineTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); } g.fill(); };
@@ -31,7 +31,7 @@ export function cosa(f, c) {
   if (f === 'peaje') { o.box('pint', C, 5.2, 0, W + 20, 0.8, 9, 0xf1f1ec); o.box('pint', C, 5.35, 0, W + 20.1, 0.3, 9.1, 0x0b4fa0); for (let k = -3; k <= 3; k++) { const x = 1.85 + (k + 0.5) * 4.4; o.box('hormigon', x, 0, 0, 1.3, 0.22, 11, 0xd8d4ca, { uv: 3 }); o.box('pint', x, 0.2, 0, 1.15, 1.0, 2.8, 0xe9e8e2); o.box('cristal', x, 1.2, 0, 1.1, 1.1, 2.7, 0x46565d); o.box('pint', x, 2.3, 0, 1.25, 0.2, 3, 0xd9a520); o.cyl('metal', x, 2.5, 0, 0.12, 0.12, 2.7, 0x9a9da0); } for (let k = -2; k <= 2; k++) { const x = 1.85 + k * 4.4; o.box('luz', x, 5.12, 4.4, 0.7, 0.05, 0.5, 0xeaf6ff); } }
   o.fin(G); return G;
 }
-export const quita = G => G.traverse(m => { if (m.geometry && !m.userData.comun) m.geometry.dispose(); if (m.userData.propio) m.material.dispose(); });
+export const quita = G => G.traverse(m => { if (m.geometry && !m.userData.comun) m.geometry.dispose(); if (m.userData.propio && m.material) m.material.dispose(); });
 
 // Lo que ve la cámara, sin etiquetas. Cada uno lleva su propio material para poder aparecer y desaparecer poco a poco.
 let PER = null; const az = rng(77);

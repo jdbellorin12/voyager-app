@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Mundo } from './escena/mundo.js?v=85';
-import { TXT, aparcada } from './escena/escenarios.js?v=85';
-import { visto, funde, quita } from './escena/cosas.js?v=85';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=85';
+import { Mundo } from './escena/mundo.js?v=86';
+import { TXT, aparcada } from './escena/escenarios.js?v=86';
+import { visto, funde, quita } from './escena/cosas.js?v=86';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=86';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -515,29 +515,30 @@ let lastFixFull = null;
 // con el motor en marcha, a 7 km/h dos veces seguidas; sin OBD, a 8 km/h tres veces y tras alejarse del sitio (así no
 // cuenta ir andando hacia ella).
 const AP_KEY = 'voyager.aparcada';
-const Ap = { on: true, motor: false, rpmT: 0, n: 0, stillT: 0, ini: null, savedT: 0, rec: null, t0: Date.now() };
+const Ap = { on: true, motor: false, bajas: 0, rpmT: 0, sale: 0, n: 0, stillT: 0, ini: null, savedT: 0, rec: null, t0: Date.now() };
 try { Ap.rec = JSON.parse(localStorage.getItem(AP_KEY)); } catch {}
 function apEscena() {   // el sitio guardado; si no hay, o ahora está en otra parte, lo que diga el mapa
   const p = lastFixFull, r = Ap.rec; if (r && !(p && p.acc < 50 && distM(r, p) > 300)) return aparcada(r.clave);
   return aparcada(claveEscena());
 }
 function apPon(on) {
-  Ap.on = on; Ap.n = 0; Ap.ini = null; Ap.stillT = 0; if (on) Ap.motor = false; else Ap.motor = true;
+  Ap.on = on; Ap.n = 0; Ap.ini = null; Ap.stillT = 0; if (on) Ap.motor = false; else { Ap.motor = true; Ap.sale = Date.now(); }
   Sitio.t = 0; Ap.t0 = Date.now(); if (on) apFija(); else escenaAhora(); apLuces();
 }
 function apFija() { const k = apEscena(); if (k !== Sitio.clave) { Sitio.clave = k; views.forEach(v => v.cambia(k)); } }
 function apLuces() { const off = Ap.on && !Ap.motor; views.forEach(v => { if (v.apagado !== off) { v.apagado = off; v.applyCar(); } }); }
 window.addEventListener('voyager-obd', e => {
   const r = e.detail && e.detail.rpm; if (r == null) return;
-  if (r > 400) { Ap.rpmT = Date.now(); Ap.obd = true; if (Ap.on && !Ap.motor) { Ap.motor = true; apLuces(); } }
-  else if (r < 200 && Ap.motor && target < 2 && Date.now() - Ap.rpmT > 5000) apPon(true);   // contacto dado, motor parado
+  if (r > 400) { Ap.bajas = 0; Ap.rpmT = Date.now(); Ap.obd = true; if (Ap.on && !Ap.motor) { Ap.motor = true; apLuces(); } }
+  // contacto dado y motor parado. El coche a veces contesta revoluciones falsas, así que hacen falta 5 lecturas seguidas y 20 s
+  else if (r < 200 && Ap.motor && target < 2) { if (++Ap.bajas >= 5 && Date.now() - Ap.rpmT > 20000 && Ap.stillT && Date.now() - Ap.stillT > 20000) apPon(true); }
 });
 window.addEventListener('voyager-gps', e => {
   if (!e.detail) return; const g = { ...e.detail, speed: target }, now = Date.now();
   const v = g.speed || 0;
   if (Ap.on) {
     if (!Ap.ini) Ap.ini = { lat: g.lat, lon: g.lon };
-    const obd = now - Ap.rpmT < 10000, lejos = distM(Ap.ini, g) > Math.max(15, g.acc || 0); Ap.n = v >= (obd ? 7 : 8) ? Ap.n + 1 : 0;
+    const obd = now - Ap.rpmT < 10000 || now - Ap.sale < 1800000, lejos = distM(Ap.ini, g) > Math.max(15, g.acc || 0); Ap.n = v >= (obd ? 7 : 8) ? Ap.n + 1 : 0;
     if (Ap.n >= (obd ? 2 : 3) && (obd || lejos)) apPon(false);
     else if (!Ap.rec || distM(Ap.rec, g) > 300) { if (now - Ap.t0 < 20000) apFija(); }   // sin sitio guardado: unos segundos para que conteste el mapa, y ya no cambia
     return;
@@ -644,7 +645,9 @@ class Vista extends Mundo {
     const loop = now => {
       if (!this.visible || document.hidden) { this.running = false; return; }
       requestAnimationFrame(loop); const ms = now - this.t0; if (ms < 1000 / FPS - 4) return;
-      const dt = Math.min(0.1, ms / 1000); this.t0 = now; this.tick(dt, now / 1000);
+      const dt = Math.min(0.1, ms / 1000); this.t0 = now;
+      // un fallo suelto no puede dejar la imagen congelada: se apunta y se sigue
+      try { this.tick(dt, now / 1000); } catch (e) { if (!this.fallo) console.error('3D', e); this.fallo = (this.fallo || 0) + 1; try { this.step(dt, now / 1000); } catch {} }
       // si el aparato no llega, baja un poco la nitidez en vez de ir a tirones
       this.nf++; this.tf += ms; if (this.nf === 60) { if (this.tf / this.nf > 1000 / FPS + 9 && this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.r.setPixelRatio(this.pr); this.resize(); } this.nf = this.tf = 0; }
     };
@@ -664,7 +667,7 @@ class Vista extends Mundo {
     // Lo que ve la cámara: hacia su sitio, y entra y sale con fundido
     if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
       this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
-        if (age > 2200) { this.s.remove(o); quita(o); return false; }
+        if (age > 2200) { this.s.remove(o); try { quita(o); } catch {} return false; }
         o.position.x += (u.tx - o.position.x) * k * 0.4; o.position.z += (u.tz - o.position.z) * k * 0.6;
         const op = Math.min(u.showT ? (nw - u.showT) / 400 : 1, age > 1500 ? 1 - (age - 1500) / 700 : 1); if (op !== u.op) { u.op = op; funde(o, op); }
         return true; }); }
