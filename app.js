@@ -1489,6 +1489,8 @@
     if (data.places) { db.places = db.places || {}; for (const [k, p] of Object.entries(data.places)) { if (gone.has('place:' + k)) { delete db.places[k]; continue; } const m = db.places[k];
       if (!m) db.places[k] = p; else { m.first = Math.min(m.first || Infinity, p.first || Infinity); m.n = Math.max(m.n || 0, p.n || 0); if (m.fact === undefined && p.fact !== undefined) Object.assign(m, { fact: p.fact, wiki: p.wiki, img: p.img });
         if (p.c && !m.c) m.c = p.c; if (m.est && p.est === undefined && p.first <= m.first) { delete m.est; delete m.via; } } } }   // v57: país y «viaje de antes»
+    // v91: vídeos de la dashcam ya guardados o borrados (recordar.js)
+    if (data.dashcam) db.dashcam = { ...data.dashcam, ...db.dashcam, h: byId((db.dashcam || {}).h, data.dashcam.h).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-400) };
     if (data.tripGeo) { const mine = db.tripGeo || {}; db.tripGeo = Object.assign({}, data.tripGeo, mine);
       // v57: de los viajes de antes se queda la copia más avanzada (la que miró más puntos)
       for (const [k, g] of Object.entries(data.tripGeo)) if (/^old:/.test(k) && mine[k] && (g.done || (g.i || 0) > (mine[k].i || 0)) && !mine[k].done) db.tripGeo[k] = g; }
