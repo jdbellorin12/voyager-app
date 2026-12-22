@@ -15,7 +15,7 @@ const MAP = {
   // Botones
   'camera': '📷📸', 'eye': '👁', 'headphones': '🎧', 'volume': '🔊', 'pencil': '✏', 'pin': '📌', 'trash': '🗑', 'refresh': '🔄', 'repeat': '🔁',
   'player-play': '▶', 'player-pause': '⏸', 'chevron-left': '◀', 'movie': '🎬', 'video': '🎥', 'satellite': '🛰', 'search': '🔍🔎', 'star': '⭐🌟',
-  'thumb-up': '👍', 'thumb-down': '👎', 'phone': '📞📱', 'key': '🔑',
+  'thumb-up': '👍👌', 'thumb-down': '👎', 'phone': '📞📱', 'key': '🔑',
   // Conducir
   'steering-wheel': '🚘', 'car': '🚗🚙', 'car-suv': '🚐', 'road': '🛣', 'map': '🗺', 'map-pin': '📍', 'compass': '🧭', 'flag': '🏁', 'traffic-lights': '🚦🚥',
   'octagon': '🛑', 'parking': '🅿', 'gas-station': '⛽', 'arrow-left': '⬅', 'arrow-right': '➡', 'arrow-up': '⬆', 'arrow-down': '⬇', 'arrows-horizontal': '↔',
@@ -28,13 +28,14 @@ const MAP = {
   'sunset-2': '🌅🌇', 'mountain': '🌄⛰🏔',
   // Moverse sin coche y motivos de viaje
   'bus': '🚌🚍', 'walk': '🥾🚶👣', 'bike': '🚲🚴', 'bolt': '⚡', 'package': '📦', 'users': '👥👫👪', 'user': '🧑👤👩👨', 'hand-stop': '🙋✋', 'mood-sick': '🤒🤕😷', 'mood-sad-squint': '😮‍💨😴🥱😮',
-  'shopping-cart': '🛒🛍', 'cash': '💸💰', 'pig-money': '🐖🐷', 'notes': '📝', 'plant-2': '🌱🌿🌳🪴', 'music': '🎵🎶🎼', 'guitar-pick': '🎸🎻', 'microphone-2': '🎤', 'school': '🏫🎓', 'briefcase': '💼',
+  'shopping-cart': '🛒🛍', 'cash': '💸💰', 'pig-money': '🐖🐷', 'notes': '📝', 'plant-2': '🌱🌿🌳🪴', 'music': '🎵🎶🎼🎺🎷🎻', 'guitar-pick': '🎸', 'microphone-2': '🎤', 'school': '🏫🎓', 'briefcase': '💼',
   'home': '🏠🏡', 'building': '🏢🏬', 'stethoscope': '🏥🩺', 'glass-full': '🍷🍺🍻', 'coffee': '☕', 'tools-kitchen-2': '🍽🍴🍔🍕', 'heart': '❤💚💙💛🧡💜🖤', 'gift': '🎁', 'ball-football': '⚽', 'swimming': '🏊', 'barbell': '🏋💪', 'beach': '🏖', 'tent': '⛺🏕',
   // Libros y listas
   'calendar': '📅📆', 'calendar-event': '🗓', 'book': '📖', 'notebook': '📘📒📕📗', 'folders': '🗂', 'folder': '📁📂', 'clipboard-list': '📋', 'chart-bar': '📊', 'trending-up': '📈', 'trending-down': '📉', 'cake': '🎂', 'mail': '📮✉📧💌',
   // Colección
   'trophy': '🏆', 'medal': '🏅🥇', 'target-arrow': '🎯', 'diamond': '💎', 'horse-toy': '🦄', 'building-castle': '🏰', 'building-community': '🏘', 'building-bank': '🏛', 'world': '🌍🌎🌏', 'id': '🛂', 'flag-2': '🏳',
   'dog': '🐕🐶', 'cat': '🐈🐱', 'feather': '🐦', 'horse': '🐴🐎', 'paw': '🐄🐮🐑🐻🐘🦓🦒🐾', 'train': '🚆🚂', 'balloon': '🪁🎈', 'plane': '✈🛫', 'sailboat': '⛵🚢',
+  'building-skyscraper': '🏙',
   'tag': '*',   // cualquier otro
 };
 

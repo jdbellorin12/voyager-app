@@ -1,11 +1,11 @@
 // Paisaje castellano en tiempo real (estilo simulador de camiones) + la Voyager nueva.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=84';
-import { Obra, materiales, rotonda } from './escenarios.js?v=84';
-import { escena } from './paisajes.js?v=84';
-import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=84';
-import { Firme } from './firme.js?v=84';
+import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=85';
+import { Obra, materiales, rotonda } from './escenarios.js?v=85';
+import { escena } from './paisajes.js?v=85';
+import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=85';
+import { Firme } from './firme.js?v=85';
 
 // ---------- horas del día ----------
 export const HORAS = {
@@ -120,7 +120,7 @@ export class Mundo {
   setEsc(n) {
     const E = this.E = escena(n); this.esc = n; (this.cosas || []).forEach(o => { this.s.remove(o); quita(o); }); this.cosas = []; T = E.T; const M = materiales(), R = rng(21); if (!this.vias) this.vias = {};
     if (this.mundoG) { this.s.remove(this.mundoG); this.mundoG.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); }
-    const G = this.mundoG = new THREE.Group(); this.s.add(G); this.ch = []; this.dist = 0;
+    const G = this.mundoG = new THREE.Group(); this.s.add(G); if (E.pose) { G.position.set(E.pose[0], 0, E.pose[1]); G.rotation.y = E.pose[2]; } this.ch = []; this.dist = 0;
     this.mtn.forEach((m, i) => { m.visible = !E.dentro && !(E.urb && i > 0); m.scale.y = E.sierra || 1; m.position.y = T || E.gira ? 0 : -14; }); this.sky.visible = !E.dentro;
     if (E.gira) { this.rot = rotonda(M, this.kit, E); G.add(this.rot); this.firme.pon(this.rot, this.anillo(E.rot)); this.firme.busca(G); this.setHora(this.hora); return; }
     this.rot = null; const V = E.via, L = V.x1 - V.x0, viaM = this.via(E.base || n, V);
@@ -179,7 +179,7 @@ export class Mundo {
     this.bodyG = new THREE.Group(); this.bodyG.add(body); this.piezas(); car.add(this.bodyG, this.contact, ...this.spot, ...this.spot.map(l => l.target)); car.position.x = 1.85; this.s.add(car); this.applyCar(); return this;
   }
   setTiempo(k) { if (k === this.tiempo) return; this.tiempo = k; this.setHora(this.hora); }
-  applyCar() { if (!this.M) return; const k = this.H.lights; this.M.headl.emissiveIntensity = k * 1.6; this.M.taill.emissiveIntensity = k * 1.5; this.spot.forEach(l => { l.intensity = this.H.lights === 1 ? (this.E.dentro ? 30 : 85) : 0; }); for (const m of Object.values(this.M)) m.envMapIntensity = this.H.env; }
+  applyCar() { if (!this.M) return; const k = this.apagado ? 0 : this.H.lights; this.M.headl.emissiveIntensity = k * 1.6; this.M.taill.emissiveIntensity = k * 1.5; this.spot.forEach(l => { l.intensity = k === 1 ? (this.E.dentro ? 30 : 85) : 0; }); for (const m of Object.values(this.M)) m.envMapIntensity = this.H.env; }
   // Limpias (giran sobre su eje, pegados al cristal) y luces que se encienden aparte
   piezas() {
     const G = this.bodyG; G.updateMatrixWorld(true); this.limpias = LIMPIAS.map(([n, p, e, max]) => { const P = new THREE.Group(); P.position.set(...p); P.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...e).normalize()); G.add(P); P.updateMatrixWorld(true); const L = []; G.traverse(o => { if (o.name.startsWith(n) && o.parent !== P && !o.parent.name.startsWith(n)) L.push(o); }); const q = new THREE.Group(); P.add(q); q.updateMatrixWorld(true); L.forEach(o => q.attach(o)); return { q, max }; }); this.barrido = 0;
@@ -192,7 +192,7 @@ export class Mundo {
   luces(dt, l, periodo) {
     if (!this.limpias) return; const K = this.k, va = (a, b, s) => a + (b - a) * Math.min(1, dt * s), pon = (L, o) => { L[0].material.opacity = o; L.forEach(s => { s.visible = o > 0.02; }); };
     K.bk = va(K.bk, l.freno ? 1 : 0, l.freno ? 14 : 6); K.rv = va(K.rv, l.atras ? 1 : 0, 10); K.in[0] = va(K.in[0], l.izq, 25); K.in[1] = va(K.in[1], l.der, 25);
-    pon(this.freno, K.bk * 0.9); pon(this.atras, K.rv * 0.95); pon(this.inter[0], K.in[0]); pon(this.inter[1], K.in[1]); this.M.taill.emissiveIntensity = Math.max(0.35, this.H.lights * 1.2) + K.bk * 1.9; this.M.brk3.emissiveIntensity = K.bk * 3.5;
+    pon(this.freno, K.bk * 0.9); pon(this.atras, K.rv * 0.95); pon(this.inter[0], K.in[0]); pon(this.inter[1], K.in[1]); this.M.taill.emissiveIntensity = (this.apagado ? 0 : Math.max(0.35, this.H.lights * 1.2)) + K.bk * 1.9; this.M.brk3.emissiveIntensity = K.bk * 3.5;
     const s = 1.1; if (periodo > 0) this.barrido = (this.barrido + dt) % Math.max(periodo, s); else this.barrido = this.barrido > 0 && this.barrido < s ? this.barrido + dt : 0;
     const a = this.barrido < s ? (1 - Math.cos(2 * Math.PI * this.barrido / s)) / 2 : 0; this.limpias.forEach(p => { p.q.rotation.z = p.max * a; });
   }
@@ -223,4 +223,4 @@ const CALZADA = {
   muralla: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, muralla_as: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, poligono: { L: -4.5, R: 3.75, C: 0, mia: [1.85], suya: [-2] }, tierra: { L: -0.6, R: 4.3, C: 0, mia: [1.85], suya: [0.8] }, parking: { L: -2, R: 6, C: 0, mia: [1.85], suya: [-0.8] }, garaje: { L: -2, R: 5.6, C: 0, mia: [1.85], suya: [-0.4] },
 };
 export const CAMS = { detras: { p: [-1.9, 2.25, 9.6], l: [0.0, 1.05, -2], f: 34, pt: [-1.6, 3.0, 12.6], lt: [0.55, 1.7, -4], ft: 42 }, lado: { p: [-7.6, 1.35, 3.2], l: [0, 0.85, -0.1], f: 34, pt: [-13.6, 1.9, 8.0], lt: [0, 1.6, 0], ft: 40 }, frente: { p: [-4.4, 1.25, -7.2], l: [0, 0.8, -0.2], f: 34, pt: [-7.8, 1.8, -13.6], lt: [0, 1.5, 0], ft: 38 }, roces: { p: [6.2, 1.5, 6.4], l: [0, 0.85, 0.4], f: 34, pt: [3.4 + 5.6, 1.9, 10.5], lt: [0, 1.5, 0], ft: 40 } };
-export const ASSET = { dir: 'models/', paint: 'paint.webp?v=84', photo: 'photo.webp?v=84', coche: 'voyager84.bin?v=84' };
+export const ASSET = { dir: 'models/', paint: 'paint.webp?v=85', photo: 'photo.webp?v=85', coche: 'voyager84.bin?v=85' };

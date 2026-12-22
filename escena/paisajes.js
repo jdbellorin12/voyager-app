@@ -1,7 +1,7 @@
 // Variantes de los escenarios: los cultivos y el agua que hay a los lados, la calle de polígono y la calle de
 // asfalto junto a la muralla. Se piden con la clave «escenario@paisaje», por ejemplo «carretera@olivar».
-import { LEN, rng, canvasTex } from './comun.js?v=84';
-import { ESC, suelo, asfalto, GRIS, raya, aceras, farola, aparca, camion, junto } from './escenarios.js?v=84';
+import { LEN, rng, canvasTex } from './comun.js?v=85';
+import { ESC, suelo, asfalto, GRIS, raya, aceras, farola, aparca, camion, junto } from './escenarios.js?v=85';
 
 const PAIS = {
   cereal: E => ({ veg: [4, 3, 0, 0, 8, 1700] }),

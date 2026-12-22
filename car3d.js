@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Mundo } from './escena/mundo.js?v=84';
-import { TXT } from './escena/escenarios.js?v=84';
-import { visto, funde, quita } from './escena/cosas.js?v=84';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=84';
+import { Mundo } from './escena/mundo.js?v=85';
+import { TXT, aparcada } from './escena/escenarios.js?v=85';
+import { visto, funde, quita } from './escena/cosas.js?v=85';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=85';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -296,6 +296,7 @@ function roSize() {   // metros de lado a lado de la rotonda en la que entras (o
   return r ? r.d : null;
 }
 function escenaAhora() {
+  if (Ap.on) return;   // aparcada: no cambia nada hasta que se mueva de verdad
   const k = claveEscena(), now = Date.now(); if (k === Sitio.clave) return;
   // sin parpadeos: un escenario dura al menos 4 s, salvo que llegues a una rotonda o a un túnel
   if (now - (Sitio.t || 0) < 4000 && !/^(rotonda|tunel)/.test(k)) return;
@@ -508,15 +509,55 @@ window.addEventListener('voyager-gps', () => {
 // ---------------------------------------------------------------- Escena (v84)
 // El coche y el paisaje viven en escena/. Aquí se les dice a qué velocidad vas, por dónde, qué tiempo hace y qué luces llevas.
 let lastFixFull = null;
+// ---------------------------------------------------------------- Aparcada (v85)
+// Al abrir la app la Voyager está quieta donde se dejó, con las luces apagadas, y el error del GPS no la mueve.
+// Las luces se encienden cuando arranca el motor (revoluciones por OBD). Vuelve a la carretera cuando se mueve de verdad:
+// con el motor en marcha, a 7 km/h dos veces seguidas; sin OBD, a 8 km/h tres veces y tras alejarse del sitio (así no
+// cuenta ir andando hacia ella).
+const AP_KEY = 'voyager.aparcada';
+const Ap = { on: true, motor: false, rpmT: 0, n: 0, stillT: 0, ini: null, savedT: 0, rec: null, t0: Date.now() };
+try { Ap.rec = JSON.parse(localStorage.getItem(AP_KEY)); } catch {}
+function apEscena() {   // el sitio guardado; si no hay, o ahora está en otra parte, lo que diga el mapa
+  const p = lastFixFull, r = Ap.rec; if (r && !(p && p.acc < 50 && distM(r, p) > 300)) return aparcada(r.clave);
+  return aparcada(claveEscena());
+}
+function apPon(on) {
+  Ap.on = on; Ap.n = 0; Ap.ini = null; Ap.stillT = 0; if (on) Ap.motor = false; else Ap.motor = true;
+  Sitio.t = 0; Ap.t0 = Date.now(); if (on) apFija(); else escenaAhora(); apLuces();
+}
+function apFija() { const k = apEscena(); if (k !== Sitio.clave) { Sitio.clave = k; views.forEach(v => v.cambia(k)); } }
+function apLuces() { const off = Ap.on && !Ap.motor; views.forEach(v => { if (v.apagado !== off) { v.apagado = off; v.applyCar(); } }); }
+window.addEventListener('voyager-obd', e => {
+  const r = e.detail && e.detail.rpm; if (r == null) return;
+  if (r > 400) { Ap.rpmT = Date.now(); Ap.obd = true; if (Ap.on && !Ap.motor) { Ap.motor = true; apLuces(); } }
+  else if (r < 200 && Ap.motor && target < 2 && Date.now() - Ap.rpmT > 5000) apPon(true);   // contacto dado, motor parado
+});
+window.addEventListener('voyager-gps', e => {
+  if (!e.detail) return; const g = { ...e.detail, speed: target }, now = Date.now();
+  const v = g.speed || 0;
+  if (Ap.on) {
+    if (!Ap.ini) Ap.ini = { lat: g.lat, lon: g.lon };
+    const obd = now - Ap.rpmT < 10000, lejos = distM(Ap.ini, g) > Math.max(15, g.acc || 0); Ap.n = v >= (obd ? 7 : 8) ? Ap.n + 1 : 0;
+    if (Ap.n >= (obd ? 2 : 3) && (obd || lejos)) apPon(false);
+    else if (!Ap.rec || distM(Ap.rec, g) > 300) { if (now - Ap.t0 < 20000) apFija(); }   // sin sitio guardado: unos segundos para que conteste el mapa, y ya no cambia
+    return;
+  }
+  if (v >= 2) { Ap.stillT = 0; return; }
+  if (!Ap.stillT) Ap.stillT = now;
+  if (now - Ap.savedT > 5000) { Ap.savedT = now; Ap.rec = { clave: claveEscena(), lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), t: now }; try { localStorage.setItem(AP_KEY, JSON.stringify(Ap.rec)); } catch {} }
+});
+// Vuelve a estar aparcada: parada 3 minutos sin saber nada del motor, o al terminar el recorrido
+setInterval(() => { if (!Ap.on && Ap.stillT && target < 2 && Date.now() - Ap.stillT > 180000 && Date.now() - Ap.rpmT > 90000) apPon(true); }, 5000);
+window.addEventListener('voyager-trip-end', () => { if (!Ap.on && target < 2 && Date.now() - Ap.rpmT > 5000) apPon(true); });
 window.addEventListener('voyager-gps', e => { const p = lastFixFull, g = e.detail; lastFixFull = g; if (g && p && g.heading != null && p.heading != null && g.t > p.t && (g.speed || 0) > 10) { Giro.v = (((g.heading - p.heading + 540) % 360) - 180) / Math.max(0.5, (g.t - p.t) / 1000); Giro.t = Date.now(); } });
 const Giro = { v: 0, t: 0 };   // grados por segundo según el GPS, por si no hay giroscopio
 const views = [];
-function camObjects(list) { views.forEach(v => v.objs(list || [])); }
+function camObjects(list) { views.forEach(v => v.objs(Ap.on ? [] : list || [])); }
 const FPS = 30;   // 30 imágenes por segundo: se ve fluido y el iPhone, con la cámara y el GPS a la vez, se calienta bastante menos
 
 class Vista extends Mundo {
   constructor(el) {
-    super(el, { hora: horaAhora(), esc: Sitio.clave, dpr: 2 });
+    super(el, { hora: horaAhora(), esc: Ap.on ? Sitio.clave = apEscena() : Sitio.clave, dpr: 2 }); this.apagado = Ap.on && !Ap.motor;
     this.visible = false; this.kmh = 0; this.lastUser = 0; this.flash = 0; this.zoom = 1; this.pr = this.r.getPixelRatio(); this.nf = 0; this.tf = 0;
     this.firme.set(Sitio.firme, true); this.applyWeather(wxInfo()); this.dedos();
     this.loaded.then(() => el.classList.add('loaded')).catch(e => { console.log(e); el.insertAdjacentHTML('beforeend', '<p class="hint" style="position:absolute;inset:auto 0 8px;text-align:center">No se pudo cargar el coche en 3D.</p>'); });
@@ -539,7 +580,7 @@ class Vista extends Mundo {
     c.addEventListener('wheel', e => { toca(); this.zoom = Math.max(0.55, Math.min(1.5, this.zoom * Math.exp(e.deltaY * 0.001))); }, { passive: true }); c.addEventListener('dblclick', () => { this.lastUser = 0; });
   }
   // Algo puntual (semáforo, paso de cebra...) que aparece a la distancia real y pasa con tu velocidad
-  spawn(f, d) { this.aparece(f, d || 70); }
+  spawn(f, d) { if (!Ap.on) this.aparece(f, d || 70); }
   // Lo que ve la cámara (v39): coches, camiones, personas y bicis donde están de verdad, sin etiquetas. Se mueven suave
   // hacia la última posición y se van si dejan de verse.
   objs(list) {
@@ -612,13 +653,14 @@ class Vista extends Mundo {
   tick(dt, t) {
     // Velocidad suave; si el GPS se calla más de 6 s, se va parando
     const silent = Date.now() - lastGpsT, atras = reverseOn() || !!window.__revTest;
-    const goal = silent < 6000 ? target : Road.lost && silent < 180000 ? tunnelSpeed() : 0;   // en túnel: sigue a la última velocidad
-    this.kmh += (goal - this.kmh) * Math.min(1, dt * 1.5); this.v = this.kmh / 3.6 * (atras ? -1 : 1);
+    const goal = Ap.on ? 0 : silent < 6000 ? target : Road.lost && silent < 180000 ? tunnelSpeed() : 0;   // en túnel: sigue a la última velocidad
+    this.kmh = Ap.on ? 0 : this.kmh + (goal - this.kmh) * Math.min(1, dt * 1.5); this.v = this.kmh / 3.6 * (atras ? -1 : 1);
     // La carretera se curva lo que gira el coche (giroscopio o, si no, rumbo del GPS)
     const T = window.VoyagerTurn, gr = T && T.turnRate ? T.turnRate() : null, w = gr != null ? gr : Date.now() - Giro.t < 2500 ? Giro.v : 0;
     this.curva = this.v > 2.5 ? w * Math.PI / 180 / this.v : 0;
     const lm = T ? T.lamps() : { left: 0, right: 0 };
-    this.luces(dt, { freno: brakeOn() || window.__brakeTest, atras, izq: lm.left, der: lm.right }, window.__wiperTest || (window.VoyagerExtras ? window.VoyagerExtras.wipers() : 0));
+    if (this.apagado) this.luces(dt, { izq: 0, der: 0 }, 0);
+    else this.luces(dt, { freno: brakeOn() || window.__brakeTest, atras, izq: lm.left, der: lm.right }, window.__wiperTest || (window.VoyagerExtras ? window.VoyagerExtras.wipers() : 0));
     // Lo que ve la cámara: hacia su sitio, y entra y sale con fundido
     if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
       this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
@@ -667,4 +709,4 @@ askPosition();
 setInterval(() => updateWeather(lastPos), 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateWeather(lastPos); views.forEach(v => v.visible && v.start()); } });
 new MutationObserver(() => views.forEach(v => v.visible && v.start())).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.Car3D = { loadCar, camHint, camRoad, camObjects, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, scene: () => ({ ...Sitio }), _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };
+window.Car3D = { aparcada: () => Ap.on, loadCar, camHint, camRoad, camObjects, setting: () => Road.env && Road.env.setting, startMotion, motion: () => ({ asked: Brake.motionAsked, ok: !!Brake.motionOk }), views, weather: () => wxInfo(), brakeOn, reverseOn, setRoad, spawnFeatures, road: () => Road.kind, scene: () => ({ ...Sitio }), _motion: onMotion, debug: () => ({ asked: Brake.motionAsked, fwdN: Brake.fwdN, fwd: Brake.fwd, ms: Brake.ms, rev: { ...Rev } }) };

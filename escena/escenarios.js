@@ -1,7 +1,7 @@
 // Los escenarios de la app: carretera, autovía, calle, avenida, casco histórico, puerto… Todo se dibuja aquí, sin fotos.
 // Medidas en metros. La Voyager va siempre en x = 1,85 y el mundo se mueve hacia ella en trozos de LEN metros.
 import * as THREE from 'three';
-import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG } from './comun.js?v=84';
+import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG } from './comun.js?v=85';
 
 const ss = THREE.MathUtils.smoothstep, TAU = Math.PI * 2;
 
@@ -170,13 +170,13 @@ export const ESC = {
       hilera(o, 1, 11.3, 'piso', R, { n0: 4, n1: 6, w: [18, 24, 15], fondo: 13, cols: [0xffffff, 0xf4dcc8, 0xe9e2d2, 0xffe9d6] }); hilera(o, -1, -14.6, 'piso', R, { n0: 4, n1: 6, w: [18, 24, 21], fondo: 13, cols: [0xffffff, 0xf0d8c0, 0xe6e0d4] });
       for (let z = -9; z > -LEN; z -= 24) { farola(o, 6.75, z, -1, 8.2); farola(o, -9.8, z - 12, 1, 8.2); banco(o, 8.6, z - 7, 1); }
       c.platanos(o, Array.from({ length: 9 }, (_, i) => [7.6, 0.1, -3 - i * 13.3, 0.85 + R() * 0.2, R() * 7]).concat(Array.from({ length: 9 }, (_, i) => [-10.9, 0.1, -8 - i * 13.3, 0.85 + R() * 0.2, R() * 7])));
-      const P = []; for (let z = -4; z > -LEN; z -= 6) if (R() < 0.72) P.push([5.15, z + (R() - 0.5) * 0.4]); aparca(o, P);
+      const P = []; for (let z = -4; z > -LEN; z -= 6) if (R() < 0.72) P.push([5.15, z + (R() - 0.5) * 0.4]); aparca(o, hueco(this, P));
       for (const x of [6.6, -3.9]) { o.cyl('metal', x, 0, -52, 0.06, 0.06, 2.5, 0x2b2e30); o.box('prop', x, 2.5, -52, 0.32, 0.95, 0.24, 0x17191b); o.cyl('luz', x, 2.72, -51.87, 0.1, 0.1, 0.02, 0x2fe08a); o.cyl('prop', x, 0, -52, 0.1, 0.1, 0.02, 0); const g = new THREE.CircleGeometry(0.1, 16); g.translate(x, 2.68, -51.87); o.add('luz', g, 0x2fff9a); for (const y of [2.98, 3.26]) { const q = new THREE.CircleGeometry(0.1, 16); q.translate(x, y, -51.87); o.add('prop', q, 0x33201c); } }
       for (let i = 0; i < 9; i++) if (i % 1 === 0) { const x = -2.9 + i; o.box('mate', x, 0.004, -47, 0.5, 0.012, 3.4, 0xe6e4dc); } } },
   calle: { n: 'Calle', v: 28, bend: 0.2, urb: 1, T: { l: -14, r: 8, flat: 1 }, veg: [0, 0, 0, 0, 0, 0], k: 0.5,
     via: { x0: -3.6, x1: 5.0, asf: 1, tex: suelo(-3.6, 5.0, 20, { base: asfalto(GRIS, [1, 2.7], -3.6), marks: g => { raya(g, -1.05, 0, 20, 0.1); for (let y = 0; y < 20; y += 5) { g.fillStyle = BLANCO; g.fillRect(-3.4, y, 2.35, 0.1); } } }) },
     build(o, R, c) { aceras(o, 4.4, 6.5, 4.4); aceras(o, -5.7, -3.5, -3.5); const C = [0xffffff, 0xf6dfae, 0xf0c99a, 0xe9d9c4, 0xf3e6c4, 0xdfae8a]; hilera(o, 1, 6.5, ['revoco', 'revoco', 'piedra'], R, { n0: 1, n1: 3, cols: C }); hilera(o, -1, -5.7, ['revoco', 'revoco', 'piedra'], R, { n0: 1, n1: 3, cols: C });
-      const P = []; for (let z = -2.5; z > -LEN; z -= 5) if (R() < 0.8) P.push([-2.3, z + (R() - 0.5) * 0.3]); aparca(o, P); for (let z = -8; z > -LEN; z -= 20) { o.box('metal', 6.1, 4.6, z, 0.8, 0.05, 0.05, 0x23292a); o.cyl('luz', 5.7, 4.1, z, 0.10, 0.18, 0.4, 0xffe2b0, 6); o.cyl('metal', 5.7, 4.5, z, 0.24, 0.04, 0.16, 0x23292a, 6); charco(o, 4.7, z, 5); o.box('metal', -5.3, 4.6, z - 10, 0.8, 0.05, 0.05, 0x23292a); o.cyl('luz', -4.9, 4.1, z - 10, 0.10, 0.18, 0.4, 0xffe2b0, 6); charco(o, -3.4, z - 10, 5); }
+      const P = []; for (let z = -2.5; z > -LEN; z -= 5) if (R() < 0.8) P.push([-2.3, z + (R() - 0.5) * 0.3]); aparca(o, hueco(this, P)); for (let z = -8; z > -LEN; z -= 20) { o.box('metal', 6.1, 4.6, z, 0.8, 0.05, 0.05, 0x23292a); o.cyl('luz', 5.7, 4.1, z, 0.10, 0.18, 0.4, 0xffe2b0, 6); o.cyl('metal', 5.7, 4.5, z, 0.24, 0.04, 0.16, 0x23292a, 6); charco(o, 4.7, z, 5); o.box('metal', -5.3, 4.6, z - 10, 0.8, 0.05, 0.05, 0x23292a); o.cyl('luz', -4.9, 4.1, z - 10, 0.10, 0.18, 0.4, 0xffe2b0, 6); charco(o, -3.4, z - 10, 5); }
       for (let z = -3; z > -LEN; z -= 2.4) o.cyl('metal', 4.62, 0.14, z, 0.055, 0.055, 0.75, 0x2a2e30, 8); if (TXT.lim) senal(o, 5.0, -34, redonda(String(TXT.lim), '#c8201c')); o.box('prop', 5.3, 0.14, -58, 0.95, 1.35, 1.25, 0x3f6b49); o.box('prop', 5.3, 0.14, -59.6, 0.95, 1.35, 1.25, 0xb59a2e); o.box('prop', 5.3, 0.14, -61.2, 0.95, 1.35, 1.25, 0x33557c); } },
   casco: { n: 'Casco histórico', v: 16, bend: 0.8, urb: 1, T: { l: -9, r: 12, flat: 1 }, veg: [0, 0, 0, 0, 0, 0], k: 0.34, via: ADOQ,
     build(o, R) { estrecha(o, R, ['piedra', 'piedra', 'revoco'], [0xffffff, 0xf7ead0, 0xf3dcb4], 1, 2); } },
@@ -204,10 +204,10 @@ export const ESC = {
     via: { x0: -7.2, x1: 11, rough: 0.34, tex: suelo(-7.2, 11, 15, { clean: 1, base: (g, w, h, R) => { g.fillStyle = '#7f8583'; g.fillRect(0, 0, w, h); speckle(g, w, h, 9000, ['rgba(255,255,255,.08)', 'rgba(0,0,0,.08)'], 0.5, 2, R); for (let i = 0; i < 50; i++) { g.fillStyle = 'rgba(30,30,30,.05)'; g.beginPath(); g.ellipse(R() * w, R() * h, 30 + R() * 70, 10 + R() * 60, 0, 0, 7); g.fill(); } }, marks: g => { for (let y = 0; y < 15; y += 2.5) { g.fillStyle = '#e8e6de'; g.fillRect(-7.2, y, 4.9, 0.1); g.fillRect(6, y, 5, 0.1); } g.fillStyle = 'rgba(52,122,88,.85)'; g.fillRect(-2.3, 0, 0.35, 15); g.fillRect(5.65, 0, 0.35, 15); g.fillStyle = '#e8e6de'; g.fillRect(1.78, 6, 0.14, 1.6); g.beginPath(); g.moveTo(1.45, 6); g.lineTo(2.25, 6); g.lineTo(1.85, 5); g.fill(); } }) },
     build(o, R) { o.tira('hormigon', -7.3, 11.1, 3.05, 3.3, 0xc9c8c2, 5); o.tira('hormigon', -7.5, -7.2, 0, 3.1, 0xe4e3dc, 5); o.tira('hormigon', 11, 11.3, 0, 3.1, 0xe4e3dc, 5); o.tira('prop', -7.2, -7.18, 0.9, 1.25, 0x2f7d58); o.tira('prop', 10.98, 11, 0.9, 1.25, 0x2f7d58);
       for (let z = -7.5; z >= -LEN; z -= 7.5) { for (const x of [-2.55, 6.25]) { o.box('hormigon', x, 0, z + 0.05, 0.5, 3.05, 0.5, 0xe9e7df, { uv: 3 }); o.box('prop', x, 0, z + 0.05, 0.53, 0.9, 0.53, 0xe0b81c); o.box('prop', x, 0.3, z + 0.05, 0.54, 0.25, 0.54, 0x1a1b1c); } o.box('hormigon', 1.85, 2.75, z + 0.05, 18.3, 0.32, 0.45, 0xcfcdc6, { uv: 4 }); } for (let z = -3.7; z > -LEN; z -= 7.5) { for (const x of [-4.7, 1.85, 8.4]) o.box('luz', x, 2.93, z, 0.16, 0.07, 1.5, 0xf4f8ff); charco(o, 1.85, z, 3.3, 0x4a5058); } o.tira('metal', 5.0, 5.12, 2.92, 3.04, 0xb0402c); o.tira('metal', -1.4, -1.2, 2.86, 3.04, 0xa9adb0);
-      const P = []; for (let z = -1.25; z > -LEN; z -= 2.5) { if (R() < 0.62) P.push([-4.85, z, Math.PI / 2]); if (R() < 0.62) P.push([8.55, z, -Math.PI / 2]); } aparca(o, P); } },
+      const P = []; for (let z = -1.25; z > -LEN; z -= 2.5) { if (R() < 0.62) P.push([-4.85, z, Math.PI / 2]); if (R() < 0.62) P.push([8.55, z, -Math.PI / 2]); } aparca(o, hueco(this, P)); } },
   parking: { n: 'Parking', trozos: 3, v: 10, bend: 0, urb: 1, T: { l: -17, r: 21, flat: 1 }, veg: [0, 0, 0, 0, 0, 0], k: 0.7,
     via: { x0: -17, x1: 21, asf: 1, tex: suelo(-17, 21, 20, { base: asfalto(GRIS, [1, 2.7, -11.5, 15.2], -17), marks: g => { for (let y = 0; y < 20; y += 2.5) { g.fillStyle = BLANCO; g.fillRect(-7.2, y, 5, 0.11); g.fillRect(-12.5 - 4.5, y, 2.2, 0.11); g.fillRect(6.1, y, 10, 0.11); } raya(g, 11.1, 0, 20, 0.11); g.fillRect(1.75, 6.2, 0.18, 2); g.beginPath(); g.moveTo(1.4, 6.2); g.lineTo(2.3, 6.2); g.lineTo(1.85, 5); g.fill(); } }, 2048) },
-    build(o, R, c) { const P = []; for (let z = -1.25; z > -LEN; z -= 2.5) { if (R() < 0.75) P.push([-4.75, z, R() < 0.5 ? Math.PI / 2 : -Math.PI / 2]); if (R() < 0.7) P.push([8.55, z, R() < 0.5 ? Math.PI / 2 : -Math.PI / 2]); if (R() < 0.6) P.push([13.6, z, Math.PI / 2]); } aparca(o, P);
+    build(o, R, c) { const P = []; for (let z = -1.25; z > -LEN; z -= 2.5) { if (R() < 0.75) P.push([-4.75, z, R() < 0.5 ? Math.PI / 2 : -Math.PI / 2]); if (R() < 0.7) P.push([8.55, z, R() < 0.5 ? Math.PI / 2 : -Math.PI / 2]); if (R() < 0.6) P.push([13.6, z, Math.PI / 2]); } aparca(o, hueco(this, P));
       o.tira('hormigon', -9.6, -7.3, -0.05, 0.15, 0xd8d4ca, 2); c.platanos(o, Array.from({ length: 8 }, (_, i) => [-8.4, 0.1, -7 - i * 15, 0.72, R() * 7])); for (let z = -15; z > -LEN; z -= 30) { farola(o, -8.4, z, 1, 9); farola(o, 11.1, z - 15, -1, 9); }
       for (const z of [-40]) { for (let k = 0; k < 4; k++) o.box('metal', 5.5, 0, z - k * 0.8 + 1.2, 0.04, 2.1, 0.04, 0x8f9496); o.box('cristal', 5.55, 2.1, z, 1.7, 0.05, 3.2, 0x9fb7c0); for (let k = 0; k < 8; k++) { o.box('metal', 5.55, 0.5, z - 1.2 + k * 0.32, 0.5, 0.45, 0.06, 0xb9bdc0); } }
       for (let z = -18; z > -108; z -= 12) { o.box('chapa', 33, 0, z, 20, 8, 12, 0xf1efe8, { uv: 6 }); o.box('prop', 22.9, 5.7, z, 0.3, 2.3, 12, 0x2f6fb0); } for (let z = -36; z > -80; z -= 8) o.box('cristal', 22.95, 0, z, 0.2, 3.4, 7.7, 0x33444e); const t = letrero(1024, 256, '#2f6fb0', [['SUPERMERCADO', 512, 132, 118, 'center']]); o.cartel(t, 22.6, 6.85, -52, 11, 1.8, -Math.PI / 2); } },
@@ -284,4 +284,18 @@ export function rotonda(M, c, E) {
   if (!baja) { const t = canvasTex(512, 160, g => { g.fillStyle = '#0b4fa0'; g.fillRect(0, 0, 512, 160); g.fillStyle = '#fff'; for (let k = 0; k < 4; k++) { const x = 40 + k * 118; g.beginPath(); g.moveTo(x, 18); g.lineTo(x + 38, 18); g.lineTo(x + 88, 80); g.lineTo(x + 38, 142); g.lineTo(x, 142); g.lineTo(x + 50, 80); g.fill(); } }); for (let e = 0; e < N; e++) { const a = ang(e), g = new THREE.PlaneGeometry(2.3, 0.72); g.translate(0, 0.95, 0); g.rotateY(Math.PI / 2); g.translate(ri - 0.75, 0, 0); g.rotateY(a); const m = new THREE.Mesh(g, M.cartel(t)); m.castShadow = true; m.frustumCulled = false; G.add(m); hacia(a, () => { o.box('metal', 0, 0.58, -(ri - 0.80), 2.3, 0.74, 0.04, 0x777a7d); for (const x of [-0.8, 0.8]) o.box('metal', x, 0.1, -(ri - 0.82), 0.06, 0.6, 0.05, 0x777a7d); }); } }
   o.fin(G); G.position.set(1.85 - Rc, 0, 0); return G;
 }
+// La Voyager aparcada: el mismo escenario con un sitio libre entre dos coches, y el mundo colocado para que ese sitio
+// quede justo debajo de ella. sitio: [x, z, separación con los de al lado, giro de los de al lado]; pose: [x, z, giro].
+function hueco(E, P) {
+  if (!E.sitio) return P; const [x, z, d, a] = E.sitio;
+  return P.filter(p => Math.abs(p[0] - x) > 1 || Math.abs(p[1] - z) > d * 1.6).concat([[x, z - d, a], [x, z + d, a]]);
+}
+Object.assign(ESC, {
+  avenida_ap: { ...ESC.avenida, base: 'avenida', sitio: [5.15, -42, 5.9, 0], pose: [-3.3, 0, 0] },
+  calle_ap: { ...ESC.calle, base: 'calle', sitio: [-2.3, -42.5, 5.5, 0], pose: [4.15, 0.5, 0] },
+  parking_ap: { ...ESC.parking, base: 'parking', sitio: [8.55, -51.25, 2.5, -Math.PI / 2], pose: [11.1, 8.55, Math.PI / 2] },
+  garaje_ap: { ...ESC.garaje, base: 'garaje', sitio: [8.55, -41.25, 2.5, -Math.PI / 2], pose: [1.1, 8.55, Math.PI / 2] },
+});
+// Cómo queda aparcada en cada escenario; los que no tienen sitios para aparcar se quedan como están
+export const aparcada = k => /^(avenida|parking|garaje)$/.test(k) ? k + '_ap' : k === 'tunel' ? 'garaje_ap' : /^(calle|poligono|rotonda)/.test(k) ? 'calle_ap' : k;
 export { junto, Obra, coches, camion, PINT, asfalto, suelo, GRIS, raya, aceras, farola, aparca, hilera, redonda, letrero };

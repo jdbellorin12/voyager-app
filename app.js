@@ -979,7 +979,8 @@
   }
   function renderDash() {
     const d = $('#dash'); if (!d || d.hidden) return;
-    const speed = gps && gps.speed != null ? gps.speed : null;
+    const quieta = window.Car3D && window.Car3D.aparcada && window.Car3D.aparcada();   // v85: aparcada, el error del GPS no cuenta
+    const speed = gps && gps.speed != null ? (quieta && gps.speed < 8 ? 0 : gps.speed) : null;
     $('#dSpeed').textContent = speed ?? '—';
     $('#dSpeed').classList.toggle('empty', speed == null);
     $('#dSpeedSrc').textContent = speed != null ? 'km/h · GPS' : 'km/h';
