@@ -28,7 +28,7 @@
   dash.appendChild(el);
   const q = s => el.querySelector(s);
   let luego = false, quieto = Date.now(), anduvo = false, g = null, abierto = Date.now(), fin = false, motor = false;
-  const abrir = si => { q('.rmas').hidden = !si; q('#recVer').hidden = si; };
+  const abrir = si => { q('.rmas').hidden = !si; q('#recVer').hidden = si; el.classList.toggle('grande', si); };
   q('#recVer').onclick = () => abrir(true);
   q('#recLuego').onclick = () => { luego = true; pinta(); };
   q('#recYa').onclick = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch {} luego = true; pinta(); };

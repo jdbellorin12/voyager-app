@@ -874,6 +874,7 @@ h2.fold-h { margin-top: 8px; }
 #dash .dtop button { gap: 6px; }
 /* v88: recordatorio de los vídeos de la dashcam (recordar.js) */
 #recuerda { position: absolute; left: 12px; right: 12px; top: 30%; max-width: 420px; margin: 0 auto; z-index: 39; background: #20252ef5; color: #f2f3f5; border-radius: 18px; padding: 14px 16px; box-shadow: 0 8px 28px #0009; font-size: 16px; line-height: 1.35; max-height: 62%; overflow-y: auto; }
+#recuerda.grande { top: calc(12px + env(safe-area-inset-top)); max-height: calc(100% - 100px); }
 #recuerda[hidden], #recuerda [hidden] { display: none; }
 #recuerda .rt { font-size: 18px; } #recuerda ol { margin: 10px 0; padding-left: 22px; } #recuerda ul { margin: 4px 0; padding-left: 18px; } #recuerda li { margin: 5px 0; }
 #recuerda .rbt { display: flex; gap: 8px; margin-top: 10px; }
