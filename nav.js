@@ -58,7 +58,9 @@
     for (const s of leg.steps) {
       const m = s.maneuver || {}, in0 = s.intersections && s.intersections[0];
       steps.push({ at: at * k, t: tt, type: m.type || '', mod: m.modifier || '', exit: m.exit || null,
-        lat: m.location ? m.location[1] : null, lon: m.location ? m.location[0] : null,
+        lat: m.location ? m.location[1] : null, lon: m.location ? m.location[0] : null, bBefore: m.bearing_before ?? null, bAfter: m.bearing_after ?? null,
+        // v83: dentro de una rotonda, las calles que la cortan (para dibujarla con su forma aunque no haya mapa)
+        xs: /roundabout|rotary/.test(m.type || '') ? (s.intersections || []).filter(x => x.location).slice(0, 12).map(x => ({ lat: x.location[1], lon: x.location[0], b: x.bearings || [] })) : undefined,
         name: s.name || '', ref: s.ref || '', dest: s.destinations || '', rotary: s.rotary_name || '', exits: s.exits || '',
         cls: (in0 && in0.classes) || (s.intersections || []).reduce((a, x) => a.concat(x.classes || []), []),
         lanes: in0 && in0.lanes && in0.lanes.length > 1 ? in0.lanes.map(l => ({ ind: l.indications || [], ok: !!l.valid })) : null,
@@ -110,7 +112,7 @@
     return c && c.score < near ? c : (a || b || c);
   }
   // Pasos que no cambian nada para ti (sigue recto, cambia el nombre de la calle): no se enseñan como giro
-  const quiet = s => s.type === 'depart' || s.type === 'new name' || s.type === 'notification'
+  const quiet = s => s.type === 'depart' || /^exit (roundabout|rotary)$/.test(s.type) || s.type === 'new name' || s.type === 'notification'
     || ((s.type === 'continue' || s.type === 'turn') && (s.mod === 'straight' || !s.mod));
   function nextSteps(R, along) {
     const out = [];
@@ -147,6 +149,8 @@
         return { t: 'Sigue recto', n: onto };
     }
   }
+  // La calle por la que sales de la rotonda (el paso siguiente)
+  const roExit = (R, s) => { const n = R.steps[R.steps.indexOf(s) + 1]; return n && /^exit/.test(n.type) ? n : null; };
   // Flecha grande (dibujo de línea, como en Apple Maps). Las de la izquierda son las de la derecha en espejo.
   const ARW = {
     straight: '<path d="M32 56V10M18 24l14-14 14 14"/>',
@@ -156,13 +160,21 @@
     uturn: '<path d="M42 56V24a12 12 0 00-24 0v10M8 26l10 10 10-10"/>',
     arrive: '<path d="M18 58V8M18 10h28l-6 9 6 9H18"/>',
   };
+  // v83: la rotonda de verdad (rotonda.js), calculada una vez por ruta; se repite si luego llega el mapa del aparato
+  function roOf(R, s) {
+    const V = window.VoyagerRotonda; if (!V || !R || !V.isIn(s)) return null;
+    const T = window.VoyagerTurn, ready = !!(T && T.roundabout && T.roundabout(s.lat, s.lon));
+    if (!s._ro || (ready && !s._ro.map)) { try { const D = V.shape(R, R.steps.indexOf(s), T && T.roundabout); s._ro = D ? { D, map: ready, svg: V.svg(D), w: V.words(D.turn) } : { map: ready }; } catch { s._ro = { map: true }; } }
+    return s._ro.D ? s._ro : null;
+  }
+  // Dibujo sencillo de reserva, por si faltara la forma de la rotonda (1.ª derecha, 2.ª recto, 3.ª izquierda)
   function roSvg(exit) {
-    // rotonda: círculo, entrada abajo y la salida marcada (en España se gira a la izquierda: 1.ª = derecha)
-    const n = Math.max(1, Math.min(6, exit || 1)), a = rad(90 - (n - 1) * 90 + 0) ; // 1.ª derecha, 2.ª recto, 3.ª izquierda…
+    const n = Math.max(1, Math.min(6, exit || 1)), a = rad((n - 1) * 90);
     const ex = 32 + 14 * Math.cos(a), ey = 30 - 14 * Math.sin(a), ox = 32 + 26 * Math.cos(a), oy = 30 - 26 * Math.sin(a);
     return `<circle cx="32" cy="30" r="14" opacity=".45"/><path d="M32 58V44"/><path d="M${ex.toFixed(1)} ${ey.toFixed(1)}L${ox.toFixed(1)} ${oy.toFixed(1)}"/><text x="32" y="36" text-anchor="middle" font-size="16" stroke="none" fill="currentColor" font-weight="700">${n}</text>`;
   }
-  function arrowSvg(s) {
+  function arrowSvg(s, R) {
+    const ro = roOf(R, s); if (ro) return ro.svg;
     let body, flip = /left/.test(s.mod);
     if (/roundabout|rotary/.test(s.type) && !/^exit/.test(s.type)) { body = roSvg(s.exit); flip = false; }
     else if (s.type === 'arrive') { body = ARW.arrive; flip = false; }
@@ -226,7 +238,7 @@
     // 1) Valhalla (FOSSGIS): sale en el sentido en el que ya vas (no te manda a dar la vuelta)
     try {
       const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), { lat: to.lat, lon: to.lon }],
-        costing: 'auto', costing_options: { auto: { use_tolls: noToll ? 0 : 0.5 } }, directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
+        costing: 'auto', costing_options: { auto: { use_tolls: noToll ? 0 : 0.5, ...(noToll ? { toll_booth_penalty: 3600 } : {}) } }, directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true };
       const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
       const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
     } catch (e) { stat('fail'); }
@@ -246,7 +258,8 @@
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll });
     recentAdd(to);
-    if (R) { N.R = R; N.lastTry = NOW(); stat('rutas'); paint(); return; }
+    const map = Q => { try { window.VoyagerTurn.corridor(Q.pts); } catch {} };   // v83: el mapa del camino, de una vez
+    if (R) { N.R = R; map(R); N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
   }
   function stop() { N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
@@ -258,7 +271,7 @@
     N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
     try {
       const R = await routeFrom(g, N.to, N.noToll);
-      N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
+      N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; try { window.VoyagerTurn.corridor(R.pts); } catch {}
       stat(first ? 'rutas' : 'recalc');
     } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
     finally { N.busy = false; paint(); }
@@ -309,7 +322,8 @@
     // encogerse: en el iPhone aparecía y desaparecía a cada cruce. Ahora su tamaño depende solo del hueco del 3D
     // (que no cambia en marcha): se encoge si hace falta y solo se quita si de verdad no cabe ni pequeño.
     const vh = view.clientHeight || 0, mh = vh ? Math.max(0, Math.min(250, vh - 230)) : 250;
-    mapEl.hidden = !on || !mapOn || !N.R || mh < 130;
+    const ini = $('#dPerm'), iniOn = !!(ini && !ini.hidden);   // v83: con el botón INICIALIZAR a la vista, el mapa espera (lo tapaba)
+    mapEl.hidden = !on || !mapOn || !N.R || mh < 130 || iniOn;
     const mhp = mh + 'px'; if (!mapEl.hidden && mapEl.style.height !== mhp) { mapEl.style.height = mhp; dash.style.setProperty('--navmaph', mhp); }
     dash.classList.toggle('nav-nomap', mapEl.hidden);
     if (!on) { lastHtml = ''; return; }
@@ -322,13 +336,15 @@
       const [s, s2] = nextSteps(R, along);
       if (!s) html = '';
       else {
-        const d = s.at - along, tx = stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
+        const d = s.at - along, ro = roOf(R, s),
+          // v83 (Jesús 22/12): en las rotondas, el dibujo y solo el número de salida
+          tx = ro ? { t: s.exit ? `${ord(s.exit)} salida` : ro.w, n: '' } : stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
         kind = N.msg ? 'gray' : signKind(R, s);
-        const refs = plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
-        html = `<div class="navmain"><div class="navico">${arrowSvg(s)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
+        const refs = ro ? '' : plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
+        html = `<div class="navmain${ro ? ' ro' : ''}"><div class="navico">${arrowSvg(s, R)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
           + `<div class="navs">${esc(tx.t)}</div>${tx.n || refs ? `<div class="navname">${refs}${tx.n && tx.n !== s.ref ? '<b>' + esc(tx.n) + '</b>' : ''}</div>` : ''}</div></div>`
           + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
-          + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2)} ${esc(stepText(s2).t)}</div>` : '');
+          + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2, R)} ${esc(roOf(R, s2) && s2.exit ? `rotonda, ${ord(s2.exit)} salida` : stepText(s2).t)}</div>` : '');
       }
       const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
       const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${hm(Math.max(1, sec * 1.15 / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
@@ -574,8 +590,10 @@
   async function preview(to) {
     to = habitPoint(to);
     sheet.hidden = false;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3><div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc(to.name || 'Destino')}</h3>${to.saved ? '' : '<button class="navsave">☆ Guardar</button>'}<div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    const sv = sheet.querySelector('.navsave');
+    if (sv) sv.onclick = () => { if (saveDest(to)) { sv.textContent = '★ Guardado'; sv.disabled = true; } };
     const box = sheet.querySelector('.navprev'), g = gpsNow();
     if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
     let R = null; try { R = await routeFrom(g, to); } catch {}
@@ -592,25 +610,50 @@
     const cmpHtml = () => {
       if (!T || !T.hasToll) return '';
       if (X.alt === null) return '<p class="hint">Mirando la ruta sin peaje…</p>';
-      if (!X.alt || (X.T2 && X.T2.hasToll) || Math.abs(X.alt.total - R.total) < 300 && Math.abs(X.alt.dur - R.dur) < 60) return '<p class="hint">No hay una ruta razonable sin peaje.</p>';
+      if (!altOk()) return '<p class="hint">No hay una ruta razonable sin peaje.</p>';
       const f1 = fuelOf(R, X.up, c, fp), f2 = fuelOf(X.alt, X.up2, c, fp);
-      const dT = (X.alt.dur - R.dur) * 1.15, dFuel = f2.eur - f1.eur, dMoney = T.eur - dFuel;   // positivo = sin peaje ahorras
+      const dT = (X.alt.dur - R.dur) * 1.15, dFuel = f2.eur - f1.eur, dMoney = T.eur - (X.T2 ? X.T2.eur : 0) - dFuel;   // positivo = sin peaje ahorras
       const up = X.up != null && X.up2 != null ? ` <small>(sube ${X.up2} m, con peaje ${X.up} m)</small>` : X.up === undefined ? ' <small>(calculando los puertos…)</small>' : '';
       const verdict = dMoney > 0.05 ? `Sin peaje te ahorras <b>${fmtE(dMoney)}</b>` : dMoney < -0.05 ? `Sin peaje te sale <b>${fmtE(-dMoney)} más caro</b> (gasta más gasoil que lo que vale el peaje)` : 'Sin peaje te cuesta <b>lo mismo</b>';
       return `<div class="navalt">${T.missing ? '<div class="warn">Ojo: falta el precio de algún tramo, la comparación solo cuenta lo que está guardado.</div>' : ''}<div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
         + `<div>Gasoil ${dFuel >= 0 ? '+' : '−'}${fmtE(Math.abs(dFuel))}${up}</div>`
         + `<div>${verdict} y tardas <b>${hm(Math.abs(dT / 60))} ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
     };
+    // v83 (Jesús 22/12): en el coche, solo lo que hace falta: cuánto cuesta, cuánto tardo y si me multan. Con peaje salen
+    // dos botones (con y sin); tocas uno y arranca. Todo lo demás queda detrás de «Ver detalle».
+    const eur0 = n => Math.max(1, Math.round(n)).toLocaleString('es-ES') + ' €';
+    const hmS = sec => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
+    // si ni así se libra del todo, vale igual cuando el peaje que queda es menor (y se dice)
+    const altOk = () => X.alt && !(X.T2 && X.T2.hasToll && (X.T2.missing || X.T2.eur >= T.eur)) && !(Math.abs(X.alt.total - R.total) < 300 && Math.abs(X.alt.dur - R.dur) < 60);
+    const fineHtml = () => {
+      if (!R) return '';
+      const F = Q => Q && ZB() ? ZB().forRoute(Q, NOW()).filter(h => h.bites) : [];
+      const a = F(R), two = T && T.hasToll && altOk(), b = two ? F(X.alt) : a;
+      if (!a.length && !b.length) return '<div class="navfine ok">✓ No te multan</div>';
+      const all = a.length ? a : b, name = [...new Set(all.map(h => h.z.n))].slice(0, 2).join(' y '), sure = all.some(h => h.st === 'multa');
+      const only = two && !a.length ? ' si vas sin peaje' : two && !b.length ? ' si vas con peaje' : '';
+      const inside = all.some(h => h.at > (a.length ? R : X.alt).total - 60);
+      return `<div class="navfine ${sure ? 'no' : 'eh'}">⛔ ${sure ? 'Te multan' : 'Te pueden multar'} en ${esc(name)}${only}${inside ? '<small>Aparca antes de entrar</small>' : ''}</div>`;
+    };
     const draw = () => {
-      box.innerHTML = `<div class="navsum"><b>${min != null ? fmtMin(min * 60) : '—'}</b> · ${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
-        + (R ? '' : '<p class="bad">No he podido calcular la ruta (sin conexión). Si sales, lo vuelvo a intentar por el camino.</p>')
+      const open = !!box.querySelector('details[open]'), toll = T && T.hasToll;
+      const f1 = R ? fuelOf(R, X.up, c, fp).eur : km * c.fuel, f2 = X.alt ? fuelOf(X.alt, X.up2, c, fp).eur : 0;
+      // el total, el tiempo y de qué sale el total: diésel (aproximado) y peaje (tarifa oficial guardada)
+      const opt = (cls, tit, fuel, tl, sec) => { const d = Math.max(1, Math.round(fuel)); return `<button class="navopt ${cls}"><small>${tit}</small><b>${eur0(d + tl)}</b><span>${sec}</span>`
+        + `<i><u>Diésel</u>${d} €</i><i><u>Peaje</u>${tl ? (T.missing ? 'más de ' : '') + fmtE(tl) : '0 €'}</i></button>`; };
+      const main = toll
+        ? `<div class="navopts">${opt('on navgo', 'Con peaje', f1, T.eur, hmS(R.dur * 1.15))}`
+          + (altOk() ? opt('navnotoll', X.T2 && X.T2.eur ? 'Menos peaje' : 'Sin peaje', f2, X.T2 ? X.T2.eur : 0, hmS(X.alt.dur * 1.15)) : `<div class="navopt off"><small>Sin peaje</small><span>${X.alt === null ? 'Mirando…' : 'No hay otra ruta'}</span></div>`) + '</div>'
+        : `<div class="navone"><b>${eur0(f1)}<small> de diésel</small></b><span>${min != null ? hmS(min * 60) : '—'}</span></div>`;
+      box.innerHTML = (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + fineHtml()
+        + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
+        + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
+        + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
+        + `<div class="navsum">${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
         // lo que pagas en el viaje (gasoil + peaje); aparte, lo que «toca» de los gastos fijos (seguro, taller, ITV…)
-        + `<div class="navcost">💶 Solo ida: <b>~${fmtE(km * c.fuel + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (km * c.fuel + (T ? T.eur : 0)))})</small><br><small>${fmtE(km * c.fuel)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${T && T.hasToll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
-        + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml()
-        + (walk ? `<div class="navwalk">🥾 Andando son <b>${hm(walkMin)}</b> (${fmtD(walkKm * 1000)}). ${walkMin <= 25 ? '¿Te animas?' : ''}</div>` : '')
-        + parkHtml(P)
-        + `<div class="navbtns">${walk ? '<button class="navwalkbtn">🥾 Voy andando</button>' : ''}${X.alt && !(X.T2 && X.T2.hasToll) && T && T.hasToll ? '<button class="navnotoll">Sin peaje</button>' : ''}<button class="primary navgo">${T && T.hasToll ? 'Con peaje' : 'Vamos'}</button></div>`;
+        + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
+        + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P); };
       const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true); };
       const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
@@ -641,23 +684,38 @@
     try { window.VoyagerFreno && window.VoyagerFreno.render(); } catch {}
   }
 
-  function openSheet() {
+  // v83: los destinos guardados se añaden y se quitan aquí, en «Ir a» (su apartado de Viajes ya no se ve desde la v81)
+  function saveDest(to) {
+    const d = D(); if (!d) return false;
+    d.destinations = d.destinations || []; const query = `${to.lat.toFixed(5)}, ${to.lon.toFixed(5)}`;
+    if (!d.destinations.some(x => x.query === query)) d.destinations.push({ id: 'd' + NOW(), name: String(to.name || 'Destino').split(',')[0], query });
+    lsSet(RECENT, lsGet(RECENT, []).filter(x => Math.abs(x.lat - to.lat) > 1e-4 || Math.abs(x.lon - to.lon) > 1e-4));
+    window.VoyagerDB.save(); return true;
+  }
+  function dropDest(id) {
+    const d = D(); if (!d) return;
+    d.destinations = (d.destinations || []).filter(x => x.id !== id); d.deleted = [...(d.deleted || []), id].slice(-500); window.VoyagerDB.save();
+  }
+  function openSheet(edit) {
+    edit = edit === true;
     const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []), gc = geoCache(), g = gpsNow();
     // puntuación por costumbre: los habituales a esta hora, arriba
     const scored = dests.map((x, i) => { const ll = gc[x.query]; const h = habitScore(ll); const near = ll && g ? distM(g.lat, g.lon, ll.lat, ll.lon) : null; return { x, i, h, near }; })
       .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
       .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
-    const row = o => `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
+    const row = o => edit ? `<button class="navrow" data-x="${esc(o.x.id)}"><span class="navi">✕</span><span>Quitar ${esc(o.x.name)}</span></button>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><button class="navzbebtn">🚫 ZBE</button>
       <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
       <div class="navres"></div>
-      ${scored.length ? '<div class="navgrp">Tus destinos</div>' + scored.map(row).join('') : ''}
+      ${scored.length ? `<div class="navgrp">Tus destinos <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : scored).map(row).join('') : ''}
       ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
-      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Tus destinos guardados (en Coche) también salen aquí.</p>' : ''}</div>`;
+      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Con «Guardar» se queda aquí para otra vez.</p>' : ''}</div>`;
     sheet.hidden = false;
     if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
     const res = sheet.querySelector('.navres');
     sheet.querySelector('.navzbebtn').onclick = zbeListSheet;
+    const ed = sheet.querySelector('.navedit'); if (ed) ed.onclick = () => openSheet(!edit);
+    sheet.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { dropDest(b.dataset.x); openSheet(true); });
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
     sheet.querySelector('.navq').onsubmit = async ev => {
@@ -694,5 +752,5 @@
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { preview, routeFrom, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();

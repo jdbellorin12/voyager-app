@@ -11,13 +11,13 @@
 (() => {
   const $ = s => document.querySelector(s);
   const NOW = () => Date.now();
-  const DB = () => window.VoyagerDB, db = () => DB() && DB().db(), save = () => DB() && DB().save();
+  const DB = () => window.VoyagerDB, db = () => DB() && DB().db(), save = () => DB() && (DB().saveRoads || DB().save)();   // v83: los tramos van al almacén grande del aparato
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const distM = (la1, lo1, la2, lo2) => { const r = Math.PI / 180, x = (lo2 - lo1) * r * Math.cos((la1 + la2) / 2 * r), y = (la2 - la1) * r; return Math.hypot(x, y) * 6371000; };
   const fmt = (n, d = 1) => Number(n).toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
   const STEP = 25;                                   // metros por medida
   const key = (lat, lon) => `${Math.round(lat / 0.00022)}_${Math.round(lon / 0.0003)}`;   // ~25 m × 25 m en Ávila
-  const MAXCELLS = 3000, MAXPASS = 8;
+  const MAXPASS = 8;
   const ADOQ = /^(sett|cobblestone|unhewn_cobblestone|paving_stones|pebblestone|stone|grass_paver)$/;
   const surfOf = tags => { const s = tags && tags.surface; return !s ? '' : ADOQ.test(s) ? 'ad' : 'as'; };   // 'ad' adoquín, 'as' otro firme, '' el mapa no lo dice
 
@@ -69,8 +69,6 @@
     if (kind(c) === 'ad') { s.ad = (s.ad || 0) + 1; if (cellLevel(c).bad) s.adBad = (s.adBad || 0) + 1; }   // el adoquín, aparte
     else { s.n++; s.sum = Math.round((s.sum + r) * 100) / 100; if (r >= (Q || levels()).p93) s.hard++; }
     M.dirty = true;
-    const keys = Object.keys(R);
-    if (keys.length > MAXCELLS) keys.sort((a, b) => (R[a].t || 0) - (R[b].t || 0)).slice(0, keys.length - MAXCELLS).forEach(x => delete R[x]);
   }
   window.addEventListener('voyager-trip-end', () => { M.trip = {}; reset(); if (M.dirty) { M.dirty = false; save(); Q = null; render(); } setTimeout(fillSurf, 3000); });
   setInterval(() => { if (M.dirty) { M.dirty = false; save(); } }, 60000);

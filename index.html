@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=82">
+<link rel="stylesheet" href="styles.css?v=83">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 82;
+window.APP_V = 83;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -44,7 +44,7 @@ window.APP_V = 82;
   <div>
     <h1>Voyager</h1>
     <p class="sub" id="topState">Aparcada</p>
-    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión 81</p>
+    <p class="sub tiny"><span id="carSub">2.5 CRD</span> · versión <span id="appV"></span></p>
   </div>
   <button id="btConnect" class="bt">Conectar OBD</button>
 </header>
@@ -192,9 +192,7 @@ window.APP_V = 82;
       <div id="vigState"></div>
       <div class="row">
         <button id="vigSaw" class="primary">🔶 Lo veo encendido ahora</button>
-        <button id="vigDeep">Probar lectura a fondo</button>
       </div>
-      <div id="vigDeepResult"><p class="hint">La lectura a fondo pregunta a la centralita en su propio idioma, que a veces enseña averías que la lectura normal no ve. Pruébala una vez con el motor en marcha: si funciona, el vigilante la usa también.</p></div>
       <h3>Lo que se ha pillado</h3>
       <div id="vigEvents"></div>
     </div>
@@ -210,32 +208,6 @@ window.APP_V = 82;
       <p class="hint">Con el OBD conectado, la llave en contacto y el motor parado: pulsa y arranca. Mide la batería parada, cuánto baja al arrancar y si el alternador carga. Además, la app lo mide sola cada vez que arrancas con el OBD conectado y avisa semanas antes si va a menos.</p>
       <div class="row"><button id="batTest" class="primary">Hacer la prueba</button></div>
       <div id="batTestResult"></div>
-    </div>
-    </details>
-    <details class="fold2"><summary>🎛 Centralita y botones del volante</summary>
-    <div class="card">
-      <p class="hint">Solo lee, no cambia nada del coche. Con la llave en contacto (motor parado vale).<br>
-      <b>1. Ficha:</b> saca el número de pieza de la centralita del motor. Con él se sabe si es de las que llevan control de crucero.<br>
-      <b>2. Prueba de botones:</b> pulsa «Foto en reposo» sin tocar nada. Luego elige qué vas a pulsar, mantenlo pulsado y toca «Foto pulsando». La app dice si la centralita se ha enterado. Empieza por el freno: si con el freno sí cambia algo, la prueba funciona en tu coche.</p>
-      <div class="row"><button id="ecuId" class="primary">1. Leer ficha de la centralita</button></div>
-      <div class="row">
-        <button id="btnRest">2. Foto en reposo</button>
-        <select id="btnWhat">
-          <option>Pedal de freno</option><option>Pedal de embrague</option>
-          <option>Botón volante izquierda arriba</option><option>Botón volante izquierda abajo</option>
-          <option>Botón volante derecha arriba</option><option>Botón volante derecha abajo</option>
-          <option>Botón volante (otro)</option>
-        </select>
-        <button id="btnPress">Foto pulsando</button>
-      </div>
-      <div id="ecuResult"></div>
-      <div class="row"><button id="ecuCopy">Copiar resultados para Claude</button></div>
-    </div>
-    </details>
-    <details class="fold2"><summary>🎙 Clase de sonidos</summary>
-    <div class="card">
-      <p class="hint">Con el coche parado, el motor en marcha y el freno de mano puesto. La app te dice en voz alta qué hacer (freno de mano, embrague, meter una marcha, freno y volante), lo oye tres veces y se queda con cómo suena de verdad cada cosa. Unos 3 minutos; mejor con el motor caliente. Lo aprendido va solo a tus datos privados.</p>
-      <div class="row"><button id="dashTeach" class="primary">Empezar la clase</button></div>
     </div>
     </details>
   </section>
@@ -466,34 +438,35 @@ window.APP_V = 82;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=59"></script>
-<script src="obd.js?v=59"></script>
-<script src="guia.js?v=59"></script>
-<script src="vlog.js?v=59"></script>
-<script src="app.js?v=77"></script>
-<script src="turn.js?v=59"></script>
-<script src="extras.js?v=59"></script>
-<script src="sounds.js?v=59"></script>
-<script src="tyre.js?v=59"></script>
-<script src="trends.js?v=59"></script>
-<script src="dashedit.js?v=59"></script>
-<script src="ui.js?v=77"></script>
-<script src="peajes-datos.js?v=77"></script>
-<script src="peajes.js?v=77"></script>
-<script src="zbe-datos.js?v=77"></script>
-<script src="zbe.js?v=77"></script>
-<script src="nav.js?v=79"></script>
-<script src="camera.js?v=71"></script>
-<script src="predict.js?v=59"></script>
-<script src="calles.js?v=77"></script>
-<script src="viajecam.js?v=77"></script>
-<script src="fotos.js?v=59"></script>
-<script src="coleccion.js?v=61"></script>
-<script src="recuerdos.js?v=61"></script>
-<script src="freno.js?v=77"></script>
-<script src="pliegues.js?v=77"></script>
-<script src="uso.js?v=78"></script>
+<script src="dtc.js?v=83"></script>
+<script src="obd.js?v=83"></script>
+<script src="guia.js?v=83"></script>
+<script src="vlog.js?v=83"></script>
+<script src="app.js?v=83"></script>
+<script src="turn.js?v=83"></script>
+<script src="extras.js?v=83"></script>
+<script src="sounds.js?v=83"></script>
+<script src="tyre.js?v=83"></script>
+<script src="trends.js?v=83"></script>
+<script src="dashedit.js?v=83"></script>
+<script src="ui.js?v=83"></script>
+<script src="peajes-datos.js?v=83"></script>
+<script src="peajes.js?v=83"></script>
+<script src="zbe-datos.js?v=83"></script>
+<script src="zbe.js?v=83"></script>
+<script src="rotonda.js?v=83"></script>
+<script src="nav.js?v=83"></script>
+<script src="camera.js?v=83"></script>
+<script src="predict.js?v=83"></script>
+<script src="calles.js?v=83"></script>
+<script src="viajecam.js?v=83"></script>
+<script src="fotos.js?v=83"></script>
+<script src="coleccion.js?v=83"></script>
+<script src="recuerdos.js?v=83"></script>
+<script src="freno.js?v=83"></script>
+<script src="pliegues.js?v=83"></script>
+<script src="uso.js?v=83"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=59"></script>
+<script type="module" src="car3d.js?v=83"></script>
 </body>
 </html>

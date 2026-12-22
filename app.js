@@ -7,6 +7,7 @@
   const fmtEur = n => n == null || isNaN(n) ? '' : Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
   const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const ymd = t => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
   const addMonths = (d, m) => { const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + m); return x.toISOString().slice(0, 10); };
 
@@ -50,13 +51,60 @@
   // Javi: aceite cada 15.000 km o cada año (antes ponía 10.000)
   { const o = db.maint.find(m => m.id === 'aceite'); if (o && o.km === 10000) o.km = 15000; }
   let onSaved = () => {};
-  const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} onSaved(); };
+  // v83 (22/12/2026): el hueco que el iPhone da a una web (unos 2,6 millones de letras) estaba casi lleno, y más de la
+  // mitad eran los tramos medidos de las calles. Ahora esos tramos viven en el almacén grande del aparato (IndexedDB) y
+  // aquí queda el resto. Solo se quitan de aquí cuando ya consta que se han guardado allí. Al sincronizar van juntos.
+  const Big = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('voyager-big', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+    const tx = async (mode, f) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction('kv', mode), q = f(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error); }); };
+    return { get: k => tx('readonly', o => o.get(k)), put: (k, v) => tx('readwrite', o => o.put(v, k)), del: k => tx('readwrite', o => o.delete(k)) };
+  })();
+  let roadsSafe = false, roadsTimer = null, fullT = 0;
+  const persistDb = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(roadsSafe ? { ...db, roads: undefined } : db)); setFull(false); return true; }
+    catch { setFull(true); spare(); return false; }
+  };
+  const save = (opts = {}) => { if (!opts.keepTime) db.updated = Date.now(); persistDb(); onSaved(); };
+  // Si aun así no cupiera: se avisa (antes la app callaba) y se guarda una copia de todo en el almacén grande
+  function setFull(on) {
+    if (!on && !fullT) return;
+    fullT = on ? Date.now() : 0; let el = document.getElementById('fullBar');
+    if (!el) { el = document.createElement('div'); el.id = 'fullBar'; el.textContent = 'La memoria de la app está llena. Guardo una copia de reserva: avisa a Claude.'; document.body.append(el); }
+    el.hidden = !on;
+  }
+  let spareTimer = null;
+  function spare() { clearTimeout(spareTimer); spareTimer = setTimeout(() => { Big.put('reserva', { t: Date.now(), db: { ...db, roads: undefined }, trip }).catch(() => {}); }, 1500); }
+  // Tramos de calles: de cada uno se queda la copia con más pasadas; como mucho MAXROADS (sobran antes los de una sola pasada y más viejos)
+  const MAXROADS = 15000;
+  function joinRoads(other) {
+    const R = db.roads = db.roads || {}; let ch = false;
+    for (const [k, c] of Object.entries(other || {})) { const m = R[k]; if (!m || (c.n || 0) > (m.n || 0)) { R[k] = c; ch = true; } }
+    return pruneRoads() || ch;
+  }
+  function pruneRoads() {
+    const R = db.roads || {}, ks = Object.keys(R); if (ks.length <= MAXROADS) return false;
+    const w = k => (R[k].n > 1 ? 1e12 : 0) + (R[k].t || 0);
+    ks.sort((a, b) => w(a) - w(b) || (a < b ? -1 : 1)).slice(0, ks.length - MAXROADS).forEach(k => delete R[k]);
+    return true;
+  }
+  function saveRoads(now) {
+    clearTimeout(roadsTimer);
+    const go = () => Big.put('roads', db.roads || {}).then(() => { roadsSafe = true; }, () => { if (roadsSafe) { roadsSafe = false; persistDb(); } });
+    if (now) return go(); roadsTimer = setTimeout(go, 3000);
+  }
+  const roadsReady = (async () => {
+    try { joinRoads(await Big.get('roads')); await saveRoads(true); if (roadsSafe) persistDb(); window.dispatchEvent(new Event('voyager-shape')); } catch {}
+    try { const r = await Big.get('reserva'); if (r && r.db) {
+      mergeData(r.db); if (r.trip && !db.trips.some(x => x.id === 't' + r.trip.start) && (!trip || !tripMoved(trip) || (trip.start === r.trip.start && trip.pts.length < r.trip.pts.length))) { trip = r.trip; persistTrip(); }
+      if (persistDb()) await Big.del('reserva'); } } catch {}
+  })();
   // Ajustes de la forma del coche en 3D (car3d.js); viajan con el resto de datos al sincronizar
   window.VoyagerShape = { get: () => db.car.shape || null, set: v => { db.car.shape = v || null; save(); } };
   // Intermitentes (turn.js): cruces y costumbres aprendidos; viajan solo con tus datos privados
   window.VoyagerTurnStore = { turns: () => db.turns, car: () => db.car, save: () => { save(); renderTurnInfo(); } };
   // Detecciones extra (extras.js): ruidos, baches, repostaje, aparcamiento; todo a tus datos privados
-  window.VoyagerDB = { db: () => db, save: () => save(), render: () => render(), km: () => estimatedKm(), today: () => today() };
+  window.VoyagerDB = { db: () => db, save: () => save(), saveRoads: () => { pruneRoads(); saveRoads(); save(); }, render: () => render(), km: () => estimatedKm(), today: () => today() };
   const markDeleted = id => { db.deleted = [...(db.deleted || []), id].slice(-500); };
 
   function lastKm() {
@@ -133,13 +181,13 @@
     if (ev.length < 300) ev.push([Math.round((Date.now() - trip.start) / 100) / 10, k, x ?? null]);
   }
   // Si el Bluetooth se cae en marcha, volver a conectar solo (sin lista), cada 5 s durante un minuto
-  let obdByHand = false, reconnecting = false;
+  let obdByHand = false, reconnecting = false, lastHard = 0;
   async function autoReconnect() {
     if (reconnecting || !OBD.supported() || !(trip || !$('#dash').hidden)) return;
     reconnecting = true;
     try {
       for (let i = 0; i < 12 && !OBD.isConnected(); i++) {
-        await new Promise(r => setTimeout(r, 5000));
+        await new Promise(r => setTimeout(r, i || Date.now() - lastHard > 10000 ? 5000 : 2500));
         if (OBD.isConnected() || obdByHand) break;
         try { status('Reconectando el OBD…'); OBD.setHint(db.car.obdProto); await OBD.connect({ silent: true }); obdEvent('reconecta', i + 1); }
         catch { obdEvent('reconecta-fallo', i + 1); }
@@ -218,6 +266,9 @@
           if (v == null && rpmGoneAt && Date.now() - rpmGoneAt > 2500 && Date.now() - lastRevive > 8000) {
             lastRevive = Date.now(); obdEvent('saludo');
             const ok = await OBD.revive(); obdEvent(ok ? 'saludo-ok' : 'saludo-fallo');
+            // v83: si el coche no acepta el saludo, no se insiste (el 17 y el 21/12 se quedó sin rpm hasta el final):
+            // se corta el Bluetooth y se vuelve a conectar de cero, reiniciando el adaptador. Como mucho, una vez por minuto.
+            if (!ok && Date.now() - lastHard > 60000) { lastHard = Date.now(); obdEvent('reinicio'); OBD.hardReset(); break; }
             if (!ok) await new Promise(r => setTimeout(r, 3000));   // v47: silencio antes de volver a preguntar
           }
           if (v != null) live.rpmT = Date.now();
@@ -253,7 +304,7 @@
   const TRIP_KEY = 'voyager.trip';
   let trip = null, geoWatch = null, gps = null, gpsError = '';
   try { trip = JSON.parse(localStorage.getItem(TRIP_KEY)) || null; } catch { trip = null; }
-  const persistTrip = () => { try { trip ? localStorage.setItem(TRIP_KEY, JSON.stringify(trip)) : localStorage.removeItem(TRIP_KEY); } catch {} };
+  const persistTrip = () => { try { trip ? localStorage.setItem(TRIP_KEY, JSON.stringify(trip)) : localStorage.removeItem(TRIP_KEY); } catch { setFull(true); spare(); } };
   const fmt1 = n => (Math.round(n * 10) / 10).toLocaleString('es-ES');
 
   function startGps() {
@@ -377,8 +428,32 @@
     }
   }
 
+  // v83: el viaje se cierra solo. Antes, si aparcabas y dejabas la app abierta, seguía contando (hasta 21 horas) y juntaba
+  // dos viajes en uno. Ahora, tras 20 min sin moverse, se cierra a la hora en que paraste y el siguiente empieza aparte.
+  const STILL = 20 * 60000;
+  function lastMove(t) {
+    const P = t.pts || []; if (!P.length) return t.start;
+    let i = P.length - 1; const e = P[i]; while (i > 0 && distKm(P[i - 1][0], P[i - 1][1], e[0], e[1]) < 0.08) i--;
+    return P[i][2];
+  }
+  function autoEnd() {
+    if (!trip) return;
+    const last = Math.max(trip.start, trip.movT || lastMove(trip));
+    if (Date.now() - last < STILL) return;
+    stopTrip(last + 60000); if (!$('#dash').hidden) startTrip(true);
+  }
+  // Minutos de verdad de un viaje ya guardado: sin los ratos de más de 20 min en el mismo sitio
+  function realMins(t) {
+    const P = (t.pts || []).filter(p => p[2]), end = t.start + t.mins * 60000; if (P.length < 2) return t.mins;
+    let a = P[0], out = Math.max(0, a[2] - t.start > STILL ? a[2] - t.start : 0);
+    for (const p of P) if (distKm(a[0], a[1], p[0], p[1]) > 0.08) { if (p[2] - a[2] > STILL) out += p[2] - a[2]; a = p; }
+    if (end - a[2] > STILL) out += end - a[2];
+    return Math.max(1, Math.round(t.mins - out / 60000));
+  }
+
   function onGps() {
     fuelStep();
+    if (trip && ((gps && gps.speed > 5 && gps.acc <= 60) || live.speed > 5)) trip.movT = Date.now();   // también si el GPS se pierde pero el coche dice que anda
     if (trip && gps && gps.acc <= 60) {
       const last = trip.pts[trip.pts.length - 1];
       const d = last ? distKm(last[0], last[1], gps.lat, gps.lon) : 0;
@@ -610,8 +685,10 @@
     persistTrip(); startGps(); renderTrip(); renderDash();
     window.dispatchEvent(new Event('voyager-trip-start'));   // v66: «¿para qué sales?» (freno.js)
   }
-  function stopTrip() {
+  function stopTrip(endT) {
     if (!trip) return;
+    const end = typeof endT === 'number' ? Math.min(Date.now(), endT) : Date.now();
+    if (end < Date.now() - 1000) { trip.pts = trip.pts.filter(p => p[2] <= end); if (trip.vl) trip.vl = trip.vl.filter(x => trip.start + x[0] * 1000 <= end); }
     if (bat.run) batterySave(true);
     if (!tripMoved(trip)) {
       tripNote = 'El último recorrido no se ha guardado: el coche no se movió (parecía una prueba).';
@@ -619,12 +696,12 @@
       window.dispatchEvent(new Event('voyager-trip-end'));
       return;
     }
-    const mins = Math.max(1, Math.round((Date.now() - trip.start) / 60000));
+    const mins = Math.max(1, Math.round((end - trip.start) / 60000));
     let pts = trip.pts;
     if (pts.length > 500) { const step = pts.length / 500; pts = Array.from({ length: 500 }, (_, i) => trip.pts[Math.floor(i * step)]); pts.push(trip.pts[trip.pts.length - 1]); }
     const speeds = trip.pts.map(p => p[3] ?? p[4]).filter(v => v != null);
     db.trips.unshift({
-      id: 't' + trip.start, date: today(), start: trip.start, mins,
+      id: 't' + trip.start, date: ymd(end), start: trip.start, mins, mf: 1,
       km: Math.round(tripKm(trip) * 10) / 10, obdKm: Math.round(trip.obdDist * 10) / 10, gpsKm: Math.round(trip.gpsDist * 10) / 10,
       maxSpeed: Math.max(trip.maxSpeed, ...speeds, 0), maxRpm: trip.maxRpm || null,
       maxTemp: trip.maxTemp > -99 ? trip.maxTemp : null, pts, raw: trip.raw || null, bat: trip.bat || null, an: tripAnalysis(trip.st),
@@ -668,6 +745,8 @@
       : '<p class="hint">Aún no hay recorridos guardados.</p>';
   }
   $('#tripStart').addEventListener('click', () => startTrip());
+  setInterval(autoEnd, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoEnd(); });
   $('#tripStop').addEventListener('click', stopTrip);
   if (trip) startGps();
 
@@ -799,7 +878,10 @@
     db.diary.sort((x, y) => (y.start || 0) - (x.start || 0));
     if (db.diary.length > 1500) db.diary.length = 1500;
   }
-  { const n0 = db.diary.length; db.trips.forEach(diaryAdd); if (db.diary.length !== n0) save({ keepTime: true }); }
+  { const n0 = db.diary.length; let ch = 0; db.trips.forEach(diaryAdd);
+    // v83: se corrigen los viajes guardados que siguieron contando con el coche aparcado
+    for (const t of db.trips) if (!t.mf) { t.mf = 1; ch++; const m = realMins(t); if (m < t.mins - 10) { t.mins = m; const x = db.diary.find(y => y.id === t.id); if (x) x.mins = m; } }
+    if (db.diary.length !== n0 || ch) save({ keepTime: true }); }
   const COLORS = ['#1f6feb', '#e3a008', '#1a7f37', '#c62828', '#8250df', '#0aa5a5', '#d1478b', '#7a5c00'];
   const ymOf = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const monthName = ym => { const s = new Date(ym + '-15T12:00:00').toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }); return s[0].toUpperCase() + s.slice(1); };
@@ -889,7 +971,7 @@
   window.VoyagerSun = { sunAlt };
 
   // Sonidos del coche (sounds.js): se cuentan en el recorrido para ver cuánto suena cada cosa
-  window.addEventListener('voyager-sound', e => { const s = e.detail; if (!trip || !s) return; const c = trip.snd || (trip.snd = {}); c[s.k] = (c[s.k] || 0) + 1; if (s.heard) { const h = trip.sndHeard || (trip.sndHeard = {}); h[s.k] = (h[s.k] || 0) + 1; } }); 
+  window.addEventListener('voyager-sound', e => { const s = e.detail; if (!trip || !s || s.k !== 'mano') return; const c = trip.snd || (trip.snd = {}); c[s.k] = (c[s.k] || 0) + 1; if (s.heard) { const h = trip.sndHeard || (trip.sndHeard = {}); h[s.k] = (h[s.k] || 0) + 1; } }); 
   $('#dTrip').addEventListener('click', () => trip ? stopTrip() : startTrip());
   $('#dashObd').addEventListener('click', () => $('#btConnect').click());
   $('#dashMic').addEventListener('click', async () => {
@@ -1154,11 +1236,9 @@
   // Mientras el OBD está conectado mira cada poco si el coche apunta una avería nueva.
   // En cuanto aparece, guarda la hora, el sitio, la "foto" del coche y el último minuto de datos, y avisa.
   // Para no estorbar a los datos en directo hace como mucho una pregunta extra en cada vuelta.
-  const VIG = { MIL_EVERY: 10000, CODES_EVERY: 30000, DEEP_EVERY: 60000, RING_MS: 90000 };
-  const vig = { on: false, start: 0, lastMil: 0, lastCodes: 0, lastDeep: 0, checks: 0, mil: null, seen: new Set(), first: true, hurryUntil: 0, ring: [], lastErr: '', busy: false };
-  const DEEP_KEY = 'voyager.deepDtc';
-  const deepWanted = () => { try { return localStorage.getItem(DEEP_KEY) === '1'; } catch { return false; } };
-  function vigReset() { Object.assign(vig, { on: false, start: Date.now(), lastMil: 0, lastCodes: 0, lastDeep: 0, checks: 0, mil: null, first: true, hurryUntil: 0, ring: [], lastErr: '' }); vig.seen = new Set(); }
+  const VIG = { MIL_EVERY: 10000, CODES_EVERY: 30000, RING_MS: 90000 };
+  const vig = { on: false, start: 0, lastMil: 0, lastCodes: 0, checks: 0, mil: null, seen: new Set(), first: true, hurryUntil: 0, ring: [], lastErr: '', busy: false };
+  function vigReset() { Object.assign(vig, { on: false, start: Date.now(), lastMil: 0, lastCodes: 0, checks: 0, mil: null, first: true, hurryUntil: 0, ring: [], lastErr: '' }); vig.seen = new Set(); }
   function vigRing() {
     const now = Date.now();
     vig.ring.push({ t: now, rpm: live.rpm ?? null, coolant: live.coolant ?? null, load: live.load ?? null, map: live.map ?? null, intake: live.intake ?? null, rail: live.rail ?? null, volt: live.volt ?? null, speed: gps && now - gps.t < 5000 ? gps.speed : null });
@@ -1190,10 +1270,6 @@
           vig.mil = m;
           if (changed) vig.lastCodes = 0;   // ha cambiado algo: mirar los códigos ya en la siguiente vuelta
         }
-      } else if (deepWanted() && now - vig.lastDeep >= VIG.DEEP_EVERY && now - vig.start > 20000) {
-        vig.lastDeep = now;
-        const d = await OBD.readDtcsDeep();
-        if (d.ok) found(d.codes.map(c => c.code), 'fondo', d.codes);
       }
     } finally { vig.busy = false; }
     renderVig();
@@ -1310,7 +1386,7 @@
     const ok = OBD.isConnected() && OBD.ecuOk();
     const ago = vig.lastCodes ? Math.round((Date.now() - vig.lastCodes) / 1000) : null;
     box.innerHTML = ok
-      ? `<p class="ok"><b>Vigilando.</b> Miro el testigo cada 10 s y los códigos cada 30 s${deepWanted() ? ', y la lectura a fondo cada minuto' : ''}. ${vig.checks} comprobaciones${ago != null ? ', la última hace ' + ago + ' s' : ''}.${vig.mil ? ' Testigo del motor: ' + (vig.mil.on ? '<b class="bad">encendido</b>' : 'apagado') + '.' : ''}</p>${vig.lastErr ? `<p class="warn">${esc(vig.lastErr)}</p>` : ''}`
+      ? `<p class="ok"><b>Vigilando.</b> Miro el testigo cada 10 s y los códigos cada 30 s. ${vig.checks} comprobaciones${ago != null ? ', la última hace ' + ago + ' s' : ''}.${vig.mil ? ' Testigo del motor: ' + (vig.mil.on ? '<b class="bad">encendido</b>' : 'apagado') + '.' : ''}</p>${vig.lastErr ? `<p class="warn">${esc(vig.lastErr)}</p>` : ''}`
       : '<p class="hint">Conecta el OBD y vigilo solo mientras conduces. Deja la app abierta (por ejemplo en el salpicadero): con la pantalla apagada o en otra app no puedo mirar.</p>';
     const list = db.dtcEvents || [];
     $('#vigEvents').innerHTML = list.length
@@ -1325,77 +1401,8 @@
   });
   $('#vigSaw').addEventListener('click', sawLight);
   $('#dashSaw').addEventListener('click', sawLight);
-  $('#vigDeep').addEventListener('click', async () => {
-    if (!(await needObd())) return;
-    const out = $('#vigDeepResult'); out.innerHTML = '<p class="hint">Preguntando a la centralita… (hasta medio minuto)</p>';
-    const wait = Date.now() + 8000;
-    while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
-    vig.busy = true;
-    let d;
-    try { d = await OBD.readDtcsDeep(); } finally { vig.busy = false; }
-    if (!d.ok) { try { localStorage.removeItem(DEEP_KEY); } catch {} out.innerHTML = `<p class="warn">${esc(d.why)} No pasa nada: el vigilante sigue con la lectura normal.</p>`; renderVig(); return; }
-    try { localStorage.setItem(DEEP_KEY, '1'); } catch {}
-    out.innerHTML = `<p class="ok"><b>Funciona.</b> A partir de ahora el vigilante la usa también.</p>` + (d.codes.length
-      ? d.codes.map(c => dtcHtml(c.code, ` <span class="hint">estado ${c.status.toString(16).padStart(2, '0').toUpperCase()}</span>`)).join('')
-      : '<p class="ok">La centralita dice que no tiene averías guardadas.</p>');
-    if (d.codes.length) found(d.codes.map(c => c.code), 'fondo', d.codes);
-    renderVig();
-  });
   setInterval(() => { if ($('#tab-dtc').classList.contains('active')) renderVig(); }, 5000);
 
-  // ---------- Centralita y botones del volante (solo lectura) ----------
-  const ecuLog = [];
-  let restShot = null;
-  function ecuShow(html, line) { if (line) ecuLog.push(line); $('#ecuResult').insertAdjacentHTML('afterbegin', html); }
-  async function ecuBusy(fn) {
-    if (!(await needObd())) return null;
-    const wait = Date.now() + 8000;
-    while (vig.busy && Date.now() < wait) await new Promise(r => setTimeout(r, 200));
-    vig.busy = true;
-    try { return await fn(); } finally { vig.busy = false; }
-  }
-  $('#ecuId').addEventListener('click', async () => {
-    ecuShow('<p class="hint">Leyendo la ficha… (unos segundos)</p>');
-    const d = await ecuBusy(() => OBD.readEcuId());
-    if (!d) return;
-    const notes = d.notes && d.notes.length ? '\n  Lo que contestó el coche:\n    ' + d.notes.join('\n    ') : '';
-    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)} Pulsa «Copiar resultados» y pégamelo: lleva lo que contestó el coche.</p>`, 'Ficha: ' + d.why + notes);
-    ecuShow('<p class="ok"><b>Ficha de la centralita</b></p>' + d.items.map(i => `<p>${esc(i.name)}: <b>${esc(i.text || '—')}</b> <span class="hint">${esc(i.hex)}</span></p>`).join(''),
-      'Ficha (dir ' + d.addr + '):\n' + d.items.map(i => `  ${i.id} ${i.name}: ${i.text} [${i.hex}]`).join('\n') + notes);
-  });
-  $('#btnRest').addEventListener('click', async () => {
-    ecuShow('<p class="hint">Foto en reposo… no toques nada (hasta medio minuto)</p>');
-    const d = await ecuBusy(() => OBD.snapshotBlocks());
-    if (!d) return;
-    if (!d.ok) { restShot = null; return ecuShow(`<p class="warn">${esc(d.why)} Esta centralita no enseña sus datos internos así.</p>`, 'Reposo: ' + d.why + (d.notes ? '\n    ' + d.notes.join('\n    ') : '')); }
-    restShot = d.blocks;
-    ecuShow(`<p class="ok">Foto en reposo hecha: ${Object.keys(d.blocks).length} bloques. Ahora elige qué vas a pulsar.</p>`,
-      'Reposo: bloques ' + Object.keys(d.blocks).join(','));
-  });
-  $('#btnPress').addEventListener('click', async () => {
-    if (!restShot) return ecuShow('<p class="warn">Primero haz la «Foto en reposo».</p>');
-    const what = $('#btnWhat').value;
-    ecuShow(`<p class="hint">Mantén pulsado: ${esc(what)}…</p>`);
-    const d = await ecuBusy(() => OBD.snapshotBlocks());
-    if (!d) return;
-    if (!d.ok) return ecuShow(`<p class="warn">${esc(d.why)}</p>`, what + ': ' + d.why);
-    const diffs = [];
-    for (const [blk, b] of Object.entries(d.blocks)) {
-      const a = restShot[blk]; if (!a) continue;
-      b.forEach((v, i) => { if (a[i] !== v) diffs.push({ blk, i, from: a[i], to: v }); });
-    }
-    const h = v => v == null ? '--' : v.toString(16).padStart(2, '0').toUpperCase();
-    const list = diffs.map(x => `bloque ${x.blk} dato ${x.i}: ${h(x.from)}→${h(x.to)}`);
-    ecuShow(diffs.length
-      ? `<p class="ok"><b>${esc(what)}:</b> han cambiado ${diffs.length} datos.</p><p class="hint">${esc(list.slice(0, 12).join(' · '))}${list.length > 12 ? ' …' : ''}</p><p class="hint">Ojo: con el motor en marcha cambian datos solos (vueltas, temperaturas). Repite la prueba un par de veces.</p>`
-      : `<p class="warn"><b>${esc(what)}:</b> no ha cambiado nada. La centralita no se entera (o no lo enseña).</p>`,
-      what + ': ' + (list.join('; ') || 'sin cambios'));
-  });
-  $('#ecuCopy').addEventListener('click', async () => {
-    const txt = 'Voyager · centralita y botones\n' + (ecuLog.join('\n') || '(sin pruebas todavía)');
-    try { await navigator.clipboard.writeText(txt); ecuShow('<p class="ok">Copiado: pégalo en el chat con Claude.</p>'); }
-    catch { ecuShow(`<pre style="white-space:pre-wrap">${esc(txt)}</pre>`); }
-  });
 
   // ---------- Libro ----------
   const TYPE_LABEL = { compra: 'Compra', repostaje: 'Repostaje', km: 'Km', mantenimiento: 'Mantenimiento', reparacion: 'Reparación', recorrido: 'Recorrido', otro: 'Otro' };
@@ -1486,7 +1493,7 @@
     (data.bumps || []).forEach(x => { const m = bm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) bm.set(x.id, x); });
     db.bumps = [...bm.values()].sort((x, y) => (y.last || 0) - (x.last || 0)).slice(0, 600);
     // v50 calles: de cada tramo se queda la copia con más pasadas
-    if (data.roads) { db.roads = db.roads || {}; for (const [k, c] of Object.entries(data.roads)) { const m = db.roads[k]; if (!m || (c.n || 0) > (m.n || 0)) db.roads[k] = c; } }
+    if (data.roads && joinRoads(data.roads)) saveRoads();
     // v76: calles que tú marcaste como de adoquín (o no): manda lo último que dijiste
     if (data.roadSurf && (data.roadSurfT || 0) > (db.roadSurfT || 0)) { db.roadSurf = data.roadSurf; db.roadSurfT = data.roadSurfT; }
     // v53 colección y recuerdos: álbum, postales, por dónde pasó cada viaje, nombres de viajes y premios
@@ -1579,18 +1586,25 @@
     const j = await r.json();
     return { data: JSON.parse(await ghText(j, 'voyager.json')), sha: j.sha };
   }
+  // Dos copias son iguales aunque el orden de los datos cambie (antes se subía todo sin haber cambiado nada)
+  const canon = x => JSON.stringify(x, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(q => [q, v[q]])) : v);
+  // v83: conduciendo no se sube nada; se guarda en el aparato y se sube todo una vez al terminar el viaje.
+  const driving = () => !!(trip && tripMoved(trip));
+  let lastSync = 0, forced = false;
   async function syncNow(reason) {
+    if (driving()) return;
+    await roadsReady;
     if (!syncOn() || syncing || !navigator.onLine) { if (syncOn() && !navigator.onLine) setSyncState('Sin conexión: se sincronizará luego'); return; }
-    syncing = true; setSyncState('Sincronizando…');
+    syncing = true; forced = false; lastSync = Date.now(); setSyncState('Sincronizando…');
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const { data, sha } = await pullRemote();
-        const before = JSON.stringify(db);
+        const before = canon(db);
         if (data && data.car) { mergeData(data); }
-        const changedLocally = JSON.stringify(db) !== before;
-        if (changedLocally) { save({ keepTime: true }); render(); }
-        const body = JSON.stringify(db, null, 1);
-        if (data && JSON.stringify(data, null, 1) === body) break;  // ya iguales
+        const now = canon(db);
+        if (now !== before) { persistDb(); render(); }
+        if (data && canon(data) === now) break;  // ya iguales
+        const body = JSON.stringify(db);         // sin espacios de adorno: menos de la mitad de tamaño
         const put = await fetch(apiUrl(), { method: 'PUT', headers: ghHeaders(), body: JSON.stringify({
           message: 'Datos Voyager ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + (reason ? ' · ' + reason : ''),
           content: b64enc(body), ...(sha ? { sha } : {}) }) });
@@ -1603,7 +1617,9 @@
     } catch (e) { setSyncState('Error al sincronizar: ' + (e.message || 'sin conexión')); }
     syncing = false;
   }
-  onSaved = () => { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 4000); };
+  // Al terminar un viaje, enseguida; el resto de cambios, como mucho una vez cada 2 minutos
+  onSaved = () => { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), forced ? 4000 : Math.max(4000, 120000 - (Date.now() - lastSync))); };
+  window.addEventListener('voyager-trip-end', () => { forced = true; onSaved(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   window.addEventListener('online', () => syncNow());
   // Por defecto, el repo de datos va con el mismo usuario que publica la app (usuario.github.io)
@@ -1772,7 +1788,7 @@
     if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
     if (window.VoyagerFreno) window.VoyagerFreno.render();
   }
-  render();
+  render(); $('#appV').textContent = window.APP_V;
   renderSync();
   syncNow('al abrir');
 
@@ -1812,6 +1828,7 @@
     obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
     live: () => live, trip: () => trip, stopTrip: () => stopTrip(), tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
   showTab('conducir');
+  autoEnd();   // un viaje que se quedó abierto al aparcar
   // Y si el navegador recuerda el adaptador, se conecta solo, sin tocar nada
   // v43: si al abrir ya había un viaje a medias, la app se ha recargado (se apunta para saber cuántas veces pasa)
   if (trip) obdEvent('recarga');

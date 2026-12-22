@@ -152,7 +152,6 @@
       // En el 3D, cada cosa donde está (de 3 a 70 m delante), sin etiquetas
       const C3 = window.Car3D; if (s.ai && C3 && C3.camObjects) // v48 (Jesús 5/12): al 3D solo lo que la cámara ve con mucha seguridad (70 %) y a menos de 45 m
       C3.camObjects(objs.filter(o => o.d > 3 && o.d < 45 && (o.sc || 0) >= thr(o.k)).map(o => ({ k: o.k, d: o.d, x: Math.max(-12, Math.min(12, o.x)) })));
-      doubt(objs, s.night ? nCv : v, kmh);
       if (s.luma >= 60) signs(v, W, H, s, kmh);
       drawBoxes(found, W, H); count(s); live(s);
       react(s);
@@ -314,7 +313,6 @@
       (Cam.signSeen = Cam.signSeen || {})[o.k] = NOW();
       const tr = window.VoyagerApp && window.VoyagerApp.trip();
       if (tr) { const c = tr.cam = tr.cam || { frames: 0, ai: 0, cars: 0, persons: 0, bikes: 0, lights: 0, stops: 0, maxCars: 0, maxPersons: 0, dark: 0, ev: [] }; c.signs = c.signs || {}; c.signs[o.k] = (c.signs[o.k] || 0) + 1; }
-      if (NOW() - (Cam.signDoubtT || 0) > 25000 && addDoubt(o.k, o.bb, v, 0, kmh, 8)) Cam.signDoubtT = NOW();
     }
   }
 
@@ -379,6 +377,7 @@
       lsSet(DKEY, L.slice(-40)); return true;
     } catch (e) { console.warn(e); return false; }
   }
+  lsSet(DKEY, null);   // v83: ya no hay pantalla para contestarlas: no se guardan más miniaturas
   function doubts() { return lsGet(DKEY, []); }
   function answer(id, yes) {
     const L = doubts(), it = L.find(x => x.id === id); if (!it) return;
