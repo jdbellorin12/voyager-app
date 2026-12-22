@@ -2,11 +2,11 @@
 // tamaño (las fachadas son inventadas). La Voyager se queda quieta y es la ciudad la que gira y se mueve a su alrededor.
 // Los datos están en ciudad/ (hechos con tools/ciudad) y se bajan por trozos; ruta.js dice por qué calle vas.
 import * as THREE from 'three';
-import { Mundo, CAMS } from './mundo.js?v=87';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=87';
-import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=87';
-import { SENAL, tex, quita } from './cosas.js?v=87';
-import { Ruta } from './ruta.js?v=87';
+import { Mundo, CAMS } from './mundo.js?v=88';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=88';
+import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=88';
+import { SENAL, tex, quita } from './cosas.js?v=88';
+import { Ruta } from './ruta.js?v=88';
 
 const DATOS = 1;   // súbelo al rehacer la carpeta ciudad/
 const PI = Math.PI, ENT = { urb: true, ciudad: true, veg: [0, 0, 0, 0, 0, 0], bend: 0, niebla: 0.0042 }, VER = 300, OLV = 420, CX = 1.85;
