@@ -10,10 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="styles.css?v=83">
+<link rel="stylesheet" href="styles.css?v=84">
 <script>
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
-window.APP_V = 83;
+window.APP_V = 84;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -354,8 +354,8 @@ window.APP_V = 83;
     <div class="dpage dview">
       <div id="d3d" class="d3d"></div>
       <div class="dov dov-tl">
-        <div class="dspeedrow"><span id="dSpeed">—</span><span id="dLimit" class="dlimit" hidden></span></div>
-        <small id="dSpeedSrc">km/h</small><div id="dSub" class="dsub"></div>
+        <div class="dspeedrow"><span id="dSpeed">—</span><span class="dside"><span id="dGearBox" class="dgear" hidden></span><small id="dSpeedSrc">km/h</small></span><span id="dLimit" class="dlimit" hidden></span></div>
+        <svg id="dTach" class="dtach" viewBox="0 0 216 34" aria-hidden="true" hidden></svg><div id="dSub" class="dsub"></div>
       </div>
       <div class="dov dov-tr"><div id="dStreet" class="dstreet"></div><div id="dHead" class="dsub"></div></div>
       <div class="dov dov-br" id="dNotices">
@@ -438,36 +438,37 @@ window.APP_V = 83;
 <div id="night" aria-hidden="true"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="dtc.js?v=83"></script>
-<script src="obd.js?v=83"></script>
-<script src="guia.js?v=83"></script>
-<script src="vlog.js?v=83"></script>
-<script src="app.js?v=83"></script>
-<script src="turn.js?v=83"></script>
-<script src="extras.js?v=83"></script>
-<script src="sounds.js?v=83"></script>
-<script src="tyre.js?v=83"></script>
-<script src="trends.js?v=83"></script>
-<script src="dashedit.js?v=83"></script>
-<script src="ui.js?v=83"></script>
-<script src="peajes-datos.js?v=83"></script>
-<script src="peajes.js?v=83"></script>
-<script src="zbe-datos.js?v=83"></script>
-<script src="zbe-aparca.js?v=83"></script>
-<script src="zbe.js?v=83"></script>
-<script src="rotonda.js?v=83"></script>
-<script src="nav.js?v=83"></script>
-<script src="camera.js?v=83"></script>
-<script src="predict.js?v=83"></script>
-<script src="calles.js?v=83"></script>
-<script src="viajecam.js?v=83"></script>
-<script src="fotos.js?v=83"></script>
-<script src="coleccion.js?v=83"></script>
-<script src="recuerdos.js?v=83"></script>
-<script src="freno.js?v=83"></script>
-<script src="pliegues.js?v=83"></script>
-<script src="uso.js?v=83"></script>
+<script src="iconos.js?v=84"></script>
+<script src="dtc.js?v=84"></script>
+<script src="obd.js?v=84"></script>
+<script src="guia.js?v=84"></script>
+<script src="vlog.js?v=84"></script>
+<script src="app.js?v=84"></script>
+<script src="turn.js?v=84"></script>
+<script src="extras.js?v=84"></script>
+<script src="sounds.js?v=84"></script>
+<script src="tyre.js?v=84"></script>
+<script src="trends.js?v=84"></script>
+<script src="dashedit.js?v=84"></script>
+<script src="ui.js?v=84"></script>
+<script src="peajes-datos.js?v=84"></script>
+<script src="peajes.js?v=84"></script>
+<script src="zbe-datos.js?v=84"></script>
+<script src="zbe-aparca.js?v=84"></script>
+<script src="zbe.js?v=84"></script>
+<script src="rotonda.js?v=84"></script>
+<script src="nav.js?v=84"></script>
+<script src="camera.js?v=84"></script>
+<script src="predict.js?v=84"></script>
+<script src="calles.js?v=84"></script>
+<script src="viajecam.js?v=84"></script>
+<script src="fotos.js?v=84"></script>
+<script src="coleccion.js?v=84"></script>
+<script src="recuerdos.js?v=84"></script>
+<script src="freno.js?v=84"></script>
+<script src="pliegues.js?v=84"></script>
+<script src="uso.js?v=84"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="car3d.js?v=83"></script>
+<script type="module" src="car3d.js?v=84"></script>
 </body>
 </html>

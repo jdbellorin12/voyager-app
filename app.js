@@ -991,6 +991,17 @@
     GEARS.forEach((g, i) => { const e = Math.abs(Math.log(k / g)); if (e < err) { err = e; best = i + 1; } });
     return err < 0.12 ? best : null;   // si no cuadra con ninguna, está con el embrague pisado o en punto muerto
   }
+  // Escala de vueltas (v84): rayas finas hasta 5.000, en rojo desde 4.200 (el 2.5 CRD corta poco después)
+  const TACH = { n: 46, max: 5000, red: 4200 };
+  function drawTach(rpm, g) {
+    const s = $('#dTach'), b = $('#dGearBox');
+    b.hidden = !g; b.textContent = g || '';
+    s.toggleAttribute('hidden', rpm == null); if (rpm == null) return;
+    if (!s.firstChild) s.innerHTML = Array.from({ length: TACH.n }, (_, i) => `<rect x="${(i * 4.7).toFixed(1)}" y="${i % 9 ? 5 : 0}" width="2" height="${i % 9 ? 12 : 17}" rx="1"${i / (TACH.n - 1) * TACH.max >= TACH.red ? ' class="red"' : ''}/>`).join('')
+      + [1, 2, 3, 4, 5].map(k => `<text x="${(k * 42.3 + 1).toFixed(1)}" y="31">${k}</text>`).join('');
+    const on = Math.round(rpm / TACH.max * (TACH.n - 1));
+    s.querySelectorAll('rect').forEach((r, i) => r.classList.toggle('on', i <= on));
+  }
   function renderDash() {
     const d = $('#dash'); if (!d || d.hidden) return;
     const speed = gps && gps.speed != null ? gps.speed : null;
@@ -1052,8 +1063,9 @@
     $('#dClock').textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     // Debajo de la velocidad: marcha y vueltas (como en la maqueta: «3ª · 2.100 rpm»)
     $('#dSpeedSrc').textContent = 'km/h';
-    const sub = [g ? g + 'ª' : (hint !== 'marcha' ? hint : ''), rpm != null ? rpm.toLocaleString('es-ES') + ' rpm' : ''].filter(Boolean).join(' · ');
-    $('#dSub').textContent = sub || (ok ? '' : 'OBD sin conectar');
+    // v84: la marcha va en su recuadro y las vueltas en la escala de rayas; debajo solo queda el aviso, si lo hay
+    drawTach(ok ? rpm : null, g);
+    $('#dSub').textContent = hint !== 'marcha' ? hint : ok ? '' : 'OBD sin conectar';
     $('#dSub').classList.toggle('warn', hint !== 'marcha' && hint !== '');
     if ($('#dClock2')) $('#dClock2').textContent = $('#dClock').textContent;
   }
