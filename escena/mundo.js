@@ -1,11 +1,11 @@
 // Paisaje castellano en tiempo real (estilo simulador de camiones) + la Voyager nueva.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=88';
-import { Obra, materiales, rotonda } from './escenarios.js?v=88';
-import { escena } from './paisajes.js?v=88';
-import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=88';
-import { Firme } from './firme.js?v=88';
+import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=89';
+import { Obra, materiales, rotonda } from './escenarios.js?v=89';
+import { escena } from './paisajes.js?v=89';
+import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=89';
+import { Firme } from './firme.js?v=89';
 
 // ---------- horas del día ----------
 export const HORAS = {
@@ -95,7 +95,7 @@ export class Mundo {
   build() {
     const s = this.s, gt = groundTex();
     // sierra al fondo, en tres planos
-    this.mtn = [[900, 118, 0.7, 3], [620, 52, 1.5, 11], [430, 26, 2.6, 23]].map(([rad, hh, f, sd]) => { const n = 220, p = [], ix = []; for (let i = 0; i <= n; i++) { const a = Math.PI * (0.02 + 0.96 * i / n) + Math.PI, x = Math.cos(a) * rad, z = Math.sin(a) * rad, t = i / n * 26 * f; const y = Math.max(2, (Math.pow(fbm(t * 0.45 + sd, sd, 5), 1.25) * 1.9 - 0.18) * hh); p.push(x, -14, z, x, y, z); if (i < n) { const k = i * 2; ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
+    this.mtn = [[900, 118, 0.7, 3], [620, 52, 1.5, 11], [430, 26, 2.6, 23]].map(([rad, hh, f, sd]) => { const n = 220, p = [], ix = []; for (let i = 0; i <= n; i++) { const a = Math.PI * (i / n) + Math.PI, x = Math.cos(a) * rad, z = Math.sin(a) * rad, t = i / n * 26 * f; const y = Math.max(2, (Math.pow(fbm(t * 0.45 + sd, sd, 5), 1.25) * 1.9 - 0.18) * hh); p.push(x, -14, z, x, y, z); if (i < n) { const k = i * 2; ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ fog: false, side: THREE.DoubleSide })); m.frustumCulled = false; s.add(m); return m; });
     // vegetación y piezas compartidas por todos los escenarios: una sola copia de cada
     this.matT = bend(new THREE.MeshStandardMaterial({ map: gt, vertexColors: true, roughness: 1, envMapIntensity: 0.25 }));
@@ -204,13 +204,14 @@ export class Mundo {
     const j = this.cosas.find(q => Math.abs(q.position.z + d) < 16 && (q.f === f || /paso|semaforo/.test(f + q.f))); if (j) { if (f !== 'semaforo' || j.f === f) return; this.s.remove(j); quita(j); this.cosas.splice(this.cosas.indexOf(j), 1); }
     const o = cosa(f, this.calzada()); o.f = f; o.position.z = -d; this.s.add(o); this.cosas.push(o); }
   brake(on) { if (!this.M) return; this.M.taill.emissiveIntensity = on ? 3 : this.H.lights * 0.9; this.M.brk3.emissiveIntensity = on ? 3.5 : 0; }
+  piso() { return 0; }   // altura del suelo en un punto de la escena; solo cambia en la ciudad, que tiene cuestas
   step(dt, t) {
     TIME.value = t; this.dist += this.v * dt; this.cosas = this.cosas.filter(q => { q.position.z += this.v * dt; if (q.position.z < 40 && q.position.z > -170) return true; this.s.remove(q); quita(q); return false; }); this.cielo.step(dt, t, this.v); const o = ((this.dist % LEN) + LEN) % LEN; this.ch.forEach((g, i) => { g.position.z = o + 12 - (i - 0) * LEN + (LEN - 12 > 0 ? 0 : 0) + 30; });
     const E = this.E, kb = E.bend ?? 1; if (this.rot) this.rot.rotation.y = -this.dist / E.gira; if (E.dentro) this.foc.forEach((l, i) => { const p = E.paso, z = ((((this.dist + 6) % p) + p) % p) - p / 2 + (i - 0.5) * p; l.position.set(1.85, E.foco, z); l.intensity = E.ymax < 3 ? 11 : 34; }); else this.foc.forEach(l => { l.intensity = 0; });
     // la carretera se curva como gira el coche de verdad (curva = 1/radio, + a la derecha)
     this.cv = (this.cv || 0) + (THREE.MathUtils.clamp((this.curva || 0) / 2, -0.0022, 0.0022) * 1000 * (E.gira || E.bend === 0 ? 0 : 1) - (this.cv || 0)) * Math.min(1, dt * 1.6); const c1 = this.cv; BEND.value.set(c1 * 0.001, 0);
     if (this.car) { const w = this.v * dt / 0.3375; this.wheels.forEach(i => { i.rotation.x -= w * -i.userData.dir * -1; }); this.firme.step(dt); const bt = this.firme.bote(this.dist, this.v); this.bodyG.position.y = Math.sin(t * 9) * 0.0025 * Math.min(1, this.v / 15) + bt[0]; this.bodyG.rotation.x = bt[1]; this.bodyG.rotation.z = c1 * 0.012; this.car.rotation.y = -c1 * 0.012; }
-    const cx = 1.85, tgt = new THREE.Vector3(cx, 0, 0), V = this.view === 'detras' && this.E.cam || CAMS[this.view], tall = this.cam.aspect < 1; let p = new THREE.Vector3(...(tall ? V.pt : V.p)), l = new THREE.Vector3(...(tall ? V.lt : V.l)); if (this.orb.a || this.orb.e) { const rel = p.clone().sub(l), sp = new THREE.Spherical().setFromVector3(rel); sp.theta += this.orb.a; sp.phi = THREE.MathUtils.clamp(sp.phi - this.orb.e, 0.5, 1.52); p = new THREE.Vector3().setFromSpherical(sp).add(l); } let fk = 1; if (E.k && this.view !== 'detras') { fk = E.k; p.sub(l).multiplyScalar(fk).add(l); } if (this.zoom && this.zoom !== 1) p.sub(l).multiplyScalar(this.zoom).add(l); if (E.urb && !E.gira && this.view === 'lado') p.y += 1.7; if (E.ymax) p.y = Math.min(p.y, E.ymax); p.x += cx; l.x += cx; p.y = Math.max(p.y, 0.35);
+    const cx = 1.85, tgt = new THREE.Vector3(cx, 0, 0), V = this.view === 'detras' && this.E.cam || CAMS[this.view], tall = this.cam.aspect < 1; let p = new THREE.Vector3(...(tall ? V.pt : V.p)), l = new THREE.Vector3(...(tall ? V.lt : V.l)); if (this.orb.a || this.orb.e) { const rel = p.clone().sub(l), sp = new THREE.Spherical().setFromVector3(rel); sp.theta += this.orb.a; sp.phi = THREE.MathUtils.clamp(sp.phi - this.orb.e, 0.5, 1.52); p = new THREE.Vector3().setFromSpherical(sp).add(l); } let fk = 1; if (E.k && this.view !== 'detras') { fk = E.k; p.sub(l).multiplyScalar(fk).add(l); } if (this.zoom && this.zoom !== 1) p.sub(l).multiplyScalar(this.zoom).add(l); if (E.urb && !E.gira && this.view === 'lado') p.y += 1.7; if (E.ymax) p.y = Math.min(p.y, E.ymax); p.x += cx; l.x += cx; p.y = Math.max(p.y, this.piso(p.x, p.z) + 0.35);
     if (!this.cam0) this.cam0 = [p.clone(), l.clone()]; const k = this.still ? 1 : 1 - Math.exp(-dt * 5); this.cam0[0].lerp(p, k); this.cam0[1].lerp(l, k); this.cam.position.copy(this.cam0[0]); this.cam.lookAt(this.cam0[1]); this.cam.fov = 2 * Math.atan(Math.tan((tall ? V.ft : V.f) * Math.PI / 360) / fk) * 180 / Math.PI; this.cam.updateProjectionMatrix();
     this.sun.target.position.set(cx, 0, -5); this.sun.position.copy(this.sun.target.position).addScaledVector(this.sd, 40); this.sky.position.copy(this.cam.position); this.r.render(this.s, this.cam);
   }
@@ -223,4 +224,4 @@ const CALZADA = {
   muralla: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, muralla_as: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, poligono: { L: -4.5, R: 3.75, C: 0, mia: [1.85], suya: [-2] }, tierra: { L: -0.6, R: 4.3, C: 0, mia: [1.85], suya: [0.8] }, parking: { L: -2, R: 6, C: 0, mia: [1.85], suya: [-0.8] }, garaje: { L: -2, R: 5.6, C: 0, mia: [1.85], suya: [-0.4] },
 };
 export const CAMS = { detras: { p: [-1.9, 2.25, 9.6], l: [0.0, 1.05, -2], f: 34, pt: [-1.6, 3.0, 12.6], lt: [0.55, 1.7, -4], ft: 42 }, lado: { p: [-7.6, 1.35, 3.2], l: [0, 0.85, -0.1], f: 34, pt: [-13.6, 1.9, 8.0], lt: [0, 1.6, 0], ft: 40 }, frente: { p: [-4.4, 1.25, -7.2], l: [0, 0.8, -0.2], f: 34, pt: [-7.8, 1.8, -13.6], lt: [0, 1.5, 0], ft: 38 }, roces: { p: [6.2, 1.5, 6.4], l: [0, 0.85, 0.4], f: 34, pt: [3.4 + 5.6, 1.9, 10.5], lt: [0, 1.5, 0], ft: 40 } };
-export const ASSET = { dir: 'models/', paint: 'paint.webp?v=88', photo: 'photo.webp?v=88', coche: 'voyager84.bin?v=88' };
+export const ASSET = { dir: 'models/', paint: 'paint.webp?v=89', photo: 'photo.webp?v=89', coche: 'voyager84.bin?v=89' };

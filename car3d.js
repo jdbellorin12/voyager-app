@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Ciudad } from './escena/ciudad.js?v=88';
-import { TXT, aparcada } from './escena/escenarios.js?v=88';
-import { visto, funde, quita } from './escena/cosas.js?v=88';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=88';
+import { Ciudad } from './escena/ciudad.js?v=89';
+import { TXT, aparcada } from './escena/escenarios.js?v=89';
+import { visto, funde, quita } from './escena/cosas.js?v=89';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=89';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -300,7 +300,7 @@ function escenaAhora() {
   if (Ap.on) return;   // aparcada: no cambia nada hasta que se mueva de verdad
   let k = claveEscena(); const now = Date.now(), v0 = views[0];
   // v86: en Ávila, la calle de verdad; en túneles, garajes y sitios de aparcar siguen los paisajes de siempre
-  if (v0 && v0.ruta && !FUERA.test(Road.kind) && (Sitio.clave === 'ciudad' ? v0.ruta.vale() : v0.ciudadLista())) k = 'ciudad';
+  if (v0 && v0.ruta && !FUERA.test(Road.kind) && (Sitio.clave === 'ciudad' && v0.viva.size ? v0.ruta.vale() : v0.ciudadLista())) k = 'ciudad';
   if (k === Sitio.clave) return;
   // sin parpadeos: un escenario dura al menos 4 s, salvo que llegues a una rotonda o a un túnel
   if (now - (Sitio.t || 0) < 4000 && !/^(rotonda|tunel)/.test(k)) return;
@@ -692,7 +692,7 @@ class Vista extends Ciudad {
     if (this.cobj && this.cobj.length) { const nw = performance.now(), k = Math.min(1, dt * 4);
       this.cobj = this.cobj.filter(o => { const u = o.userData, age = nw - u.t;
         if (age > 2200) { this.s.remove(o); try { quita(o); } catch {} return false; }
-        o.position.x += (u.tx - o.position.x) * k * 0.4; o.position.z += (u.tz - o.position.z) * k * 0.6;
+        o.position.x += (u.tx - o.position.x) * k * 0.4; o.position.z += (u.tz - o.position.z) * k * 0.6; const y0 = this.piso(o.position.x, o.position.z), px = o.position.x, pz = o.position.z; o.position.y = y0; o.rotation.x = u.k === 'persona' || !this.tr ? 0 : Math.atan((this.piso(px, pz - 1.5) - this.piso(px, pz + 1.5)) / 3);
         const op = Math.min(u.showT ? (nw - u.showT) / 400 : 1, age > 1500 ? 1 - (age - 1500) / 700 : 1); if (op !== u.op) { u.op = op; funde(o, op); }
         return true; }); }
     // Relámpagos
