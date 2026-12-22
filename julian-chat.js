@@ -1,5 +1,6 @@
 /* JuLIÁn y TOR-P (22 dic 2026): el chat común de Hogar, Voyager y Musicamos. Cada app pone sus colores (--jl-…), sus datos y
-   lo que se puede hacer; aquí solo está la conversación. Nada se aplica hasta que se toca «Hacerlo».
+   lo que se puede hacer; aquí solo está la conversación. Nada se aplica hasta que se toca «Hacerlo». Lo que solo abre algo no pregunta
+   (describir devuelve directo), y lo que tarda se queda en la charla hasta que acaba (aplicar devuelve {dicho, trabajo, titulo}).
    La misma copia vive en las tres apps: si se cambia una, se cambian todas.
    JulianChat.montar(caja, {app, persona, torp, saludo, ejemplos, enviar, contexto, describir, aplicar, cerrar}) */
 (function () {
@@ -85,7 +86,7 @@
     var cab = el('div', { clase: 'jl-cab' }, [
       el('span', { clase: 'jl-caras' }, [el('img', { src: FOTOS.julian, alt: '' }), op.torp ? el('img', { clase: 'jl-becario', src: FOTOS.torp, alt: '' }) : null]),
       el('div', {}, [el('h2', { texto: 'JuLIÁn' }), op.torp ? el('small', { texto: 'con TOR-P, el becario' }) : null]),
-      el('button', { clase: 'jl-nueva', type: 'button', onclick: function () { mensajes = mensajes.filter(function (m) { return m.torp && !m.listo; }); guardar(); pintar(); } }, 'Vaciar'),
+      el('button', { clase: 'jl-nueva', type: 'button', onclick: function () { mensajes = mensajes.filter(function (m) { return (m.torp || m.trabajo) && !m.listo; }); guardar(); pintar(); } }, 'Vaciar'),
       op.cerrar ? el('button', { clase: 'jl-cerrar', type: 'button', 'aria-label': 'Cerrar', onclick: op.cerrar }, '✕') : null]);
     caja.classList.add('jl');
     caja.replaceChildren(cab, hilo, pie);
@@ -111,6 +112,9 @@
       var d = a.tipo === 'torp' ? { titulo: 'Encargo para TOR-P', detalle: a.titulo + (a.ya ? ' · ahora mismo' : ' · esta noche') } :
         a.tipo === 'peticion' ? { titulo: 'Cambio para la app', detalle: a.titulo + (a.detalle ? '. ' + a.detalle : '') } : op.describir(a);
       if (!d) return null;
+      if (d.directo) return el('div', { clase: 'jl-acc jl-directo' }, [
+        el('div', { clase: 'jl-que' }, [el('b', { texto: d.titulo }), d.detalle ? el('span', { texto: d.detalle }) : null]),
+        d.cerrado ? null : el('button', { type: 'button', clase: 'jl-si', 'aria-label': 'Abrir ' + d.titulo, onclick: function () { op.aplicar(a); } }, 'Abrir')]);
       var c = el('div', { clase: 'jl-acc' + (a.estado ? ' ' + a.estado : '') }, [
         a.tipo === 'torp' ? el('img', { src: FOTOS.torp, alt: '' }) : null,
         el('div', { clase: 'jl-que' }, [el('b', { texto: d.titulo }), d.detalle ? el('span', { texto: d.detalle }) : null])]);
@@ -135,6 +139,7 @@
         a.estado = 'hecho';
         if (a.tipo === 'torp') { a.dicho = a.ya ? 'TOR-P está en ello' : 'TOR-P lo hará esta noche'; mensajes.push({ de: 'torp', torp: r.id, titulo: a.titulo, listo: false }); }
         else if (typeof r === 'string') a.dicho = r;
+        else if (r && r.trabajo) { a.dicho = r.dicho; mensajes.push({ de: 'julian', trabajo: r.trabajo, titulo: r.titulo, paso: 'Empezando', listo: false }); mirarPronto(); }
         else if (a.tipo === 'peticion') a.dicho = 'Apuntado';
       }, function (e) { delete a.estado; a.error = e.message || String(e); }).then(function () { guardar(); pintar(); });
     }
@@ -148,6 +153,7 @@
           [el('small', { texto: m.titulo }), el('p', { texto: 'Voy. Despacito, pero voy.' })];
         return el('div', { clase: 'jl-m jl-el jl-torp' }, [el('img', { src: FOTOS.torp, alt: 'TOR-P' }), el('div', {}, dentro)]);
       }
+      if (m.trabajo && !m.listo) return el('div', { clase: 'jl-m jl-el jl-faena' }, [el('img', { src: FOTOS.julian, alt: 'JuLIÁn' }), el('div', {}, [el('small', { texto: m.titulo }), el('p', { texto: m.paso + '…' })])]);
       var cuerpo = el('div', {}, [m.texto ? escribir(m.texto) : null].concat((m.acciones || []).map(tarjeta)));
       if (m.reintentar) cuerpo.appendChild(el('div', { clase: 'jl-bot' }, [el('button', { type: 'button', onclick: function () { mensajes.splice(i, 1); preguntar(pendiente && pendiente.texto === m.reintentar.texto ? pendiente : m.reintentar); } }, 'Probar otra vez')]));
       return el('div', { clase: 'jl-m jl-el' }, [el('img', { src: FOTOS.julian, alt: 'JuLIÁn' }), cuerpo]);
@@ -203,9 +209,28 @@
         if (cambio) { guardar(); pintar(); }
       }, function () { /* sin PC: se mira luego */ });
     }
-    pintar(); mirarTorp();
+    // Un arreglo o un PDF en marcha: se mira más a menudo, y solo mientras hay alguno.
+    var relojFaena = null;
+    function mirarPronto() { clearTimeout(relojFaena); if (vivo) relojFaena = setTimeout(mirarFaena, 4000); }
+    function mirarFaena() {
+      var ids = mensajes.filter(function (m) { return m.trabajo && !m.listo; }).map(function (m) { return m.trabajo; });
+      if (!ids.length || !vivo) return;
+      if (document.hidden) { mirarPronto(); return; }
+      op.enviar({ op: 'trabajos', ids: ids }).then(function (r) {
+        if (!vivo) return;
+        var cambio = false;
+        mensajes.forEach(function (m) {
+          var x = m.trabajo && !m.listo && (r.trabajos || {})[m.trabajo];
+          if (!x) return;
+          if (x.estado !== 'pendiente') { m.listo = true; m.texto = x.texto; m.acciones = (x.acciones || []).filter(function (a) { return op.describir(a); }); delete m.paso; cambio = true; }
+          else if (x.paso && x.paso !== m.paso) { m.paso = x.paso; cambio = true; }
+        });
+        if (cambio) { guardar(); pintar(); }
+      }, function () { /* sin PC: se mira luego */ }).then(mirarPronto);
+    }
+    pintar(); mirarTorp(); mirarFaena();
     reloj = setInterval(mirarTorp, 30000);
-    return { cerrar: function () { vivo = false; clearInterval(reloj); }, escribir: function (t) { campo.value = t; crecer(); campo.focus(); } };
+    return { cerrar: function () { vivo = false; clearInterval(reloj); clearTimeout(relojFaena); }, escribir: function (t) { campo.value = t; crecer(); campo.focus(); } };
   }
 
   // Hogar y Voyager viven fuera del PC de Jesús: hablan con él con una llave que se pega una vez en cada aparato.
@@ -280,7 +305,9 @@
     ".jl-acc > img { width: 34px; height: 34px; border-radius: 50%; }",
     ".jl-que { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }",
     ".jl-que b { font-weight: 600; }",
-    ".jl-que span { color: var(--jl-suave); font-size: .92rem; }",
+    ".jl-que span { color: var(--jl-suave); font-size: .92rem; white-space: pre-line; overflow-wrap: anywhere; }",
+    ".jl .jl-directo { flex-wrap: nowrap; padding: 8px 8px 8px 14px; min-height: 60px; }",
+    ".jl .jl-directo .jl-si { min-height: 44px; border: 0; border-radius: var(--jl-radio-b, var(--jl-radio)); padding: 8px 16px; font-weight: 600; font-size: .95rem; background: var(--jl-ac); color: var(--jl-ac-t); }",
     ".jl-acc.descartado { opacity: .55; }",
     ".jl-bot { display: flex; gap: 8px; width: 100%; }",
     ".jl .jl-bot button { flex: 1; min-height: 44px; border: 1px solid var(--jl-linea); background: none; border-radius: var(--jl-radio-b, var(--jl-radio)); padding: 8px 12px; font-weight: 600; font-size: .95rem; }",
@@ -288,7 +315,7 @@
     ".jl .jl-estado { width: 100%; color: var(--jl-suave); font-size: .92rem; }",
     ".jl .jl-acc.hecho .jl-estado { color: var(--jl-bien); font-weight: 600; }",
     ".jl .jl-mal { width: 100%; color: var(--jl-mal); font-size: .92rem; }",
-    ".jl-piensa p { color: var(--jl-suave); }",
+    ".jl-piensa p, .jl-faena p { color: var(--jl-suave); }",
     ".jl-pie { position: sticky; bottom: 0; background: var(--jl-fondo); padding: 8px 0; margin: 0; }",
     ".jl-barra { display: flex; align-items: flex-end; gap: 6px; background: var(--jl-campo); border: 1px solid var(--jl-linea); border-radius: var(--jl-radio); padding: 5px; }",
     ".jl-barra:focus-within { border-color: var(--jl-ac); }",
