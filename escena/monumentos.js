@@ -1,7 +1,7 @@
 // Catedral, San Vicente y los edificios con patio, con las mismas piedras, tejas y ventanas que el resto de la ciudad
 import * as THREE from 'three';
-import { mergeG } from './comun.js?v=100';
-import { materiales } from './escenarios.js?v=100';
+import { mergeG } from './comun.js?v=101';
+import { materiales } from './escenarios.js?v=101';
 const COLR = { revoco: [0xe9d9b4, 0xf1ead9, 0xe6cfa9], piedraV: [0xf3e6c8, 0xe9dcc2], piso: [0xffffff, 0xe6cbb8], piedra: [0xefe0be], hormigon: [0xe0dcd2] };
 export function monumentos(E, altura) {   // devuelve el grupo y rellena en cada edificio su suelo (e.s) y su contorno
   const M = materiales(), L = {}, G = new THREE.Group(), base = {}; let n = 0;

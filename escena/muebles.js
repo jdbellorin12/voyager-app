@@ -1,8 +1,8 @@
 // Piezas de la calle: coches aparcados, farolas, árboles de invierno, contenedores, bancos… Todas se hacen una vez y se repiten.
 import * as THREE from 'three';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=100';
-import { Obra, materiales } from './escenarios.js?v=100';
-import { COCHES, sencillo, materialesCoche } from './coches.js?v=100';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=101';
+import { Obra, materiales } from './escenarios.js?v=101';
+import { COCHES, sencillo, materialesCoche } from './coches.js?v=101';
 const PI = Math.PI, TAU = PI * 2, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const junta = f => { const o = new Obra({}); f(o); return mergeG(o.L.x); };   // una pieza de un solo material con sus colores
 const box = (o, x, y, z, w, h, d, c, r) => o.box('x', x, y, z, w, h, d, c, r), cyl = (o, x, y, z, r0, r1, h, c, n = 8) => o.cyl('x', x, y, z, r0, r1, h, c, n);
