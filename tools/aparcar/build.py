@@ -19,6 +19,32 @@ def norm(s):
     return ' '.join(s.split())
 
 
+# Lo que separa barrios (© OpenStreetMap): ríos, vías de tren, autopistas y murallas. vueltas.js no manda a buscar sitio al otro lado
+def muros(k, c):
+    path = os.path.join(CACHE, f'muros_{k}.json')
+    if not os.path.exists(path):
+        la, lo = c['c']
+        d = .022
+        q = f'[out:json][timeout:50][bbox:{la - d},{lo - d * 1.5},{la + d},{lo + d * 1.5}];(way[waterway=river][!tunnel];way[railway=rail][!tunnel][!service];way[highway=motorway][!tunnel];way[barrier=city_wall];);out tags geom;'
+        for _ in range(12):
+            try:
+                r = urllib.request.Request(API, urllib.parse.urlencode({'data': q}).encode(), {'User-Agent': 'Mozilla/5.0'})
+                j = json.load(urllib.request.urlopen(r, timeout=55))
+                if not j.get('remark'):
+                    json.dump(j, open(path, 'w'))
+                    break
+            except Exception:
+                time.sleep(4)
+        else:
+            sys.exit(f'sin ríos ni vías de {k}: prueba más tarde')
+    out = []
+    for e in json.load(open(path))['elements']:
+        p = [(round(a * 1e5), round(b * 1e5)) for a, b in simple(geom(e), 6)]
+        if len(p) > 1:
+            out.append([*p[0], *(v for a, b in zip(p, p[1:]) for v in (b[0] - a[0], b[1] - a[1]))])
+    return out
+
+
 def fetch(k, c):
     path = os.path.join(CACHE, f'osm_{k}.json')
     if os.path.exists(path):
@@ -238,6 +264,8 @@ def buscables(els, c, k, pago):
             continue
         w = 5 if any(no) else 13 if any(lado.values()) else w
         g = geom(e)
+        if casco and any(casco[0] < a < casco[2] and casco[1] < b < casco[3] for a, b in g) and not any(lado.values()):
+            w = min(w, 3)   # en un casco antiguo hay muy poco sitio (Jesús, 23/12)
         if dist(g[0], c['c']) > c['r'] or sum(dist(a, b) for a, b in zip(g, g[1:])) < 35:
             continue
         if casco and any(casco[0] < a < casco[2] and casco[1] < b < casco[3] for a, b in g) and t['name'] not in pago:
@@ -264,7 +292,7 @@ def main():
             o['x'] = avisos(k, els)
         out[k] = o
         if els:
-            calles[k] = buscables(els, c, k, {s[1] for s in o['s']})
+            calles[k] = {'c': buscables(els, c, k, {s[1] for s in o['s']}), 'b': muros(k, c)}
         print(k, len(o['s']), 'tramos,', len(o['p']), 'parkings')
     js = ('// Zonas de aparcamiento y parkings, generado por tools/aparcar/build.py (calles y parkings: © OpenStreetMap, ODbL). No editar a mano.\n'
           'window.VOY_APARCAR = ' + json.dumps({'v': '2026-12-23', 'c': out}, ensure_ascii=False, separators=(',', ':')) + ';\n')
@@ -274,7 +302,7 @@ def main():
     for k, v in calles.items():
         cs = json.dumps(v, ensure_ascii=False, separators=(',', ':'))
         open(os.path.join(HERE, '..', '..', 'vueltas', k + '.json'), 'w').write(cs)
-        print('  vueltas', k, len(v), 'calles,', len(cs) // 1024, 'KB')
+        print('  vueltas', k, len(v['c']), 'calles,', len(v['b']), 'límites,', len(cs) // 1024, 'KB')
 
 
 main()

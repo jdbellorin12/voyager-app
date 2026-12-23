@@ -8,13 +8,15 @@
 //   cabalgata… (AVISOS de reglas.py) ni en una ZBE que multe.
 // · Las calles de pago, a las horas en que no se paga (noche, mediodía, sábado por la tarde, domingo, festivo), son las preferidas: gratis
 //   y cerca. En cualquier ciudad: si no la tengo, se mira lo que diga el mapa de cada calle, y si no dice el horario, el habitual.
-// · Cuestas: subir 10 m cuenta como andar 80 de más. Si hay escaleras mecánicas o un ascensor que salve la cuesta (escaleras.js),
+// · Mismo barrio (v98, Jesús 23/12): si entre la calle y el destino hay un río, una vía de tren, una autopista o una muralla, es otro
+//   barrio y solo se va si no hay otra cosa. Y a la misma altura: tanto da aparcar arriba que abajo, luego hay que volver al coche.
+// · Cuestas: 10 m de desnivel cuentan como andar 60 de más. Si hay escaleras mecánicas o un ascensor que salve la cuesta (escaleras.js),
 //   se busca sitio abajo, junto a ellas.
 (() => {
   const NOW = () => Date.now(), MIN = 60000, AZ = () => window.VoyagerAparcar, ZB = () => window.VoyagerZBE;
   const LIMITE = 8 * MIN, OLVIDO = 7 * MIN, RADIO = 280, LEJOS = 900, OTRAS = 1;
   const dist = (a, b, c, d) => Math.hypot((a - c) * 110540, (b - d) * 111320 * Math.cos(a * Math.PI / 180));
-  const cache = {};
+  const cache = {}, muros = {};
 
   // ---------------------------------------------------------------- Las calles, en trozos de unos 90 m
   function trozos(filas) {
@@ -50,16 +52,21 @@
     const V = k => ['both', 'left', 'right'].map(l => t[`parking:${l}:fee${k}`]).filter(Boolean), c = V(':conditional').find(v => /^\s*yes/.test(v));
     if (c) return { h: horas(c) }; const f = V(''); return f.includes('yes') ? { h: null } : f.includes('no') ? false : undefined;
   }
+  // Lo que separa barrios: ríos, vías, autopistas y murallas. Cada una, como las calles: el primer punto y luego diferencias
+  const lineas = L => (L || []).map(p => { let a = p[0], b = p[1]; const q = [[a / 1e5, b / 1e5]]; for (let i = 2; i < p.length; i += 2) { a += p[i]; b += p[i + 1]; q.push([a / 1e5, b / 1e5]); } return q; });
+  const corta = (a, b, c, d) => { const z = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return z(a, b, c) !== z(a, b, d) && z(c, d, a) !== z(c, d, b); };
+  const barrio = (lat, lon) => Object.values(muros).flat().filter(q => q.some(p => dist(lat, lon, p[0], p[1]) < LEJOS + 900));
+  const separa = (M, a, b) => M.some(q => { for (let i = 1; i < q.length; i++) if (corta([a.lat, a.lon], [b.lat, b.lon], q[i - 1], q[i])) return true; return false; });
   async function calles(lat, lon) {
     const K = AZ() ? AZ().ciudades(lat, lon).map(x => x.k) : [], L = [];
     await Promise.all(K.map(async k => {
-      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=97`); if (r.ok) cache[k] = trozos(await r.json()); } catch {}
+      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=98`); if (r.ok) { const j = await r.json(); muros[k] = lineas(j.b); cache[k] = trozos(j.c); } } catch {}
       if (cache[k]) L.push(...cache[k]);
     }));
     const cerca = L.filter(t => dist(lat, lon, t.lat, t.lon) < LEJOS + 300); if (cerca.length > 12) return cerca;
     const id = lat.toFixed(2) + ',' + lon.toFixed(2); if (cache[id]) return cache[id];
     if (!window.VoyagerOSM) return cerca;
-    const j = await window.VoyagerOSM.post(`[out:json][timeout:12];way[highway~"^(residential|tertiary|unclassified|living_street)$"][!junction][!bridge][!tunnel][access!~"private|no|destination|customers"]["parking:both"!="no"](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});out tags geom 900;nwr[amenity=parking][parking~"^(street_side|lane)$"][fee=yes](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});out tags center 200;`, 13000);
+    const j = await window.VoyagerOSM.post(`[out:json][timeout:12];way[highway~"^(residential|tertiary|unclassified|living_street)$"][!junction][!bridge][!tunnel][access!~"private|no|destination|customers"]["parking:both"!="no"](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});out tags geom 900;nwr[amenity=parking][parking~"^(street_side|lane)$"][fee=yes](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});out tags center 200;(way[waterway=river][!tunnel](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});way[railway=rail][!tunnel][!service](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});way[highway=motorway][!tunnel](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)});way[barrier=city_wall](around:${LEJOS},${lat.toFixed(4)},${lon.toFixed(4)}););out tags geom 200;`, 13000);
     const T = { residential: 10, tertiary: 6, unclassified: 5, living_street: 4 };
     const L2 = trozos((j.elements || []).filter(e => T[e.tags.highway] && e.geometry && e.geometry.length > 1).map(e => {
       const g = e.geometry.map(p => [Math.round(p.lat * 1e5), Math.round(p.lon * 1e5)]); return [T[e.tags.highway], e.tags.name || '', [...g[0], ...g.slice(1).flatMap((x, i) => [x[0] - g[i][0], x[1] - g[i][1]])], null, pagaMapa(e.tags)];
@@ -68,6 +75,7 @@
       const p = e.center || e; let b = null; for (const x of L2) for (const q of x.pts) { const d = dist(p.lat, p.lon, q[0], q[1]); if (d < 35 && (!b || d < b.d)) b = { d, x }; }
       if (b && !b.x.fee) b.x.fee = { h: horas(e.tags['fee:conditional']) };
     }
+    muros[id] = (j.elements || []).filter(e => e.geometry && (e.tags.waterway || e.tags.railway || e.tags.barrier || e.tags.highway === 'motorway')).map(e => e.geometry.map(p => [p.lat, p.lon]));
     return cache[id] = L2;
   }
   // Dónde han acabado tus viajes por aquí: ahí has encontrado sitio
@@ -76,16 +84,17 @@
     for (const x of (D && D.diary) || []) { const l = x.line, p = l && l.length > 1 && l[l.length - 1]; if (p && dist(lat, lon, p[0], p[1]) < LEJOS) L.push(p); }
     return L;
   }
-  const POR_METRO = 8;   // lo que cansa subir 1 m, en metros de andar
+  const POR_METRO = 6, OTRO_BARRIO = 350;   // lo que cansa cada metro de desnivel (a la ida o a la vuelta) y cruzar a otro barrio, en metros de andar
   // Altura de la calle más cercana a un sitio (null si no se sabe)
   const altura = (T, p) => { let b = null; for (const x of T) if (x.h != null) { const d = dist(p.lat, p.lon, x.lat, x.lon); if (d < 150 && (!b || d < b.d)) b = { d, h: x.h }; } return b ? b.h : null; };
   // Lo que cuesta andar de un trozo al destino, en metros: la distancia más la subida, o por las escaleras mecánicas si sale mejor
-  const recto = (x, c, h) => dist(x.lat, x.lon, c.lat, c.lon) + (h != null && x.h != null ? POR_METRO * Math.max(0, h - x.h) : 0);
-  const anda = (x, c, h, E = []) => Math.min(recto(x, c, h), ...E.map(e => dist(x.lat, x.lon, e.b.lat, e.b.lon) + (h != null && x.h != null ? POR_METRO * Math.max(0, h - e.dz - x.h) : 0) + e.l / 2 + dist(e.t.lat, e.t.lon, c.lat, c.lon)));
+  const recto = (x, c, h) => dist(x.lat, x.lon, c.lat, c.lon) + (h != null && x.h != null ? POR_METRO * Math.max(0, Math.abs(h - x.h) - 3) : 0) + (x.otro ? OTRO_BARRIO : 0);
+  const anda = (x, c, h, E = []) => Math.min(recto(x, c, h), ...E.map(e => dist(x.lat, x.lon, e.b.lat, e.b.lon) + (h != null && x.h != null ? POR_METRO * Math.max(0, Math.abs(h - e.dz - x.h) - 3) : 0) + e.l / 2 + dist(e.t.lat, e.t.lon, c.lat, c.lon)));
   // Lo que vale cada trozo para aparcar ahora (0 = no se puede). `x.paga` = en la próxima hora hay que pagar; `x.libre` = zona de pago que ahora es gratis
   function valora(T, c, t, zbeOk) {
-    const S = sitios(c.lat, c.lon), A = AZ();
+    const S = sitios(c.lat, c.lon), A = AZ(), M = barrio(c.lat, c.lon);
     for (const x of T) {
+      x.otro = M.length > 0 && separa(M, x, c);
       const V = A ? A.avisos(x.lat, x.lon, t, 30) : [], Z = A && A.zonaEn(x.lat, x.lon);
       // de pago: por mis datos o, si no tengo esta ciudad, por el mapa (x.duda: no pone el horario)
       const F = !Z && A && x.fee ? { z: x.fee.h ? x.fee : A.SUELE, k: 'es' } : null, q = Z || F; x.duda = !!F && !x.fee.h;
@@ -102,7 +111,7 @@
   async function plan(c, zbeOk, t = NOW()) {
     const T = valora(await calles(c.lat, c.lon), c, t, zbeOk), A = AZ();
     const ops = A ? A.opciones(c.lat, c.lon, t, 60, LEJOS + 300).filter(o => zbeOk || !o.zbe) : [], lotes = ops.filter(o => o.tipo === 'gratis' && !o.tierra);
-    const h = altura(T, c), E = A ? A.escaleras(c.lat, c.lon, t) : [];
+    const M = barrio(c.lat, c.lon), h = altura(T, c), E = A ? A.escaleras(c.lat, c.lon, t) : [];
     const suma = (la, lo, r, f) => T.reduce((s, x) => s + (x.v && (!f || f(x)) && dist(la, lo, x.lat, x.lon) < r ? x.v : 0), 0);
     const con = z => { const l = lotes.filter(o => dist(z.lat, z.lon, o.lat, o.lon) < z.r).sort((a, b) => dist(z.lat, z.lon, a.lat, a.lon) - dist(z.lat, z.lon, b.lat, b.lon))[0]; if (l) z.lote = { lat: l.lat, lon: l.lon, n: l.n }; return z; };
     const cuenta = (r, ee) => T.reduce((s, x) => s + (x.v && !x.paga && anda(x, c, h, ee) < r ? x.v : 0), 0);
@@ -116,13 +125,13 @@
       const he = altura(T, e.e.b), z = con({ lat: e.e.b.lat, lon: e.e.b.lon, r: 260, d: e.d, solo: 'gratis', esc: e.e.n, arriba: e.e.t, n: 'zona ' + ('de ' + e.e.n).replace(/^de el /, 'del '), ...(he != null ? { h: he } : {}) });
       if (cuenta(RADIO, []) > 600) Z.push(z); else Z.unshift(z);
     }
-    if (suma(c.lat, c.lon, 320, x => x.paga) > 100) Z.push({ lat: c.lat, lon: c.lon, r: 320, d: 0, solo: 'pago', n: 'calles de pago' });
+    if (suma(c.lat, c.lon, 320, x => x.paga && anda(x, c, h) < 420) > 100) Z.push({ lat: c.lat, lon: c.lon, r: 320, d: 0, solo: 'pago', n: 'calles de pago', ...(h != null ? { h } : {}) });
     for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
       const lat = c.lat + i * 200 / 110540, lon = c.lon + j * 200 / (111320 * Math.cos(c.lat * Math.PI / 180)), d = dist(c.lat, c.lon, lat, lon);
       if (d >= 400 && d <= LEJOS - 100) cand.push({ lat, lon, d, r: 230 });
     }
     for (const o of lotes) if (o.d >= 260) cand.push({ lat: o.lat, lon: o.lon, d: o.d, r: 230, lote: { lat: o.lat, lon: o.lon, n: o.n } });
-    for (const z of cand) z.s = (suma(z.lat, z.lon, 200) + (z.lote ? (/^Gratis/.test(z.lote.n) ? 700 : 1500) : 0)) * (1 - z.d / 1600);
+    for (const z of cand) z.s = (suma(z.lat, z.lon, 200) + (z.lote ? (/^Gratis/.test(z.lote.n) ? 700 : 1500) : 0)) * Math.max(0, 1 - (recto({ lat: z.lat, lon: z.lon, h: altura(T, z), otro: M.length > 0 && separa(M, z, c) }, c, h)) / 1300);
     for (let k = 0; k < (e ? 0 : OTRAS); k++) {
       const m = cand.filter(z => z.s > 250 && Z.every(q => dist(q.lat, q.lon, z.lat, z.lon) > Math.max(420, q.r))).sort((a, b) => b.s - a.s)[0]; if (!m) break;
       const x = T.filter(q => q.v && q.n).sort((a, b) => dist(a.lat, a.lon, m.lat, m.lon) - dist(b.lat, b.lon, m.lat, m.lon))[0];
@@ -142,7 +151,8 @@
   async function vuelta(g, z, visto, zbeOk, n = 7, t = NOW()) {
     const T = valora((await calles(z.lat, z.lon)).filter(x => dist(z.lat, z.lon, x.lat, x.lon) < z.r + 60), z, t, zbeOk).filter(x => x.v && (!z.arriba || (z.h != null && x.h != null ? x.h < z.h + 9 : dist(x.lat, x.lon, z.lat, z.lon) < dist(x.lat, x.lon, z.arriba.lat, z.arriba.lon))) && (!z.solo || (z.solo === 'pago') === !!x.paga));
     const val = x => x.v * Math.max(.1, 1 - .55 * anda(x, z, z.h, z.E) / z.r) * (visto[id(x)] && t - visto[id(x)] < OLVIDO ? .12 : 1);
-    const L = T.map(x => ({ x, s: val(x) })).filter(o => o.s > 4 && dist(g.lat, g.lon, o.x.lat, o.x.lon) > 45).sort((a, b) => b.s - a.s), P = [];
+    const cabe = z.d === 0 ? T.filter(x => anda(x, z, z.h, z.E) < z.r * 1.3) : T.filter(x => !x.otro), U = cabe.length >= 4 || z.d === 0 ? cabe : T;
+    const L = U.map(x => ({ x, s: val(x) })).filter(o => o.s > 4 && dist(g.lat, g.lon, o.x.lat, o.x.lon) > 45).sort((a, b) => b.s - a.s), P = [];
     if (z.lote && !(visto.lote && t - visto.lote < OLVIDO)) P.push({ lat: z.lote.lat, lon: z.lote.lon, lote: 1 });
     for (const { x } of L) { if (P.length >= n) break; if (P.every(q => dist(q.lat, q.lon, x.lat, x.lon) > 95)) P.push(x); }
     return { P: orden(g, P), T };
@@ -160,7 +170,8 @@
   }
   // Por qué trozos pasa de verdad una ruta (para marcarlos como vistos y para saber si la vuelta merece la pena)
   const pasa = (R, T) => T.filter(x => { for (let i = 1; i < R.pts.length; i++) { const [a, b] = R.pts[i - 1], [c, d] = R.pts[i], n = Math.max(1, Math.ceil(dist(a, b, c, d) / 15)); for (let k = 0; k <= n; k++) if (dist(a + (c - a) * k / n, b + (d - b) * k / n, x.lat, x.lon) < 16) return true; } return false; });
+  const vistos = (T, visto, t = NOW()) => { for (const x of T) visto[id(x)] = t; };
   function marca(g, T, visto, t = NOW()) { for (const x of T) if (dist(g.lat, g.lon, x.lat, x.lon) < 22) visto[id(x)] = t; }
 
-  window.VoyagerVueltas = { plan, vuelta, pasa, marca, calles, LIMITE, _t: { horas, pagaMapa, anda, altura, trozos, orden, valora, sitios } };
+  window.VoyagerVueltas = { plan, vuelta, pasa, marca, vistos, calles, LIMITE, _t: { horas, pagaMapa, anda, altura, trozos, orden, valora, sitios } };
 })();
