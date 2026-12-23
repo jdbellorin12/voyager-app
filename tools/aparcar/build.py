@@ -5,7 +5,7 @@ Uso: python3 tools/aparcar/build.py [carpeta de descargas]     Lo ya bajado se r
 Las calles que no aparecen en OpenStreetMap se avisan por pantalla: nunca se inventan.
 """
 import json, math, os, re, sys, time, unicodedata, urllib.parse, urllib.request
-from reglas import CIUDADES, PARKINGS, FUERA, VETADOS
+from reglas import AVISOS, CASCO, CIUDADES, PARKINGS, PROHIBIDAS, FUERA, VETADOS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '.cache')
@@ -182,7 +182,8 @@ def parkings(k, c, els, calles):
         elif t.get('fee') == 'no' and kind in ('surface', 'street_side') and (cap >= 30 or size >= 60 or t.get('park_ride') == 'yes'):
             if 'area' in c and any(dist((la, lo), q) < 60 for x in calles for q in fino(x[2])):   # pegado a una calle de pago: el mapa puede estar viejo
                 continue
-            free.append((-(size + cap), dict(n=name, p=(la, lo), g=1, m=1)))
+            s = t.get('surface', '')
+            free.append((-(size + cap), dict(n=name, p=(la, lo), g=1, m=1, **({'tierra': 1} if s in TIERRA or (not s and kind == 'surface' and re.search(r'(?i)descampado|solar|explanada', name)) else {} if s or kind == 'street_side' else {'tierra': 2}))))
     keep = []
     for _, q in sorted(free, key=lambda x: x[0]):
         if all(dist(q['p'], r['p']) > 120 for r in keep) and len(keep) < 40:
@@ -195,19 +196,80 @@ def parkings(k, c, els, calles):
     return mine + keep
 
 
+def avisos(k, els):
+    ways = {}
+    for e in els:
+        if e['tags'].get('highway'):
+            ways.setdefault(norm(e['tags'].get('name', '')), []).append(e)
+    out = []
+    for a in AVISOS.get(k, []):
+        o = {x: a[x] for x in ('n', 'd', 'n1', 'f', 'desde', 'hasta', 'h', 'duda', 'nota', 'c') if x in a}
+        for n in a.get('calles', []):
+            ws = ways.get(norm(n), [])
+            if not ws:
+                print(f'  {k}, {a["n"]}: no está «{n}»')
+            for w in ws:
+                o.setdefault('l', []).extend(rnd(simple(g)) for g in (clip(fino(geom(w)), a['caja']) if 'caja' in a else [geom(w)]))
+        out.append(o)
+    return out
+
+
+TIERRA = ('unpaved', 'dirt', 'ground', 'earth', 'sand', 'gravel', 'fine_gravel', 'compacted', 'grass', 'mud', 'pebblestone')
+
+
+# Calles por las que tiene sentido dar vueltas buscando sitio (vueltas.js), con lo probable que es que se pueda aparcar (de 1 a 10).
+# El mapa casi nunca dice si se puede aparcar: es una suposición por el tipo de calle y la app lo avisa.
+TIPO = {'residential': 10, 'tertiary': 6, 'unclassified': 5, 'living_street': 4, 'secondary': 3}
+
+
+def buscables(els, c, k, pago):
+    casco, out = CASCO.get(k), []
+    for e in els:
+        t = e['tags']
+        w = TIPO.get(t.get('highway'))
+        if not w or t.get('junction') or t.get('tunnel') or t.get('bridge') or t.get('access') in ('private', 'no', 'permit', 'customers', 'destination') or t.get('motor_vehicle') in ('no', 'private', 'destination', 'permit'):
+            continue
+        if re.match(r'(?i)carretera|autov|ronda norte|ronda sur|camino', t['name']) or int(re.match(r'\d*', t.get('maxspeed', '')).group() or 0) > 50:
+            continue
+        lado = {x: next((t[q] for q in (f'parking:{x}', 'parking:both', f'parking:lane:{x}', 'parking:lane:both') if q in t), None) for x in ('left', 'right')}
+        no = [v in ('no', 'no_parking', 'no_stopping', 'separate') for v in lado.values()]
+        if all(no):
+            continue
+        w = 5 if any(no) else 13 if any(lado.values()) else w
+        g = geom(e)
+        if dist(g[0], c['c']) > c['r'] or sum(dist(a, b) for a, b in zip(g, g[1:])) < 35:
+            continue
+        if casco and any(casco[0] < a < casco[2] and casco[1] < b < casco[3] for a, b in g) and t['name'] not in pago:
+            continue   # dentro del casco antiguo hay calles con cámaras: solo las que tienen zona de pago
+        p = [(round(a * 1e5), round(b * 1e5)) for a, b in simple(g, 4)]   # el primer punto y luego diferencias
+        out.append([w, t['name'], [*p[0], *(v for a, b in zip(p, p[1:]) for v in (b[0] - a[0], b[1] - a[1]))]])
+    return out
+
+
 def main():
-    out = {}
+    out, calles = {}, {}
     for k, c in CIUDADES.items():
         els = fetch(k, c) if k in PARKINGS else []
         o = {a: c[a] for a in ('n', 'r', 'c', 'apps', 'src', 'nota', 'z', 'veto', 'aprox') if a in c}
         o['s'] = streets(k, c, els)
         o['p'] = parkings(k, c, els, o['s'])
+        if k in PROHIBIDAS:
+            o['np'] = PROHIBIDAS[k]
+        if k in AVISOS:
+            o['x'] = avisos(k, els)
         out[k] = o
+        if els:
+            calles[k] = buscables(els, c, k, {s[1] for s in o['s']})
         print(k, len(o['s']), 'tramos,', len(o['p']), 'parkings')
     js = ('// Zonas de aparcamiento y parkings, generado por tools/aparcar/build.py (calles y parkings: © OpenStreetMap, ODbL). No editar a mano.\n'
           'window.VOY_APARCAR = ' + json.dumps({'v': '2026-12-23', 'c': out}, ensure_ascii=False, separators=(',', ':')) + ';\n')
     open(os.path.join(HERE, '..', '..', 'aparcar-datos.js'), 'w').write(js)
     print(len(js) // 1024, 'KB')
+    os.makedirs(os.path.join(HERE, '..', '..', 'vueltas'), exist_ok=True)   # un archivo por ciudad: la app solo baja el que hace falta
+    for k, v in calles.items():
+        cs = json.dumps(v, ensure_ascii=False, separators=(',', ':'))
+        open(os.path.join(HERE, '..', '..', 'vueltas', k + '.json'), 'w').write(cs)
+        print('  vueltas', k, len(v), 'calles,', len(cs) // 1024, 'KB')
 
 
 main()

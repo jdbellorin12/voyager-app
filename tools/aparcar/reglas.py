@@ -124,4 +124,33 @@ PARKINGS = {
 VETADOS = [(40.55999, -3.60968, 120),   # solar junto al Hospital Infanta Sofía: cerrado (soydemadrid.com 27/2/2026, madridnorte24horas.com 5/3/2026)
            (40.5480, -3.6553, 140),   # los trozos del de la estación de Valdelasfuentes
            (40.54057, -3.65725, 90)]   # Multiparking Alcobendas: sin datos de que sea público
-FUERA = r'(?i)mercadona|gadis|simply|leclerc|dia market|corte ingl|hospital|cl[ií]nico|alimerka|vallsur|delibes|sercotel|nissan|pesados|restaurante|hiper|cementerio|tanatorio|univers|ucav|lidl|aldi|carrefour|alcampo|colegio|ceip|instituto|autocar|cami[oó]n|personal|residentes'
+FUERA = r'(?i)mercadona|sanitas|gadis|simply|leclerc|dia market|corte ingl|hospital|cl[ií]nico|alimerka|vallsur|delibes|sercotel|nissan|pesados|restaurante|hiper|cementerio|tanatorio|univers|ucav|lidl|aldi|carrefour|alcampo|colegio|ceip|instituto|autocar|cami[oó]n|personal|residentes'
+
+# Días en que no se puede aparcar (o circular) en un sitio: mercadillos, fiestas, carreras. Solo lo que dice alguien, con su fuente.
+# d: días de la semana · n1: solo el primero de ese día en el mes · f: un día suelto · desde/hasta: entre qué fechas · h: [de, a] horas
+# Dónde: `calles` (con `caja` = solo dentro de ella) o `c` = (lat, lon, metros). `duda`: el recorrido aún no es oficial.
+AVISOS = {
+ 'alcobendas': [
+  dict(n='Mercadillo de los lunes', d='L', hasta='2027-01-04', h=[0, 24], calles=['Avenida Don Miguel de Cervantes'], caja=(40.5500, -3.6510, 40.5523, -3.6495),   # lamiradanorte.com; no dice la hora: todo el día
+       nota='Hasta el 4 de enero está en Miguel de Cervantes, entre Dolores Ibárruri y Carlos Muñoz Ruiz: cortada y prohibido aparcar'),
+  dict(n='Mercadillo de los lunes', d='L', h=[0, 24], c=(40.55068, -3.64966, 60), nota='En el aparcamiento de la Ciudad Deportiva'),
+  dict(n='Mercadillo de los lunes', d='L', h=[0, 24], c=(40.55234, -3.64979, 60), nota='En el segundo aparcamiento de la Ciudad Deportiva'),
+  dict(n='Cabalgata de Reyes', f='2027-01-05', h=[12, 23], duda=1, calles=['Bulevar Salvador Allende', 'Mariano Sebastián Izuel', 'Libertad', 'Marqués de la Valdavia', 'Manuel de Falla', 'Avenida Don Miguel de Cervantes', 'Miguel de Cervantes',   # sale a las 18 (cronicanorte.es); calles, las de 2026
+       'Dolores Ibárruri', 'Avenida de Pablo Iglesias', 'Carlos Muñoz Ruiz'], nota='Sale a las 18:00. Calles del año pasado: el recorrido de 2027 no lo he encontrado publicado')],
+ 'sanse': [
+  dict(n='Mercadillo de los miércoles', d='X', h=[0, 15], c=(40.55228, -3.62746, 130), nota='En el recinto ferial del Parque de la Marina, de 9 a 14'),   # diariodesanse.com 13/8/2026
+  dict(n='Mercadillo del primer domingo', d='D', n1=1, h=[7, 18], c=(40.5534, -3.6273, 230), nota='Prohibido aparcar de 7 a 18 en el Parque de la Marina'),   # vivirediciones.es
+  dict(n='Carrera Sanselvestre', f='2026-12-27', h=[6, 14], duda=1, calles=['Vicenta Montes', 'Real', 'Mayor', 'San Roque', 'Victoria', 'San Vicente', 'del Pilar', 'San Onofre', 'Avenida Reyes Católicos', 'Avenida de la Isla Graciosa', 'Avenida de Tenerife', 'Avenida de Navarrondán', 'Avenida de Castilla y León',   # fororunners.es
+       'Avenida de Navarra', 'Avenida de Castilla-La Mancha', 'Avenida de la Dehesa', 'Paseo de Europa', 'Cristo de los Remedios', 'Higueras'], nota='Sale a las 10:00 de la Plaza de la Constitución. El recorrido puede cambiar'),
+  dict(n='Cabalgata de Reyes', f='2027-01-05', h=[12, 23], duda=1, calles=['Bulevar Sierra de Albarracín', 'Bulevar Picos de Europa', 'Avenida de Timanfaya', 'Avenida de Valdelasfuentes', 'Avenida Lomas del Rey', 'Avenida de la Independencia', 'Avenida de Guadarrama', 'Asturias',   # pressnorte.com; calles de 2025, diariodesanse.com
+       'Avenida de Colmenar Viejo', 'Real'], nota='Sale a las 17:30 de Tempranales. Calles de 2025: el recorrido de 2027 no lo he encontrado publicado')],
+ 'avila': [
+  dict(n='Mercadillo de los viernes', d='V', h=[0, 15], c=(40.6457, -4.7040, 150), nota='En la explanada de la plaza de toros'),   # avila.es, avilared.com
+  dict(n='San Segundo, peatonal', d='SD', h=[0, 24], calles=['San Segundo'], nota='Los fines de semana no se puede entrar')],
+}
+
+# Cascos antiguos con calles cerradas a los de fuera (cámaras o permiso): para dar vueltas solo valen sus calles con zona de pago. lat0, lon0, lat1, lon1
+CASCO = {'avila': (40.6537, -4.7075, 40.6592, -4.6965), 'salamanca': (40.9590, -5.6720, 40.9690, -5.6565), 'segovia': (40.9465, -4.1335, 40.9535, -4.1180),
+         'toledo': (39.8535, -4.0335, 39.8628, -4.0185), 'zamora': (41.4985, -5.7560, 41.5070, -5.7445)}
+# Calles por las que una vuelta no puede pasar
+PROHIBIDAS = {'avila': ['Plaza de la Catedral', 'Puerta de la Catedral', 'Calle de los Reyes Católicos', 'Calle Alemania', 'Calle Tomás Luis de Victoria', 'Calle Bracamonte', 'Calle de Vallespín', 'Plaza del Mercado Chico', 'Calle Don Gerónimo', 'Calle Estrada']}

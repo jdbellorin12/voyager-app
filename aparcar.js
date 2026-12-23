@@ -78,13 +78,29 @@
 
   // Hay días que no se puede (mercadillo): si la estancia toca uno, ese sitio no se propone
   const cerrado = (p, t, m) => !!p.no && [t, t + m * MIN].some(x => p.no.includes(DAYS[new Date(x).getDay()]));
+  // Mercadillos, cabalgatas, carreras…: los que tocan este sitio entre t y t + m minutos, con su hora de empezar y acabar
+  function avisos(lat, lon, t = NOW(), m = 60, acc = 0) {
+    const out = [], M = 24 + Math.min(12, Math.max(0, acc - 10));
+    for (const { c } of ciudades(lat, lon)) for (const a of c.x || []) {
+      if (!(a.c ? dist(lat, lon, a.c[0], a.c[1]) <= a.c[2] + M - 24 : a.l.some(l => aLinea(lat, lon, l).d <= M))) continue;
+      const d0 = new Date(t); d0.setHours(0, 0, 0, 0);
+      for (let i = 0; i <= Math.ceil(m / 1440) + 1; i++) {
+        const d = new Date(d0); d.setDate(d.getDate() + i); const f = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if ((a.f && a.f !== f) || (a.d && !a.d.includes(DAYS[d.getDay()])) || (a.n1 && d.getDate() > 7) || (a.desde && f < a.desde) || (a.hasta && f > a.hasta)) continue;
+        const at = h => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime(), ini = at(a.h[0]), fin = at(a.h[1]);
+        if (fin > t && ini < t + m * MIN) { out.push({ a, ini, fin, ya: ini <= t }); break; }
+      }
+    }
+    return out.sort((x, y) => x.ini - y.ini);
+  }
+  const avisoTxt = v => `${v.a.n}. ${v.ya ? `Aquí no se puede aparcar hasta ${cuando(v.fin, NOW())}` : `Quita el coche antes de ${cuando(v.ini, NOW()).replace(/^mañana a las 0:00$/, 'mañana, esta medianoche')}`}. ${v.a.nota || ''}`;
   // Opciones cerca de un sitio para quedarse m minutos. Orden: dinero más lo que andas (100 m de más = 10 céntimos).
   function opciones(lat, lon, t = NOW(), m = 60, max = 900) {
     const C0 = ciudad(lat, lon), L = []; if (!C0 || C0.c.veto) return [];
     for (const { k, c } of ciudades(lat, lon)) {
       const porZona = {};
       for (const s of c.s) {
-        const a = aLinea(lat, lon, s[2]); if (a.d > max) continue;
+        const a = aLinea(lat, lon, s[2]); if (a.d > max || (porZona[s[0]] && a.d >= porZona[s[0]].d) || avisos(a.lat, a.lon, t, m).length) continue;
         if (!porZona[s[0]] || a.d < porZona[s[0]].d) porZona[s[0]] = { d: a.d, lat: a.lat, lon: a.lon, n: s[1] };
       }
       for (const [i, a] of Object.entries(porZona)) {
@@ -93,15 +109,16 @@
         L.push({ tipo: 'zona', z, k, n: z.n, calle: a.n, lat: a.lat, lon: a.lon, d: a.d, eur: e, fin });
       }
       for (const p of c.p) {
-        const d = dist(lat, lon, p.p[0], p.p[1]); if (d > max || (p.alto && p.alto <= VOY_ALTO) || cerrado(p, t, m)) continue;
+        const d = dist(lat, lon, p.p[0], p.p[1]); if (d > max || (p.alto && p.alto <= VOY_ALTO) || cerrado(p, t, m) || avisos(p.p[0], p.p[1], t, m).length) continue;
         // solo se sabe la primera hora y el máximo del día: para más de una hora no se calcula
-        L.push({ tipo: p.g ? 'gratis' : 'parking', p, n: p.n, lat: p.p[0], lon: p.p[1], d, eur: p.g ? 0 : m <= 60 && p.h1 != null ? p.h1 : null, desde: p.h1 });
+        L.push({ tipo: p.g ? 'gratis' : 'parking', tierra: p.tierra, p, n: p.n, lat: p.p[0], lon: p.p[1], d, eur: p.g ? 0 : m <= 60 && p.h1 != null ? p.h1 : null, desde: p.h1 });
       }
     }
     // para ordenar, un parking sin precio exacto cuenta como la primera hora por las horas que estés, con el tope del día
     const h = Math.ceil(m / 60), peso = o => (o.eur != null ? o.eur : Math.min(o.desde != null ? o.desde * h : 2 * h, o.p.dia || 1e9)) + o.d / 1000;
     for (const o of L) { const q = zbe(o.lat, o.lon, t); if (q) o.zbe = q; }
-    return L.sort((a, b) => !!a.zbe - !!b.zbe || peso(a) - peso(b));
+    // los descampados de tierra, siempre al final (Jesús 23/12); si no se sabe el suelo, un poco más atrás
+    return L.sort((a, b) => !!a.zbe - !!b.zbe || (a.tierra === 1) - (b.tierra === 1) || peso(a) + (a.tierra === 2 ? .5 : 0) - peso(b) - (b.tierra === 2 ? .5 : 0));
   }
 
   // ---------------------------------------------------------------- Textos
@@ -169,9 +186,16 @@
   }
   function detalle(o) {
     const w = `a ${fmtD(o.d)}`; if (o.tipo === 'zona') return `${esc(o.calle || 'junto a la acera')} · ${w}${o.eur && o.fin && o.z.max ? ` · máximo ${dur(o.z.max)}` : o.z.max ? '' : ' · sin límite'}`;
-    const p = o.p; return w + (p.dia ? ` · máximo ${eur(p.dia)} al día` : '') + alto(p) + (p.mat ? ' · <b class="azok">entras con la matrícula (Telpark)</b>' : p.app === 'telpark' ? ' · Telpark' : '') + (p.nota ? ` · ${esc(p.nota)}` : '') + (p.m ? ' · gratis según el mapa: mira la señal' : '') + (p.osm ? ' · precio de OpenStreetMap' : '');
+    const p = o.p; return w + (p.dia ? ` · máximo ${eur(p.dia)} al día` : '') + alto(p) + (p.mat ? ' · <b class="azok">entras con la matrícula (Telpark)</b>' : p.app === 'telpark' ? ' · Telpark' : '') + (p.nota ? ` · ${esc(p.nota)}` : '') + (p.tierra === 1 ? ' · <b>descampado de tierra</b>' : '') + (p.m ? ` · gratis según el mapa: mira la señal${p.tierra === 2 ? '. No sé si es de tierra' : ''}` : '') + (p.osm ? ' · precio de OpenStreetMap' : '');
   }
   const fila = (o, i) => `<div class="azrow${S.sel && S.sel.lat === o.lat && S.sel.lon === o.lon ? ' sel' : ''}"><button type="button" class="azsel" data-i="${i}">${o.tipo === 'zona' ? dot(o.z.col) : `<i class="azp" style="background:${color(o)}">P</i>`}<span><b>${esc(o.n)}</b><small>${detalle(o)}${o.zbe ? ` · <b class="azmal">dentro de la ZBE de ${esc(o.zbe)}: sin pegatina te pueden multar</b>` : ''}</small></span><em>${precioTxt(o)}</em></button><button type="button" class="azir" data-ir="${i}">Ir</button></div>`;
+  // Los días que no se puede aparcar en algún sitio de aquí, los próximos primero
+  function diasHtml() {
+    const t = NOW(), hoy = new Date(t - new Date(t).getTimezoneOffset() * MIN).toISOString().slice(0, 10), vistos = new Set();
+    const L = ciudades(S.at.lat, S.at.lon).flatMap(({ c }) => (c.x || []).map(a => ({ a, c }))).filter(({ a }) => (!a.f || (a.f >= hoy && new Date(a.f) - t < 21 * 864e5)) && (!a.hasta || a.hasta >= hoy)).filter(({ a, c }) => { const k = c.n + a.n + a.nota; return !vistos.has(k) && vistos.add(k); });
+    const f = a => a.f ? new Date(a.f + 'T12:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+    return L.length ? `<div class="azzs"><h4>Días en que no se puede aparcar</h4>${L.sort((x, y) => !!y.a.f - !!x.a.f).map(({ a, c }) => `<div class="azz">${dot('rojo')}<span><b>${esc(a.n)}${ciudades(S.at.lat, S.at.lon).length > 1 ? ' · ' + esc(c.n) : ''}</b><small>${esc([f(a), a.nota].filter(Boolean).join('. '))}</small></span></div>`).join('')}</div>` : '';
+  }
   // Madrid: la Voyager no puede entrar. Aparcamientos con tren comprobados uno a uno (tools/zbe/aparca.py)
   const tren = () => ((window.VOY_ZBE_P || {}).Madrid || []).filter(p => p[7]);
   const trenHtml = () => { const L = tren(); return !L.length ? '' : `<button type="button" class="primary aztren">Buscar dónde dejarla para ir ${S.at.n && S.at.n !== 'ti' ? 'a ' + esc(String(S.at.n).split(',')[0]) : 'allí'}</button><div class="azzs"><h4>Dejar el coche y seguir en tren</h4>${L.map((p, i) => `<div class="azrow"><button type="button" class="azsel" data-tr="${i}"><i class="azp" style="background:${p[3] === 2 ? '#1f9d55' : '#1d4fa0'}">P</i><span><b>${esc(p[2])}</b><small>${esc(p[4])} · ${esc(p[7])}</small></span><em>${p[3] === 2 ? 'Gratis' + ((p[8] || {}).c ? '<small>con condiciones</small>' : '') : 'De pago'}</em></button><button type="button" class="azir" data-tr="${i}">Ir</button></div>`).join('')}</div><p class="hint azsrc">Comprobado el 23/12/2026 con el Consorcio de Transportes, Renfe, los ayuntamientos y prensa local. El Barrial, Aravaca y Ciudad Universitaria no salen porque están dentro de Madrid. Si el cartel dice otra cosa, manda el cartel.</p>`; };
@@ -188,7 +212,7 @@
         : `<div class="azm" role="group" aria-label="Cuánto tiempo">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [240, '4 h'], [480, '8 h']].map(([m, x]) => `<button type="button" data-m="${m}" class="${m === S.m ? 'a' : ''}">${x}</button>`).join('')}</div>`
           + (lista.length ? lista.slice(0, S.n).map(fila).join('') + (lista.length > S.n ? '<button type="button" class="azmas">Ver más</button>' : '') : '<p class="hint">No tengo nada a menos de 900 m. Toca otro punto del mapa.</p>')
           + `<div class="azzs"><h4>Zonas de ${esc(c.n)}, si aparcas ${t > NOW() + 5 * MIN ? 'a las ' + hora(t) : 'ahora'}</h4>${zs.map(z => `<div class="azz">${dot(z.col)}<span><b>${esc(z.n)}</b><small class="azya">${esc(ahora(z, C.k, t))}</small><small>${horario(z)}</small>${z.t ? `<small>${tarifa(z)}</small>` : ''}${z.nota ? `<small>${esc(z.nota)}</small>` : ''}</span></div>`).join('')}</div>`
-          + appsHtml(c) + `<p class="hint azsrc">${esc(c.nota || '')} Domingos y festivos no se paga, salvo que ponga otra cosa. Si la señal de la calle dice algo distinto, manda la señal. Datos: ${esc(c.src)}.</p>`);
+          + diasHtml() + appsHtml(c) + `<p class="hint azsrc">${esc(c.nota || '')} Domingos y festivos no se paga, salvo que ponga otra cosa. Si la señal de la calle dice algo distinto, manda la señal. Datos: ${esc(c.src)}.</p>`);
     dibuja(lista, encuadra);
   }
   function elige(o) { S.sel = o; pinta(false); box.scrollTop = 0; }
@@ -199,7 +223,7 @@
     else if (b.dataset.i != null) { const o = lista[+b.dataset.i]; S.sel = o; pinta(false); if (map) map.panTo([o.lat, o.lon]); }
     else if (b.classList.contains('aztren')) ir({ name: S.at.n && S.at.n !== 'ti' ? S.at.n : 'Madrid', lat: S.at.lat, lon: S.at.lon, saved: true });
     else if (b.dataset.tr != null) { const p = tren()[+b.dataset.tr]; ir({ name: p[2], lat: p[0], lon: p[1], saved: true }); }
-    else if (b.dataset.ir != null) { const o = lista[+b.dataset.ir]; ir({ name: o.tipo === 'zona' ? `${o.n}: ${o.calle || 'calle'}` : o.n, lat: o.lat, lon: o.lon }); }
+    else if (b.dataset.ir != null) { const o = lista[+b.dataset.ir]; ir({ name: o.tipo === 'zona' ? `${o.n}: ${o.calle || 'calle'}` : o.n, lat: o.lat, lon: o.lon, busca: o.tipo === 'zona' ? 1 : undefined, sitio: 1 }); }
   });
   function abrir(at) {
     const A = window.VoyagerApp, g = A && A.gps(), D = window.VoyagerDB, p = D && D.db().car.parked;
@@ -216,9 +240,14 @@
   const card = document.createElement('div'); card.id = 'azCard'; card.hidden = true; let visto = 0;
   function avisa() {
     const D = window.VoyagerDB, p = D && D.db().car.parked; if (!p || p.t === visto || p.man || NOW() - p.t > 20 * MIN) return; visto = p.t;
-    if (calla().some(q => dist(p.lat, p.lon, q[0], q[1]) < 60)) return;
-    const Z = zonaEn(p.lat, p.lon, p.acc || 0); if (!Z) return;
+    const Z = zonaEn(p.lat, p.lon, p.acc || 0), V = avisos(p.lat, p.lon, NOW(), 36 * 60, p.acc || 0)[0];
+    if (V) {   // mercadillo, cabalgata…: se avisa siempre, aunque la calle sea gratis
+      card.innerHTML = `<b class="azct azmal">Ojo: ${esc(V.a.n.toLowerCase())}</b><div>${esc(avisoTxt(V))}</div>${Z ? `<small>${esc(Z.z.n)}. ${esc(ahora(Z.z, Z.k, NOW()))}</small>${appsHtml(Z.c)}` : ''}<div class="azcb"><button type="button" data-k="ok">Vale</button></div>`;
+      card.hidden = false; return;
+    }
+    if (!Z) return;
     const e = estado(Z.z, Z.k, NOW()); if (!Z.z.veto && !e.paga && !(e.desde && e.desde - NOW() < 3 * 60 * MIN)) return;   // gratis para rato: nada que decir
+    if (calla().some(q => dist(p.lat, p.lon, q[0], q[1]) < 60)) return;
     const duda = p.q || (p.acc || 0) > 25 || Z.d > 14 || Z.c.aprox;
     card.innerHTML = `<b class="azct">${dot(Z.z.col)}${duda ? 'Puede que estés en ' + esc(Z.z.n.toLowerCase()) : esc(Z.z.n)}</b><div>${Z.calle ? esc(Z.calle) + '. ' : ''}${esc(ahora(Z.z, Z.k, NOW()))}</div>${Z.z.t ? `<small>${tarifa(Z.z)}</small>` : ''}${appsHtml(Z.c)}<div class="azcb"><button type="button" data-k="no">Aquí no avises</button><button type="button" data-k="ok">Vale</button></div>`;
     card.hidden = false; card.dataset.ll = JSON.stringify([+p.lat.toFixed(5), +p.lon.toFixed(5)]);
@@ -236,9 +265,10 @@
 
   // ---------------------------------------------------------------- Para el navegador y para «Dónde está aparcada»
   function resumen(lat, lon, t = NOW(), acc = 0) {
-    const Z = zonaEn(lat, lon, acc); if (!Z) return null;
-    return { col: COL[Z.z.col], n: Z.z.n, txt: ahora(Z.z, Z.k, t), html: `<div class="navpk azres">${dot(Z.z.col)}<span><b>${esc(Z.z.n)}</b> · ${esc(ahora(Z.z, Z.k, t))}</span></div>` };
+    const Z = zonaEn(lat, lon, acc), V = avisos(lat, lon, t, 36 * 60, acc)[0], v = V ? `<div class="navpk azres"><span><b class="azmal">Ojo.</b> ${esc(avisoTxt(V))}</span></div>` : '';
+    if (!Z) return V ? { html: v, txt: avisoTxt(V), n: '' } : null;
+    return { col: COL[Z.z.col], n: Z.z.n, txt: ahora(Z.z, Z.k, t), html: `<div class="navpk azres">${dot(Z.z.col)}<span><b>${esc(Z.z.n)}</b> · ${esc(ahora(Z.z, Z.k, t))}</span></div>` + v };
   }
   const cerca = (lat, lon, t, n = 3) => opciones(lat, lon, t, 60).filter(o => !o.zbe).slice(0, n).map(o => ({ lat: o.lat, lon: o.lon, d: o.d, name: o.tipo === 'zona' ? `${o.n} (${o.calle || 'calle'})` : o.n, fee: o.eur != null ? (o.eur ? eur(o.eur) + ' la hora' : 'gratis') : o.desde != null ? eur(o.desde) + ' la 1.ª hora' : 'de pago' }));
-  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, zonaEn, opciones, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
+  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
 })();

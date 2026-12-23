@@ -15,7 +15,7 @@ ROOT = os.path.join(HERE, '..', '..')
 CACHE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '.aparca')
 API = 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
 # Para ir a Madrid en coche + tren. Investigado el 23/12/2026: crtm.es (Aparca+T), renfe.com, mowiz.eu, majadahonda.org, pozuelodealarcon.org y prensa local.
-# extra: {'c': 1} = gratis solo con condiciones; {'z': 1} = cierra por la noche (llegando desde las 18 no da tiempo a las 5 horas); {'max': minutos} = tiempo máximo. El Barrial, Aravaca y Ciudad Universitaria no valen: están en Madrid capital (ZBE).
+# extra: {'c': 1} = gratis solo con condiciones; {'z': 1} = cierra por la noche (llegando desde las 18 no da tiempo a las 5 horas); {'max': minutos} = tiempo máximo; {'s': 1} = de tierra, {'s': 2} = no se sabe el suelo. El Barrial, Aravaca y Ciudad Universitaria no valen: están en Madrid capital (ZBE).
 APT = 'Gratis solo si lo dejas entre 5 y {} horas y haces un viaje con tarjeta de transporte (la de plástico, también la Multi) o billete Renfe&Tú. Valídalo en la máquina antes de sacar el coche. Un billete sencillo puede no valer.'
 COMPROBADOS = {'Madrid': [
     [40.54758, -3.65547, 'Estación de Valdelasfuentes (Alcobendas)', 2, 'Tren C-4 Valdelasfuentes', 100, 1, 'Gratis sin condiciones, 431 plazas. No lo confundas con los de la Ciudad Deportiva, al lado: allí los lunes hay mercadillo y no se puede aparcar.'],
@@ -30,6 +30,7 @@ COMPROBADOS = {'Madrid': [
 VETADOS = [(40.55999, -3.60968, 120),   # solar junto al Hospital Infanta Sofía (Sanse): cerrado
            (40.55068, -3.64966, 90), (40.55234, -3.64979, 140),   # Ciudad Deportiva Valdelasfuentes: mercadillo los lunes
            (40.54057, -3.65725, 90)]   # Multiparking Alcobendas: sin datos de que sea público
+TIERRA = ('unpaved', 'dirt', 'ground', 'earth', 'sand', 'gravel', 'fine_gravel', 'compacted', 'grass', 'mud', 'pebblestone')
 HEIGHT = 1.85   # la Voyager mide 1,75 m
 
 
@@ -135,7 +136,7 @@ def spots(z, els, zones):
             continue
         name = t.get('name', '').replace('Apacamiento', 'Aparcamiento')
         name = name if len(name) > 2 else ''   # «A», «C»… no dicen nada en el cartel
-        out.append({'p': p, 'park': bool(park), 'name': name, 'fee': {'yes': 1, 'no': 2}.get(t.get('fee'), 0), 'w': size + cap / 2 + (60 if t.get('name') else 0)})
+        out.append({'p': p, 'park': bool(park), 'name': name, 'fee': {'yes': 1, 'no': 2}.get(t.get('fee'), 0), 's': 1 if t.get('surface', '') in TIERRA else 0 if t.get('surface') or t.get('parking') in ('underground', 'multi-storey', 'rooftop') or t.get('fee') == 'yes' else 2, 'w': size + cap / 2 + (60 if t.get('name') else 0)})
     out.sort(key=lambda s: (not s['park'], -s['w']))
     keep = []
     for s in out:
@@ -158,7 +159,7 @@ def spots(z, els, zones):
                 for f, k in ((2, 4), (3, 2), (1, 2), (0, 2)):
                     for s in sorted((s for s in keep if s['fee'] == f), key=far)[:k]:
                         chosen[s['p']] = s
-    return COMPROBADOS.get(z['n'], []) + [[round(s['p'][0], 5), round(s['p'][1], 5), s['name'], s['fee'], s['tr'], s['trm'], int(s['park'])] + (['', {'max': s['max']}] if s.get('max') else []) for s in chosen.values()]
+    return COMPROBADOS.get(z['n'], []) + [[round(s['p'][0], 5), round(s['p'][1], 5), s['name'], s['fee'], s['tr'], s['trm'], int(s['park'])] + (['', {k: s[k] for k in ('max', 's') if s.get(k)}] if s.get('max') or s.get('s') else []) for s in chosen.values()]
 
 
 def main():
