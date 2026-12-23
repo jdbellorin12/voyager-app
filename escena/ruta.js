@@ -8,21 +8,22 @@ export class Ruta {
   constructor(D) {
     this.kx = 111320 * Math.cos(D.lat * PI / 180); this.ky = 110540; this.lat = D.lat; this.lon = D.lon;
     this.X = D.n.filter((_, i) => i % 2 === 0).map(v => v / 10); this.Y = D.n.filter((_, i) => i % 2).map(v => v / 10);
-    this.W = D.w.map(w => ({ hw: w[0], an: w[1] / 10, one: w[2], car: w[3], ro: w[4] & 1, tun: w[4] & 2, zona: w[4] & 4, ramal: w[4] & 8, n: D.nm[w[5]] })); this.nm = D.nm;
+    this.W = D.w.map(w => ({ hw: w[0], an: w[1] / 10, one: w[2], car: w[3], ro: w[4] & 1, tun: w[4] & 2, zona: w[4] & 4, ramal: w[4] & 8, n: D.nm[w[5]] })); this.nm = D.nm; this.O = D.o || {};
     this.E = []; this.sale = this.X.map(() => []); this.H = new Map();
     D.w.forEach((w, k) => { const p = w.slice(6); for (let i = 0; i + 1 < p.length; i++) { let f = -1, b = -1; if (w[2] >= 0) f = this.arco(p[i], p[i + 1], k); if (w[2] <= 0) b = this.arco(p[i + 1], p[i], k); if (f >= 0 && b >= 0) { this.E[f].rev = b; this.E[b].rev = f; } } });
     this.S = null; this.plan = []; this.s = 0; this.er = [0, 0, 0]; this.corr = 0; this.lejos = 9; this.lado = 0; this.val = 0; this.yaw = []; this.fijo = 0;
   }
   arco(a, b, w) {
     const x = this.X[a], y = this.Y[a], dx = this.X[b] - x, dy = this.Y[b] - y, L = Math.hypot(dx, dy); if (L < 0.05) return -1;
-    const k = this.E.push({ a, b, w: this.W[w], x, y, dx: dx / L, dy: dy / L, L, h: Math.atan2(dy, dx), rev: -1 }) - 1; this.sale[a].push(k);
+    const k = this.E.push({ a, b, w: this.W[w], x, y, dx: dx / L, dy: dy / L, L, h: Math.atan2(dy, dx), rev: -1, o: this.O[a + '_' + b] }) - 1; this.sale[a].push(k);
     const n = Math.ceil(L / 30), c = new Set(); for (let i = 0; i <= n; i++) c.add(Math.floor((x + dx * i / n) / 60) + '_' + Math.floor((y + dy * i / n) / 60)); for (const q of c) { if (!this.H.has(q)) this.H.set(q, []); this.H.get(q).push(k); } return k;
   }
   xy(lat, lon) { return [(lon - this.lon) * this.kx, (lat - this.lat) * this.ky]; }
   // a cuánto queda el carril de la derecha de la línea central de la calle
+  carril(e) { return e.o ?? this.off(e.w); }   // en las calles medidas, el carril que va por el asfalto de verdad
   off(w) { return w.ro ? (w.car > 1 ? 0.6 : 0) : w.one ? (w.car > 1 ? w.an / 4 : 0) : w.an > 4.4 ? w.an / 4 : 0; }
   cerca(x, y, r) {
-    const L = new Map(), i = Math.floor(x / 60), j = Math.floor(y / 60); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const k of this.H.get((i + a) + '_' + (j + b)) || []) { if (L.has(k)) continue; const e = this.E[k], t = Math.max(0, Math.min(e.L, (x - e.x) * e.dx + (y - e.y) * e.dy)), o = this.off(e.w), d = Math.hypot(e.x + e.dx * t + e.dy * o - x, e.y + e.dy * t - e.dx * o - y); if (d < r) L.set(k, { k, t, d }); }
+    const L = new Map(), i = Math.floor(x / 60), j = Math.floor(y / 60); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const k of this.H.get((i + a) + '_' + (j + b)) || []) { if (L.has(k)) continue; const e = this.E[k], t = Math.max(0, Math.min(e.L, (x - e.x) * e.dx + (y - e.y) * e.dy)), o = this.carril(e), d = Math.hypot(e.x + e.dx * t + e.dy * o - x, e.y + e.dy * t - e.dx * o - y); if (d < r) L.set(k, { k, t, d }); }
     return [...L.values()].sort((a, b) => a.d - b.d).slice(0, 14);
   }
   // camino más corto desde el final de un tramo, hasta lim metros: a qué distancia queda el principio de cada tramo
@@ -78,7 +79,7 @@ export class Ruta {
   // línea por la que va el coche, metro a metro: el carril derecho, con las esquinas redondeadas
   traza() {
     const N0 = this.plan.length, fin = this.plan[N0 - 1].s + this.E[this.plan[N0 - 1].k].L, N = Math.max(3, Math.floor(fin) + 1), x = new Float64Array(N), y = new Float64Array(N), o = new Float64Array(N); let j = 0;
-    for (let i = 0; i < N; i++) { while (j + 1 < N0 && this.plan[j + 1].s <= i) j++; const p = this.plan[j], e = this.E[p.k], t = Math.min(e.L, i - p.s); x[i] = e.x + e.dx * t; y[i] = e.y + e.dy * t; o[i] = this.off(e.w); }
+    for (let i = 0; i < N; i++) { while (j + 1 < N0 && this.plan[j + 1].s <= i) j++; const p = this.plan[j], e = this.E[p.k], t = Math.min(e.L, i - p.s); x[i] = e.x + e.dx * t; y[i] = e.y + e.dy * t; o[i] = this.carril(e); }
     const gs = (a, s) => { const n = Math.ceil(3.2 * s), K = []; let z = 0; for (let k = -n; k <= n; k++) { const g = Math.exp(-k * k / 2 / s / s); K.push(g); z += g; } return Float64Array.from(a, (_, i) => { let q = 0; for (let k = -n; k <= n; k++) q += K[k + n] * a[Math.max(0, Math.min(N - 1, i + k))]; return q / z; }); };
     const o2 = gs(o, 6), a = gs(x, 2.2), b = gs(y, 2.2), c = new Float64Array(N), d = new Float64Array(N); for (let i = 0; i < N; i++) { const p = Math.max(0, i - 1), q = Math.min(N - 1, i + 1), tx = a[q] - a[p], ty = b[q] - b[p], l = Math.hypot(tx, ty) + 1e-9; c[i] = a[i] + ty / l * o2[i]; d[i] = b[i] - tx / l * o2[i]; }
     this.X1 = gs(c, 2.2); this.Y1 = gs(d, 2.2); this.N = N; const A = this.A1 = new Float64Array(N); let h0 = 0; for (let i = 0; i < N; i++) { const p = Math.max(0, i - 1), q = Math.min(N - 1, i + 1), h = Math.atan2(this.Y1[q] - this.Y1[p], this.X1[q] - this.X1[p]); h0 = i ? h0 + mod(h - h0) : h; A[i] = h0; }
@@ -107,7 +108,7 @@ export class Ruta {
     const L = [m.k]; let l = 0; while (l < 30) { const e = this.E[L[0]], k = this.E.findIndex((f, i) => f.b === e.a && i !== e.rev && Math.abs(mod(f.h - e.h)) < 0.8); if (k < 0 || L.includes(k)) break; L.unshift(k); l += this.E[k].L; }
     this.S = null; this.er = [0, 0, 0]; this.lado = 0; this.X1 = null; this.pon(L, m.k, m.t);
     const J = this.cruces(), lib = s => J.every(j => Math.abs(j - s) > 11) && s > 4 && s < this.N - 4, s0 = this.s; for (let d = 0; d < 45; d++) { const s = [s0 + d, s0 - d].find(lib); if (s != null) { this.s = s; break; } }
-    const w = this.E[this.plan[this.donde()].k].w; this.n = 0; this.lado = Math.max(0, w.an / 2 - 1.02 - this.off(w)); this.vecinos = [-5.9, 5.9].filter(d => J.every(j => Math.abs(j - this.s - d) > 5)).map(d => { const s = this.s + d, a = this.rumbo(s), l = this.lado; return [this.at(this.X1, s) + Math.sin(a) * l, this.at(this.Y1, s) - Math.cos(a) * l, a]; }); return true;
+    const e = this.E[this.plan[this.donde()].k], w = e.w; this.n = 0; this.lado = Math.max(0, w.an / 2 - 1.02 - this.carril(e)); this.vecinos = [-5.9, 5.9].filter(d => J.every(j => Math.abs(j - this.s - d) > 5)).map(d => { const s = this.s + d, a = this.rumbo(s), l = this.lado; return [this.at(this.X1, s) + Math.sin(a) * l, this.at(this.Y1, s) - Math.cos(a) * l, a]; }); return true;
   }
   cruces() { return this.plan.slice(1).filter(p => this.sale[this.E[p.k].a].length > 2).map(p => p.s); }
   via() { return this.plan.length ? this.E[this.plan[this.donde()].k].w : null; }
