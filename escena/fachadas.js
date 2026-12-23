@@ -91,7 +91,13 @@ function bajo(g, x, y, w, h, t, R) {   // y = arriba, hasta el suelo
   else if (t === 'reja') { const a = h * .55; vidrio(g, x, y, w, a, R); g.strokeStyle = '#1d1f20'; g.lineWidth = 2.5; for (let i = 0; i <= w; i += s * .12) { g.beginPath(); g.moveTo(x + i, y); g.lineTo(x + i, y + a); g.stroke(); } g.strokeRect(x, y, w, a); }
   else { g.fillStyle = t === 'porton' ? '#33383b' : '#3a2e27'; g.fillRect(x, y, w, h); g.strokeStyle = '#0006'; g.lineWidth = 3; g.strokeRect(x + 4, y + 4, w - 8, h - 4); g.beginPath(); g.moveTo(x + w / 2, y); g.lineTo(x + w / 2, y + h); g.stroke(); if (t === 'puerta') { vidrio(g, x + w * .12, y + h * .12, w * .3, h * .5, R); vidrio(g, x + w * .58, y + h * .12, w * .3, h * .5, R); } }
 }
-const tela = (w, h, f) => { const c = document.createElement('canvas'); c.width = Math.max(4, Math.round(w * PX)); c.height = Math.max(4, Math.round(h * PX)); f(c.getContext('2d'), c.width, c.height); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+// Las fachadas se pintan a tamaño grande en un único lienzo de trabajo y se guardan reducidas: son más de cien y a tamaño
+// completo pedían unos 500 MB y el iPad dejaba de crear lienzos. RED: cuánto se reducen (menos en el ordenador).
+const RED = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? .5 : .65; let taller = null;
+const tela = (w, h, f) => {
+  const W = Math.max(4, Math.round(w * PX)), H = Math.max(4, Math.round(h * PX)); if (!taller) taller = document.createElement('canvas'); taller.width = W; taller.height = H; f(taller.getContext('2d', { willReadFrequently: true }), W, H);
+  const c = document.createElement('canvas'); c.width = Math.max(4, Math.round(W * RED)); c.height = Math.max(4, Math.round(H * RED)); const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(taller, 0, 0, c.width, c.height); taller.width = taller.height = 1;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 const matT = (map, o = {}) => new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: .5, ...o }), mc = new Map(), liso = c => mc.get(c) || (mc.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: .85, envMapIntensity: .5 })), mc.get(c));
 const HIERRO = new THREE.MeshStandardMaterial({ color: 0x26292b, roughness: .6, metalness: .3 });
 // ------------------------------------------------ una casa: x → derecha, y ↑, z → la calle; estilo 'dibujo' o 'foto'
