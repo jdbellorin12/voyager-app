@@ -380,6 +380,6 @@
     return L;
   }
 
-  window.VoyagerExtras = { render, report, wipers, _t: { bandsOf, tonalPeak, wiperRhythm, noiseCheck, suspCheck, bumpHit, fuelTick, parkHere, parkTick, parkFromTrip, PK } };
+  window.VoyagerExtras = { render, report, wipers, aparca: parkHere, _t: { bandsOf, tonalPeak, wiperRhythm, noiseCheck, suspCheck, bumpHit, fuelTick, parkHere, parkTick, parkFromTrip, PK } };
   parkFromTrip(); render(); fuelAsk();
 })();

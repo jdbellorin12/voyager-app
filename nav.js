@@ -241,7 +241,7 @@
         costing: 'auto', costing_options: { auto: { use_tolls: noToll ? 0 : 0.5, ...(noToll ? { toll_booth_penalty: 3600 } : {}) } }, directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true, ...(skip && skip.length ? { exclude_locations: skip } : {}) };
       const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
       const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
-    } catch (e) { stat('fail'); }
+    } catch (e) { stat('fail'); if (via) throw e; }
     if (via) throw new Error('sin ruta');
     // 2) OSRM de reserva
     const b = head != null ? `&bearings=${head},45;` : '';
@@ -328,24 +328,49 @@
   const hitTxt = h => h.src === 'avila' && h.cut ? `${h.where}, cortada` : `${h.txt}${h.where ? (h.src === 'dgt' ? ' en la ' : ' en ') + h.where : ''}${h.delay >= 60 ? ` · ${hm(h.delay / 60)} más` : ''}`;
   // Destino dentro de una ZBE que multa: el aparcamiento más cercano fuera de ella (zbe-aparca.js, sacado de OpenStreetMap)
   const zName = n => n.replace(/ \(.*\)$/, '');   // «Barcelona (Rondes)» → «Barcelona»
+  // v95 (Jesús, 23/12): primero gratis y con transporte público, luego calle de pago y al final parking de pago.
+  // f: 2 gratis · 3 calle de pago · 1 parking de pago · 0 no se sabe (cuenta como de pago). x.c: gratis con condiciones · x.max: minutos como mucho
+  const cat = p => {
+    if (p.x.s === 1) return 4;   // descampado de tierra: lo último (Jesús 23/12)
+    const sirve = p.d <= 1500 || !!p.tr;   // se llega andando o hay estación al lado
+    if (p.fee === 3 && p.x.g) return sirve ? 0 : 3;
+    if (p.fee === 3) return sirve && !(p.x.max && p.x.max < (p.d <= 1500 ? 60 : 300)) ? 1 : 3;   // tren + 2 horas de límite = multa segura
+    return p.fee === 2 ? (sirve ? 0 : 3) : 2;
+  };
+  // Una calle de pago cuenta como gratis si no se paga en las 4 horas siguientes a llegar (noche, domingo, festivo…)
+  const calleGratis = (z, k, t) => window.VoyagerAparcar && window.VoyagerAparcar.minPago(z, k, t, 240) === 0;
   function stopsFor(to, z, t) {
-    const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] || (p[4] ? 'Aparcamiento junto a ' + p[4].replace(/^\S+ /, '') : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], d: distM(p[0], p[1], to.lat, to.lon) }));
-    // si queda lejos para ir andando, cuenta tener una estación al lado y que sea un sitio conocido (mejor, disuasorio)
-    const sc = p => p.d + (p.d <= 1500 ? 0 : (p.tr ? 2 * p.trm + (/^Tranvía/.test(p.tr) ? 1200 : 0) : 2500) + (p.anon ? 2000 : 0) - (p.pr ? 2000 : 0));
-    return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).sort((a, b) => sc(a) - sc(b));
+    const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] ? p[2] : (p[4] ? (p[3] === 3 ? 'Calle junto a ' : 'Aparcamiento junto a ') + p[4].replace(/^\S+ /, '') : p[3] === 3 ? 'Calle de pago' : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], nota: p[7] || '', x: p[8] || {}, d: distM(p[0], p[1], to.lat, to.lon) }));
+    // y las calles de pago que la app conoce con su precio (aparcar.js), si se llega andando
+    const AZ = window.VoyagerAparcar;
+    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: calleGratis(o.z, o.k, t) ? { g: 1 } : o.z.max ? { max: o.z.max } : {}, d: o.d });
+    if (AZ) for (const p of L) if (p.fee === 3 && !p.x.g && !p.nota && calleGratis(AZ.SUELE, 'es', t)) p.x = { ...p.x, g: 2, max: 0 };   // del mapa, sin horario
+    return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
   }
-  // De varios sin multa gana el que antes te deja en el destino, contando el coche y lo que queda andando o en transporte.
+  // Lo que falta desde el aparcamiento: andando, o esperar el tren y el viaje (segundos)
+  const restSec = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;
+  // De cada clase gana el que antes te deja en el destino. Uno gratis que te haga tardar 35 min más que otra opción no compensa.
   async function bestStop(g, to, z, t, not = []) {
-    const L = stopsFor(to, z, t).filter(p => !not.includes(p.lat + ',' + p.lon)), out = [], ok = [];
-    const rest = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;   // segundos
-    for (const p of L) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
-      if (out.length >= 5) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
-      try { const R = await safeRoute(g, p); if (!zbites(R).length) { ok.push({ p, R, s: R.dur * 1.15 + rest(p) }); if (p.d <= 1500 || ok.length >= 3) break; } } catch {}
-      out.push(p);
+    const estS = p => distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 + restSec(p) + (p.x.c ? 600 : 0) + (p.x.mal ? 600 : 0) + (p.x.z && new Date(t).getHours() >= 18 ? 1800 : 0) + (p.anon ? 300 : 0) + (p.fee === 2 && !p.nota ? 600 : 0) + (p.x.s === 2 ? 300 : 0) + (p.x.g === 2 ? 600 : 0);   // sin comprobar: antes, uno comprobado
+    const L = stopsFor(to, z, t).filter(p => !not.includes(p.lat + ',' + p.lon)).map(p => Object.assign(p, { e: estS(p) })).sort((a, b) => a.e - b.e);
+    if (!L.length) return null; const fast = L[0].e; let n = 0, best = null;
+    const order = [0, 1, 2, 3].map(c => L.filter(p => p.cat === c && p.e <= fast + 2100)); order.push(L.filter(p => p.cat < 4 && p.e > fast + 2100), L.filter(p => p.cat === 4));
+    for (const G of order) {
+      const out = [], ok = [];
+      for (const p of G) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
+        if (out.length >= 3 || n >= 6) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
+        n++; try { const R = await safeRoute(g, p); if (!zbites(R).length) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
+        out.push(p);
+      }
+      best = ok.sort((a, b) => a.s - b.s)[0]; if (best) break;
     }
-    return ok.sort((a, b) => a.s - b.s)[0] || null;
+    if (!best) return null;
+    // las otras clases, para poder elegir (la ruta se calcula si las tocas)
+    // si el elegido es gratis solo con condiciones, primero otro gratis sin ellas
+    best.p.alts = [best.p.x.c ? L.find(p => p.cat === 0 && !p.x.c && p.nota) || L.find(p => p.cat === 0 && !p.x.c) : null, ...[0, 1, 2].filter(c => c !== best.p.cat).map(c => L.find(p => p.cat === c))].filter(Boolean).map(({ alts, ...p }) => p);
+    return best;
   }
-  const stopDest = (p, to, z, not) => ({ name: p.name, lat: p.lat, lon: p.lon, saved: true, stop: { final: { name: to.name, lat: to.lat, lon: to.lon, query: to.query, saved: to.saved, approx: to.approx }, zone: z.n, d: p.d, tr: p.tr, trm: p.trm, fee: p.fee, not: not || [] } });
+  const stopDest = (p, to, z, not) => ({ name: p.name, lat: p.lat, lon: p.lon, saved: true, stop: { final: { name: to.name, lat: to.lat, lon: to.lon, query: to.query, saved: to.saved, approx: to.approx }, zone: z.n, d: p.d, tr: p.tr, trm: p.trm, fee: p.fee, nota: p.nota, x: p.x, alts: p.alts || [], not: not || [] } });
 
   // ============================================================ 5. Estado del viaje guiado
   const KEY = 'voyager.nav';
@@ -354,6 +379,7 @@
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
     N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
+    N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false;
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
     recentAdd((to.stop && to.stop.final) || to);
@@ -361,12 +387,13 @@
     if (R) { N.R = R; map(R); N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
   }
-  function stop() { N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
+  function stop() { N.pre = null; N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
   function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
   async function reroute(first) {
     const g = gpsNow(); if (!N.to || N.busy) return;
     if (!g) { N.err = 'Esperando al GPS…'; paint(); return; }
     if (NOW() - N.lastTry < (first ? 0 : 8000)) return;
+    if (N.to.vueltas) { await otraVuelta(g, false, !!N.R); return; }
     N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
     try {
       let R = await safeRoute(g, N.to, N.noToll, N.block || []);
@@ -381,9 +408,108 @@
     } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
     finally { N.busy = false; paint(); }
   }
+  // ---------------------------------------------------------------- v95: dar vueltas para aparcar (qué calles y en qué orden: vueltas.js)
+  // N.to.vueltas = { c: el destino de verdad, Z: zonas, i: en cuál estás, t0: cuándo empezaste, tz: cuándo llegaste a esta zona, n, visto }
+  const VT = () => window.VoyagerVueltas;
+  const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
+  async function rutaVuelta(g, z, visto, c) {
+    const V = await VT().vuelta(g, z, visto, N.zbeOk); let P = V.P; if (!P.length) return null;
+    const skip = []; let forz = null;   // forz: la calle que obligaba a pasar por donde no se puede
+    for (let k = 0; k < 8; k++) {
+      const via = P.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' })), fin = P[P.length - 1];
+      let R; try { R = await routeFrom(g, fin, false, skip, via); } catch (e) {   // «ruta 400»: por ahí no hay paso (se prueba con menos calles); otra cosa: sin conexión
+        if (!/ruta 4/.test(e.message)) throw e; if (P.length < 2) return null; if (P.includes(forz)) { P = P.filter(q => q !== forz); skip.length = 0; } else P = P.filter((_, i) => i % 2 === 0); continue;
+      }
+      // ni ZBE que multe ni calles cortadas: fuera las calles que obligan a pasar por ahí
+      // en un centro lleno de direcciones únicas, a veces al revés sale mucho más corto
+      if (!k && R.total > 3300 && P.length > 3) { const Q = [...P].reverse(); try { const S = await routeFrom(g, Q[Q.length - 1], false, skip, Q.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' }))); if (S.total < R.total) { R = S; P = Q; } } catch {} }
+      const np = noPasa(R); if (np) forz = P[P.map(p => (locate(R, p, null) || {}).along ?? 1e9).findIndex(x => x > np.at)] || P[P.length - 1];
+      if (np) { if (!skip.length) skip.push(np.p); else P = P.filter(p => p !== forz); if (P.length) continue; return null; }
+      const mal = [...(N.zbeOk ? [] : zbites(R).filter(h => !ZB().inside(h.z, g.lat, g.lon))), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
+      if (mal) { const d = P.map(p => (locate(R, p, null) || {}).along ?? 1e9), j = d.findIndex(x => x > mal.at); P = P.filter((_, i) => i !== (j < 0 ? P.length - 1 : j)); if (!P.length) return null; continue; }
+      // una calle que obliga a un rodeo grande no compensa: se quita y se vuelve a pedir
+      const al = [0, ...P.map(p => (locate(R, p, null) || {}).along || 0)]; let peor = -1, ex = R.total > 3000 ? 250 : 500;
+      for (let i = 1; i < al.length; i++) { const q = i > 1 ? P[i - 2] : g, e = al[i] - al[i - 1] - 1.6 * distM(q.lat, q.lon, P[i - 1].lat, P[i - 1].lon); if (e > ex && !P[i - 1].lote && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { ex = e; peor = i - 1; } }
+      if (peor < 0 && R.total > 3300 && P.length > 3) { let m = 0; for (let i = 1; i < al.length; i++) if (!P[i - 1].lote && al[i] - al[i - 1] > m && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { m = al[i] - al[i - 1]; peor = i - 1; } }
+      if (peor >= 0 && k < 7 && P.length > 3) { P = P.filter((_, i) => i !== peor); continue; }
+      R.busca = VT().pasa(R, V.T); return R;
+    }
+    return null;
+  }
+  // Dónde pasa la ruta por una calle cerrada a los de fuera (cámaras) o con mercadillo, cabalgata…
+  function noPasa(R) {
+    const A = window.VoyagerAparcar; if (!A) return null; const np = A.ciudades(...R.pts[0]).flatMap(x => x.c.np || []);
+    const s = R.steps.find(x => x.dist > 15 && x.at > 60 && np.includes(x.name)), en = d => { let i = R.cum.findIndex(x => x >= d); if (i < 1) i = R.pts.length - 1; const u = (d - R.cum[i - 1]) / (R.cum[i] - R.cum[i - 1] || 1), a = R.pts[i - 1], b = R.pts[i]; return { at: d, p: { lat: +(a[0] + u * (b[0] - a[0])).toFixed(6), lon: +(a[1] + u * (b[1] - a[1])).toFixed(6) } }; };
+    if (s) return en(s.at + s.dist / 2);
+    let antes = null; for (let d = 200; d < R.total; d += 30) { const q = en(d), si = A.avisos(q.p.lat, q.p.lon, NOW(), 30, 0, 10).length; if (si && antes) return q; antes = si ? q : null; }   // los primeros metros no cuentan: ya estás ahí. Pasar por la esquina no es entrar
+    return null;
+  }
+  // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
+  async function buscar(c, g, pre) {
+    const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, N.zbeOk).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
+    N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: {} } };
+    N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = (hecho && hecho.R) || null; N.pre = null; guarda(); stat('buscar'); limpiaP();
+    N.note = { t: NOW(), txt: `Esta es la puerta. Si no hay sitio, sigue: ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
+    if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
+  }
+  const zonaTxt = z => z.esc ? `vamos cerca de ${z.esc}, y luego subes por ahí` : z.nose ? 'vamos por las calles de alrededor. Aquí no sé cuáles son de pago: mira la señal' : z.solo ? `vamos por las ${z.n} de alrededor${z.libre === 1 ? '. Las de pago ahora son gratis' : z.libre ? '. Las de pago suelen ser gratis a esta hora: míralo en la señal' : ''}` : `vamos a la ${z.n}`;
+  async function otraVuelta(g, cambia, mismo) {
+    const B = N.to && N.to.vueltas; if (!B || N.busy) return;
+    N.busy = true; N.lastTry = NOW(); paint(); const de = N.to;
+    try {
+      for (;;) {
+        if (cambia) { B.i++; B.n = 0; B.tz = 0; cambia = false; }
+        const z = B.Z[B.i];
+        if (!z) {   // sin sitio en ninguna zona: al parking más cercano, si lo hay
+          const p = B.parking || B.tierra; if (!p) { B.i = 0; B.n = 0; B.tz = NOW(); N.note = { t: NOW(), txt: 'No conozco más zonas ni un parking cerca: vuelvo a empezar por el destino' }; if (B.fin) throw new Error('sin calles'); B.fin = 1; continue; }
+          const R = await safeRoute(g, p, N.noToll); if (N.to !== de) return;
+          N.to = { name: p.name, lat: p.lat, lon: p.lon, saved: true, parking: 1, de: B.c, tierra: p.tierra ? null : B.tierra }; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
+          N.note = { t: NOW() + 20000, txt: `Llevas ${hm((NOW() - B.t0) / 60000)} sin encontrar sitio. Te llevo a ${p.tierra ? 'un ' + p.name.toLowerCase() : `un parking de pago: ${p.name}${p.h1 != null ? ', ' + fmtE(p.h1) + ' la primera hora' : ' (no sé el precio)'}`}` }; guarda(); limpiaP(); return;
+        }
+        let R = null; try { R = await rutaVuelta(g, z, B.visto, B.c); } catch (e) { if (N.to !== de) return; throw e; }
+        if (N.to !== de) return; if (!R) { cambia = true; continue; }
+        if (!mismo || !B.n) B.n++; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
+        if (B.i && B.n === 1) N.note = { t: NOW(), txt: z.esc ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.nose || z.libre ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.solo ? `Sin suerte. Ahora, ${z.n} cerca de tu destino` : `Sin suerte. Vamos a otra: ${z.n}, a ${fmtD(z.d)} de tu destino`, ok: true };
+        try { window.VoyagerTurn.corridor(R.pts); } catch {} guarda(); limpiaP(); return;
+      }
+    } catch { N.err = 'Sin conexión para preparar la vuelta. Lo vuelvo a intentar…'; N.msg = N.R ? 'Sin conexión: sigue buscando por aquí' : ''; }
+    finally { N.busy = false; paint(); }
+  }
+  function vueltasTick(g) {
+    const B = N.to.vueltas, z = B.Z[B.i]; if (!z || N.busy) return;
+    if (N.R && N.R.busca) VT().marca(g, N.R.busca, B.visto);
+    if (z.lote && distM(g.lat, g.lon, z.lote.lat, z.lote.lon) < 60) B.visto.lote = NOW();
+    // el tiempo de cada zona cuenta desde que llegas a ella; parado en un semáforo también cuenta, porque también esperas
+    if (!B.tz && distM(g.lat, g.lon, z.lat, z.lon) < z.r) { B.tz = NOW(); guarda(); }
+    if (B.tz && NOW() - B.tz > VT().LIMITE && NOW() - N.lastTry > 8000) { otraVuelta(g, true); return; }
+    if (N.R && N.along != null && N.R.total - N.along < 45 && NOW() - N.lastTry > 8000) otraVuelta(g);
+  }
+  // Has encontrado sitio: se guarda dónde está el coche y se dice cómo seguir hasta el destino
+  function aparcado(auto) {
+    const B = N.to && N.to.vueltas, c = B ? B.c : N.to && N.to.de; if (!c) return; const min = B ? (NOW() - B.t0) / 60000 : 0;
+    if (!auto) try { window.VoyagerExtras.aparca(); } catch {}
+    const g = gpsNow() || ((D() || {}).car || {}).parked; stat('sitio'); stop(); if (!g) return;
+    const f = c.final || c, A = window.VoyagerAparcar, E = !c.final && A ? A.porEscaleras(g, c) : null, d = E ? E.total * 1.1 : distM(g.lat, g.lon, c.lat, c.lon) * 1.25;
+    sheet.hidden = false;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Aparcada</h3><p class="navsum">${min >= 1 ? `Has tardado ${hm(min)} en encontrar sitio. ` : ''}${esc(String(f.name || 'Tu destino').split(',')[0])} está a ${fmtD(c.final ? distM(g.lat, g.lon, f.lat, f.lon) : d)}.${E ? ` Sube por ${esc(E.n)}: la subida empieza a ${fmtD(E.a)}${E.cierra ? ` y cierra a las ${new Date(E.cierra).toLocaleTimeString('es-ES', { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}</p>
+      ${E ? `<a class="navgoon" href="${appleMaps(g, E.b, 'w')}" target="_blank" rel="noopener">Andando hasta la subida</a>` : ''}
+      <a class="navgoon" href="${appleMaps(g, f, c.final && distM(g.lat, g.lon, f.lat, f.lon) > 2500 ? 'r' : 'w')}" target="_blank" rel="noopener">${c.final && distM(g.lat, g.lon, f.lat, f.lon) > 2500 ? 'Seguir en transporte público' : 'Seguir andando'}</a>
+      <button class="navgoon" data-k="ok">Cerrar</button></div>`;
+    sheet.querySelector('.dsheet-x').onclick = sheet.querySelector('[data-k=ok]').onclick = () => { sheet.hidden = true; };
+  }
+  window.addEventListener('voyager-parked', () => { if (N.to && N.to.vueltas && NOW() - N.to.vueltas.t0 > 5000 && !N.fin) { N.fin = 1; try { aparcado(true); } finally { N.fin = 0; } } });
+  // ¿Toca buscar sitio al llegar? Sí, salvo que en ese destino aparques siempre en el mismo hueco o lo hayas quitado
+  const PREF = 'voyager.vueltas', llave = to => to.lat.toFixed(3) + ',' + to.lon.toFixed(3);
+  function quiereVueltas(to) {
+    if (!VT() || (to.stop && to.stop.fee !== 3) || to.parking) return null;   // a un aparcamiento se va directo
+    const p = lsGet(PREF, {})[llave(to)]; if (to.busca) return true; if (to.sitio) return null; if (p != null) return !!p;
+    return !to.habit;
+  }
+  const metaVueltas = to => ({ name: to.name, lat: to.lat, lon: to.lon, ...(to.stop ? { final: to.stop.final } : {}) });
+
   // Conduciendo, cada minuto: si hay algo cortado por delante se cambia de camino solo; si hay otro más rápido, se propone
   async function trafficTick(g) {
-    const R = N.R; if (!TR() || !R || N.along == null || N.arrivedT || N.busy || N.tbusy || N.off || NOW() - (N.tchk || 0) < 60000) return;
+    const R = N.R; if (N.to.vueltas || !TR() || !R || N.along == null || N.arrivedT || N.busy || N.tbusy || N.off || NOW() - (N.tchk || 0) < 60000) return;
     N.tchk = NOW(); N.tbusy = true;
     try {
       await TR().refresh(20000); if (N.R !== R || N.busy) return;
@@ -413,6 +539,7 @@
       // fuera de la ruta de verdad: 3 veces seguidas y al menos 5 s (un salto del GPS no cuenta)
       if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
+    if (N.to.vueltas) { vueltasTick(g); paint(); return; }
     // v83: por el camino se vuelve a mirar cada minuto (la hora de llegada cambia): si ahora te multarían, cambia la ruta sola
     if (!N.zbeOk && !N.arrivedT && !N.busy && N.along != null && NOW() - (N.zchk || 0) > 60000 && ZB()) {
       N.zchk = NOW(); const v = N.R.dur / N.R.total * 1.15;
@@ -421,12 +548,19 @@
     }
     trafficTick(g).catch(() => {});
     const left = N.R.total - (N.along || 0);
+    // v95: la primera vuelta se va preparando medio kilómetro antes, para enlazar sin parar
+    if (N.busca && !N.pre && left < 600 && !N.busy) {
+      const c = metaVueltas(N.to), p = N.R.pts, n = p.length, fin = { lat: p[n - 1][0], lon: p[n - 1][1], heading: bearing(...p[Math.max(0, n - 3)], ...p[n - 1]), speed: 20 };
+      N.pre = VT().plan(c, N.zbeOk).then(async P => ({ P, R: P && P.Z[0] ? await rutaVuelta(fin, P.Z[0], {}, c) : null })); N.pre.catch(() => {});
+    }
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
-    if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); if (N.to.stop) setTimeout(() => review(N.to), 1500); }
+    if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); if (N.busca) { const de = N.to; buscar(metaVueltas(de), g, N.pre).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; } }); } else if (N.to.stop) setTimeout(() => review(N.to), 1500); }
     // v79: «Has llegado» ya no corta la guía si sigues andando: si te alejas más de 80 m, vuelve a guiarte
     // (antes, en la calle Bécquer, dejó de dar indicaciones antes de llegar). Se termina sola solo con la Voyager parada.
-    if (N.arrivedT && dTo > (N.to.approx ? 250 : 80) && (g.speed == null || g.speed > 5)) { N.arrivedT = 0; N.along = null; N.R = null; N.lastTry = 0; }
+    // si aun así te alejas buscando sitio, empiezan las vueltas (salvo que las hayas quitado para este destino)
+    if (N.arrivedT && !N.busca && !N.sinV && !N.to.approx && dTo > 80 && g.speed > 5 && quiereVueltas(N.to) != null && lsGet(PREF, {})[llave(N.to)] !== 0) { const de = N.to; N.busca = true; buscar(metaVueltas(de), g).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; } }); return; }
+    if (N.arrivedT && !N.busca && dTo > (N.to.approx ? 250 : 80) && (g.speed == null || g.speed > 5)) { N.arrivedT = 0; N.along = null; N.R = null; N.lastTry = 0; }
     else if (N.arrivedT && NOW() - N.arrivedT > (N.to.stop ? 600000 : 60000) && (g.speed == null || g.speed < 3)) stop();
     paint();
   }
@@ -440,6 +574,7 @@
     <div id="navBot" class="navbot" hidden><div class="naveta"><b id="navEta"></b><span id="navLeft"></span></div>
       <button id="navMapBtn" class="navbtn" aria-label="Mapa">🗺</button><button id="navEnd" class="navbtn red">Terminar</button></div>
     <div id="navMap" class="navmap" hidden><div id="navMapIn" class="navmapin"></div></div>
+    <div id="navVu" class="navvu" hidden><div class="navvut"></div><div class="navvub"><button type="button" class="ok" data-v="ok">He aparcado</button><button type="button" data-v="otra">Otra zona</button></div></div>
     <div class="dov dov-bl"><button id="navGo" class="dround blue" aria-label="Ir a un destino"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Ir a</span></button></div>`);
   const ban = $('#navBan'), bot = $('#navBot'), mapEl = $('#navMap'), mapIn = $('#navMapIn');
   // Monovolumen visto desde arriba: morro arriba, parabrisas, techo largo y luna trasera
@@ -448,8 +583,27 @@
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
   let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0, zoom = 16, wasHidden = true;
   let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
+  const limpiaP = () => { N.park = null; if (parkLayer) { parkLayer.remove(); parkLayer = null; } };
+  const vu = $('#navVu');
+  // Mientras buscas: qué calle es (si se paga y cuánto), cuánto llevas y los dos botones
+  function paintVu() {
+    const B = N.to && N.to.vueltas, si = !!(B || (N.to && N.to.parking && N.to.de)); if (vu.hidden === si) vu.hidden = !si; dash.classList.toggle('nav-vu', si); if (!si) return;
+    const g = gpsNow(), Z = g && window.VoyagerAparcar, V = Z ? Z.avisos(g.lat, g.lon, NOW(), 60, g.acc)[0] : null, z = Z ? Z.resumen(g.lat, g.lon, NOW(), g.acc) : null;
+    const aqui = !B ? '' : V ? `<b class="mal">Aquí no: ${esc(V.a.n.toLowerCase())}</b>` : z && z.n ? `<i style="background:${z.col}"></i><b>${esc(z.n)}</b> ${esc(z.txt)}` : 'Aquí no me consta que se pague: mira la señal';
+    // en una ciudad que no tengo: lo que diga el mapa de la calle por la que vas
+    const m = !z && B && g && N.R && (N.R.busca || []).find(x => x.fee && x.pts.some((p, i) => distM(g.lat, g.lon, p[0], p[1]) < 30 || (i && distM(g.lat, g.lon, (p[0] + x.pts[i - 1][0]) / 2, (p[1] + x.pts[i - 1][1]) / 2) < 30)));
+    const lleva = B ? `Buscando sitio · ${hm((NOW() - B.t0) / 60000)}${B.i ? ' · ' + esc(B.Z[B.i] ? B.Z[B.i].n || 'otra zona' : '') : ''}` : 'Camino de ' + (N.to.tierra === undefined || N.to.tierra ? 'un parking' : esc(N.to.name.toLowerCase()));
+    const de = m && !V ? `<b>Calle de pago</b> ${m.paga ? 'Según el mapa, ahora se paga' : m.duda ? 'A esta hora suele ser gratis' : 'Según el mapa, ahora es gratis'}: mira la señal` : aqui, h = `<small>${lleva}</small>${de ? `<span>${de}</span>` : ''}`, t = vu.querySelector('.navvut'); if (t._h !== h) { t.innerHTML = h; t._h = h; }
+    const o = vu.querySelector('[data-v=otra]'), ot = B ? 'Otra zona' : N.to.tierra ? 'Prefiero gratis, aunque sea de tierra' : 'Seguir en la calle'; if (o.textContent !== ot) o.textContent = ot;
+  }
+  vu.addEventListener('click', e => {
+    const k = e.target.dataset && e.target.dataset.v; if (!k || !N.to) return; const g = gpsNow();
+    if (k === 'ok') aparcado(); else if (N.to.vueltas) { if (g) otraVuelta(g, true); }
+    else if (N.to.tierra) { const p = N.to.tierra; N.to = { name: p.name, lat: p.lat, lon: p.lon, saved: true, parking: 1, de: N.to.de, tierra: null }; N.R = null; N.along = null; N.arrivedT = 0; N.lastTry = 0; guarda(); reroute(true); }
+    else if (N.to.de && g) buscar(N.to.de, g);
+  });
   function paint() {
-    const on = !!N.to;
+    const on = !!N.to; paintVu();
     dash.classList.toggle('nav-on', on); document.documentElement.classList.toggle('nav-on', on);
     ban.hidden = !on; bot.hidden = !on;
     // v79: antes el mapa se escondía cada vez que el cartel crecía (carriles, «Luego…», ZBE) y volvía a salir al
@@ -472,7 +626,7 @@
       else {
         const d = s.at - along, ro = roOf(R, s),
           // v83 (Jesús 22/12): en las rotondas, el dibujo y solo el número de salida
-          tx = ro ? { t: s.exit ? `${ord(s.exit)} salida` : ro.w, n: '' } : stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
+          tx = ro ? { t: s.exit ? `${ord(s.exit)} salida` : ro.w, n: '' } : s.type === 'arrive' && N.to.vueltas ? { t: 'Enseguida, otra vuelta', n: '' } : stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
         kind = N.msg ? 'gray' : signKind(R, s);
         const refs = ro ? '' : plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
         html = `<div class="navmain${ro ? ' ro' : ''}"><div class="navico">${arrowSvg(s, R)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
@@ -481,7 +635,7 @@
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2, R)} ${esc(roOf(R, s2) && s2.exit ? `rotonda, ${ord(s2.exit)} salida` : stepText(s2).t)}</div>` : '');
       }
       const sec = remainSec(R, along), left = Math.max(0, R.total - along), sT = sec * 1.15 * (R.tf || 1), at = new Date(NOW() + sT * 1000);   // un poco de margen en ciudad
-      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${hm(Math.max(1, sT / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
+      const e1 = N.to.vueltas ? 'Vuelta ' + Math.max(1, N.to.vueltas.n) : at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = N.to.vueltas ? String(N.to.vueltas.c.name || '').split(',')[0] : `${hm(Math.max(1, sT / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }
@@ -545,7 +699,10 @@
         const col = h.st === 'multa' ? '#e0262b' : h.st === 'cuidado' ? '#f08c00' : '#8a939c';
         L.polygon(h.z.poly, { color: col, weight: 2, opacity: .9, fillColor: col, fillOpacity: .12, dashArray: h.z.aprox ? '6 5' : null, interactive: false }).addTo(zbeLayer);
       }
-      line.bringToFront();
+      // calles por las que pasa la vuelta y en las que se puede aparcar: del color de la zona, o blancas si no consta que se pague
+      for (const x of N.R.busca || []) L.polyline(x.pts, { color: x.z ? x.z.z.col === 'verde' ? '#1f9d55' : x.z.z.col === 'gris' ? '#7b8794' : '#1b3f9c' : '#fff', weight: 5, opacity: 1, interactive: false }).addTo(zbeLayer);
+      if (N.to.vueltas) { const c = N.to.vueltas.c; L.circleMarker([c.lat, c.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#d81e1e', fillOpacity: 1, interactive: false }).addTo(zbeLayer); }
+      if (!N.R.busca) line.bringToFront();
     }
     if (N.park && !parkLayer) {
       parkLayer = L.layerGroup().addTo(map);
@@ -628,7 +785,9 @@
     }
     return best;
   }
-  async function parkings(to) {
+  async function parkings(to, t = NOW()) {
+    // v95: donde hay zonas y parkings guardados, salen con su precio (aparcar.js); en el resto, lo que diga el mapa
+    const AZ = window.VoyagerAparcar, l = AZ ? AZ.cerca(to.lat, to.lon, t) : []; if (l.length) return l;
     if (!window.VoyagerOSM) return [];
     try {
       const j = await window.VoyagerOSM.post(`[out:json][timeout:12];nwr["amenity"="parking"](around:600,${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center 30;`, 12000);
@@ -641,6 +800,7 @@
   function parkHtml(P) {
     if (!P) return '';
     const out = [];
+    if (P.zona) out.push(P.zona);
     if (P.last) out.push(`<div class="navpk"><span class="navp last">P</span>La última vez aparcaste a ${fmtD(P.last.d)} del destino <small>(${new Date(P.last.t).toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' })})</small></div>`);
     for (const p of P.list || []) out.push(`<div class="navpk"><span class="navp">P</span>${esc(p.name)} · a ${fmtD(p.d)}${p.fee ? ' · ' + p.fee : ''}</div>`);
     return out.join('');
@@ -734,9 +894,10 @@
   }
   // Al llegar al aparcamiento de fuera de la ZBE: cómo seguir
   const appleMaps = (a, b, how) => `https://maps.apple.com/?saddr=${a.lat.toFixed(5)},${a.lon.toFixed(5)}&daddr=${b.lat.toFixed(5)},${b.lon.toFixed(5)}&dirflg=${how}`;
+  const feeTxt = p => (p.fee === 2 ? ((p.x || {}).c ? 'gratis con condiciones' : 'gratis') : p.fee === 3 ? ((p.x || {}).g === 1 ? 'calle de pago, gratis a esa hora' : (p.x || {}).g ? 'calle de pago, suele ser gratis a esa hora: mira la señal' : 'calle de pago') : p.fee === 1 ? 'parking de pago' : 'mira si es de pago') + ((p.x || {}).max ? `, máximo ${hm(p.x.max)}` : '');
   function stopHow(S) {
     const w = Math.round(S.d * 1.25 / 1000 / ((FR() || {}).walkKmh || 4.8) * 60);
-    return { w, txt: `${fmtD(S.d)} de ${esc(String(S.final.name || 'tu destino').split(',')[0])}` + (w <= 45 ? ` · ${hm(w)} andando` : '') + (S.tr ? `<br>${esc(S.tr)} a ${fmtD(S.trm)}` : '') + (S.fee ? ` · ${S.fee === 1 ? 'de pago' : 'gratis'}` : '') };
+    return { w, txt: `${fmtD(S.d)} de ${esc(String(S.final.name || 'tu destino').split(',')[0])}` + (w <= 45 ? ` · ${hm(w)} andando` : '') + (S.tr ? `<br>${esc(S.tr)} a ${fmtD(S.trm)}` : '') + ` · <b>${feeTxt(S)}</b>` + (S.nota ? `<small>${esc(S.nota)}</small>` : S.fee === 2 ? `<small>Gratis según el mapa, sin comprobar: mira la señal al llegar.${(S.x || {}).s === 1 ? ' Es un descampado de tierra.' : (S.x || {}).s === 2 ? ' No sé si es de tierra.' : ''}</small>` : '') };
   }
   function review(to) {
     const S = to.stop, f = S.final, H = stopHow(S);
@@ -785,6 +946,8 @@
     const c = costPerKm(km), f = FR();
     const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
+    const CP = window.VoyagerAparcar && !to.stop && window.VoyagerAparcar.ciudad(to.lat, to.lon), canPark = !!(CP && (CP.c.s.length || CP.c.p.length));
+    let qv = quiereVueltas(to);
     const PJ = window.VoyagerPeajes, T = R && PJ ? PJ.forRoute(R, NOW()) : null, X = { alt: null, T2: null, up: undefined, up2: undefined };
     let fp = 1.5; try { fp = A().fuelPrice().p || fp; } catch {}
     const tollFirstT = () => { const s = R && R.steps.find(x => x.toll); return NOW() + ((s && s.t) || 0) * 1000; };
@@ -848,9 +1011,12 @@
       const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ En ${esc(zName(S.zone))} te multan</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
       const av = R && R.zbeAvoid ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
       box.innerHTML = stopTop + (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + (S ? '' : av || fineHtml()) + trafTop()
+        + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button><button class="navforce">Ir igualmente</button></div>' : '')
         + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
         + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
+        + (qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>Primero la puerta; luego calles gratis, calles de pago y, al final, un parking</small></span></label>` : '')
+        + (canPark ? '<button class="navwalkbtn navpkbtn">Dónde aparcar</button>' : '')
         + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
         + `<div class="navsum">${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
@@ -858,11 +1024,22 @@
         + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
         + trafMore() + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
+        box.querySelectorAll('.navalt').forEach(b => b.onclick = async () => {
+          const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
+          try {
+            const Q = await safeRoute(g, p); if (sheet.hidden || !box.isConnected) return;
+            if (zbites(Q).length) { sp.textContent = 'Para llegar hay que cruzar la zona que multa'; b.disabled = true; return; }
+            const yo = { lat: to.lat, lon: to.lon, name: to.name, d: S.d, tr: S.tr, trm: S.trm, fee: S.fee, nota: S.nota, x: S.x };
+            preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { pre: Q });
+          } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
+        });
         box.querySelector('.navforce').onclick = () => preview(S.final, { force: true }); }
+      const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P, false, force); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => preview(to, { pre: X.better.R, force });
       const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true, force); };
-      const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
+      const pb = box.querySelector('.navpkbtn'); if (pb) pb.onclick = () => window.VoyagerAparcar.abrir({ lat: to.lat, lon: to.lon, n: to.name || 'el destino', t: NOW() + (R ? tDur(R) * 1000 : 0) });
+      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
     };
     draw();
     // los atascos llegan un poco después: la hoja se repinta sola (si ya has salido, se mira por el camino)
@@ -876,7 +1053,9 @@
       if (!sheet.hidden && box.isConnected) draw();
       if (X.alt) { [X.up, X.up2] = await Promise.all([climb(R), climb(X.alt)]); if (!sheet.hidden && box.isConnected) draw(); }
     })();
-    P.list = await parkings(to); if (!sheet.hidden && box.isConnected) draw();
+    const tl = NOW() + (R ? tDur(R) * 1000 : 0), AZ = window.VoyagerAparcar, zr = AZ && AZ.resumen(to.lat, to.lon, tl); P.zona = zr ? zr.html : '';
+    if (zr) draw();
+    P.list = await parkings(to, tl); if (!sheet.hidden && box.isConnected) draw();
     if (N.park === P && parkLayer) { parkLayer.remove(); parkLayer = null; }
   }
   // «Voy andando»: se apunta como alternativa al coche (cuenta para la planta y el ahorro de «Menos coche»)
@@ -985,9 +1164,9 @@
   $('#navGo').addEventListener('click', openSheet);
 
   // Si la app se recarga a mitad de camino, sigue guiando
-  const s0 = saved(); if (s0) { N.to = s0.to; N.noToll = !!s0.noToll; N.zbeOk = !!s0.zbeOk; paint(); }
+  const s0 = saved(); if (s0) { N.to = s0.to; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = !!s0.zbeOk; paint(); }
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();

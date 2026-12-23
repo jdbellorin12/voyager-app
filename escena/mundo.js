@@ -1,11 +1,11 @@
 // Paisaje castellano en tiempo real (estilo simulador de camiones) + la Voyager nueva.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=94';
-import { Obra, materiales, rotonda } from './escenarios.js?v=94';
-import { escena } from './paisajes.js?v=94';
-import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=94';
-import { Firme } from './firme.js?v=94';
+import { LEN, rng, noise, fbm, canvasTex, speckle, bend, mergeG, BEND, TIME, NIEVE, MOJADO } from './comun.js?v=95';
+import { Obra, materiales, rotonda } from './escenarios.js?v=95';
+import { escena } from './paisajes.js?v=95';
+import { cosa, quita, visto, funde, Cielo } from './cosas.js?v=95';
+import { Firme } from './firme.js?v=95';
 
 // ---------- horas del día ----------
 export const HORAS = {
@@ -224,4 +224,4 @@ const CALZADA = {
   muralla: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, muralla_as: { L: -1.5, R: 4.6, C: 0, mia: [1.85], suya: [-0.2] }, poligono: { L: -4.5, R: 3.75, C: 0, mia: [1.85], suya: [-2] }, tierra: { L: -0.6, R: 4.3, C: 0, mia: [1.85], suya: [0.8] }, parking: { L: -2, R: 6, C: 0, mia: [1.85], suya: [-0.8] }, garaje: { L: -2, R: 5.6, C: 0, mia: [1.85], suya: [-0.4] },
 };
 export const CAMS = { detras: { p: [-1.9, 2.25, 9.6], l: [0.0, 1.05, -2], f: 34, pt: [-1.6, 3.0, 12.6], lt: [0.55, 1.7, -4], ft: 42 }, lado: { p: [-7.6, 1.35, 3.2], l: [0, 0.85, -0.1], f: 34, pt: [-13.6, 1.9, 8.0], lt: [0, 1.6, 0], ft: 40 }, frente: { p: [-4.4, 1.25, -7.2], l: [0, 0.8, -0.2], f: 34, pt: [-7.8, 1.8, -13.6], lt: [0, 1.5, 0], ft: 38 }, roces: { p: [6.2, 1.5, 6.4], l: [0, 0.85, 0.4], f: 34, pt: [3.4 + 5.6, 1.9, 10.5], lt: [0, 1.5, 0], ft: 40 } };
-export const ASSET = { dir: 'models/', paint: 'paint.webp?v=94', photo: 'photo.webp?v=94', coche: 'voyager84.bin?v=94' };
+export const ASSET = { dir: 'models/', paint: 'paint.webp?v=95', photo: 'photo.webp?v=95', coche: 'voyager84.bin?v=95' };
