@@ -628,7 +628,9 @@
     }
     return best;
   }
-  async function parkings(to) {
+  async function parkings(to, t = NOW()) {
+    // v95: donde hay zonas y parkings guardados, salen con su precio (aparcar.js); en el resto, lo que diga el mapa
+    const AZ = window.VoyagerAparcar, l = AZ ? AZ.cerca(to.lat, to.lon, t) : []; if (l.length) return l;
     if (!window.VoyagerOSM) return [];
     try {
       const j = await window.VoyagerOSM.post(`[out:json][timeout:12];nwr["amenity"="parking"](around:600,${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center 30;`, 12000);
@@ -641,6 +643,7 @@
   function parkHtml(P) {
     if (!P) return '';
     const out = [];
+    if (P.zona) out.push(P.zona);
     if (P.last) out.push(`<div class="navpk"><span class="navp last">P</span>La última vez aparcaste a ${fmtD(P.last.d)} del destino <small>(${new Date(P.last.t).toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' })})</small></div>`);
     for (const p of P.list || []) out.push(`<div class="navpk"><span class="navp">P</span>${esc(p.name)} · a ${fmtD(p.d)}${p.fee ? ' · ' + p.fee : ''}</div>`);
     return out.join('');
@@ -785,6 +788,7 @@
     const c = costPerKm(km), f = FR();
     const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
+    const CP = window.VoyagerAparcar && !to.stop && window.VoyagerAparcar.ciudad(to.lat, to.lon), canPark = !!(CP && (CP.c.s.length || CP.c.p.length));
     const PJ = window.VoyagerPeajes, T = R && PJ ? PJ.forRoute(R, NOW()) : null, X = { alt: null, T2: null, up: undefined, up2: undefined };
     let fp = 1.5; try { fp = A().fuelPrice().p || fp; } catch {}
     const tollFirstT = () => { const s = R && R.steps.find(x => x.toll); return NOW() + ((s && s.t) || 0) * 1000; };
@@ -851,6 +855,7 @@
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button><button class="navforce">Ir igualmente</button></div>' : '')
         + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
         + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
+        + (canPark ? '<button class="navwalkbtn navpkbtn">Dónde aparcar</button>' : '')
         + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
         + `<div class="navsum">${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
@@ -862,7 +867,8 @@
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P, false, force); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => preview(to, { pre: X.better.R, force });
       const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true, force); };
-      const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
+      const pb = box.querySelector('.navpkbtn'); if (pb) pb.onclick = () => window.VoyagerAparcar.abrir({ lat: to.lat, lon: to.lon, n: to.name || 'el destino', t: NOW() + (R ? tDur(R) * 1000 : 0) });
+      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
     };
     draw();
     // los atascos llegan un poco después: la hoja se repinta sola (si ya has salido, se mira por el camino)
@@ -876,7 +882,9 @@
       if (!sheet.hidden && box.isConnected) draw();
       if (X.alt) { [X.up, X.up2] = await Promise.all([climb(R), climb(X.alt)]); if (!sheet.hidden && box.isConnected) draw(); }
     })();
-    P.list = await parkings(to); if (!sheet.hidden && box.isConnected) draw();
+    const tl = NOW() + (R ? tDur(R) * 1000 : 0), AZ = window.VoyagerAparcar, zr = AZ && AZ.resumen(to.lat, to.lon, tl); P.zona = zr ? zr.html : '';
+    if (zr) draw();
+    P.list = await parkings(to, tl); if (!sheet.hidden && box.isConnected) draw();
     if (N.park === P && parkLayer) { parkLayer.remove(); parkLayer = null; }
   }
   // «Voy andando»: se apunta como alternativa al coche (cuenta para la planta y el ahorro de «Menos coche»)

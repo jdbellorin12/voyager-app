@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Zonas de aparcamiento por colores y parkings (genera aparcar-datos.js) a partir de reglas.py y OpenStreetMap (ODbL).
+
+Uso: python3 tools/aparcar/build.py [carpeta de descargas]     Lo ya bajado se reutiliza; bórralo para actualizar.
+Las calles que no aparecen en OpenStreetMap se avisan por pantalla: nunca se inventan.
+"""
+import json, math, os, re, sys, time, unicodedata, urllib.parse, urllib.request
+from reglas import CIUDADES, PARKINGS, FUERA
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CACHE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '.cache')
+API = 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+
+
+def norm(s):
+    s = ''.join(c for c in unicodedata.normalize('NFD', s.lower()) if unicodedata.category(c) != 'Mn')
+    s = re.sub(r'\b(calle|de|del|la|las|los|el|y|d)\b', ' ', re.sub(r'[^a-z0-9 ]', ' ', s))
+    return ' '.join(s.split())
+
+
+def fetch(k, c):
+    path = os.path.join(CACHE, f'osm_{k}.json')
+    if os.path.exists(path):
+        return json.load(open(path))['elements']
+    la, lo = c['c']
+    d = .022
+    q = f'[out:json][timeout:50][bbox:{la - d},{lo - d * 1.5},{la + d},{lo + d * 1.5}];(nwr[amenity=parking];way[highway][name];);out tags geom;'
+    for _ in range(12):
+        try:
+            r = urllib.request.Request(API, urllib.parse.urlencode({'data': q}).encode(), {'User-Agent': 'Mozilla/5.0'})
+            j = json.load(urllib.request.urlopen(r, timeout=55))
+            if j['elements'] and not j.get('remark'):
+                os.makedirs(CACHE, exist_ok=True)
+                json.dump(j, open(path, 'w'))
+                return j['elements']
+        except Exception:
+            time.sleep(4)
+    sys.exit(f'sin datos de {k}: prueba más tarde')
+
+
+def dist(a, b):
+    return math.hypot((a[0] - b[0]) * 110540, (a[1] - b[1]) * 111320 * math.cos(math.radians(a[0])))
+
+
+def simple(p, tol=2.5):
+    """Quita puntos que no cambian la forma (Douglas-Peucker, en metros)."""
+    if len(p) < 3:
+        return p
+    k = math.cos(math.radians(p[0][0]))
+    a, b = p[0], p[-1]
+    dx, dy = (b[1] - a[1]) * 111320 * k, (b[0] - a[0]) * 110540
+    n = math.hypot(dx, dy) or 1e-9
+    best, i = 0, 0
+    for j in range(1, len(p) - 1):
+        x, y = (p[j][1] - a[1]) * 111320 * k, (p[j][0] - a[0]) * 110540
+        d = abs(x * dy - y * dx) / n if n > 1 else math.hypot(x, y)
+        if d > best:
+            best, i = d, j
+    return simple(p[:i + 1], tol)[:-1] + simple(p[i:], tol) if best > tol else [a, b]
+
+
+rnd = lambda p: [[round(a, 5), round(b, 5)] for a, b in p]
+geom = lambda e: [(g['lat'], g['lon']) for g in e.get('geometry', []) if g]
+
+
+def clip(p, b):
+    out, cur = [], []
+    for q in p:
+        if b[0] <= q[0] <= b[2] and b[1] <= q[1] <= b[3]:
+            cur.append(q)
+        else:
+            if len(cur) > 1:
+                out.append(cur)
+            cur = []
+    return out + ([cur] if len(cur) > 1 else [])
+
+
+def center(e):
+    if 'lat' in e:
+        return e['lat'], e['lon'], 0
+    b = e['bounds']
+    return (b['minlat'] + b['maxlat']) / 2, (b['minlon'] + b['maxlon']) / 2, dist((b['minlat'], b['minlon']), (b['maxlat'], b['maxlon']))
+
+
+def streets(k, c, els):
+    idx = {z['id']: i for i, z in enumerate(c['z'])}
+    ways = {}
+    for e in els:
+        t = e['tags']
+        if t.get('highway') and t['highway'] not in ('pedestrian', 'footway', 'steps', 'path', 'cycleway', 'construction'):
+            ways.setdefault(norm(t['name']), []).append(e)
+    out, done = [], set()
+    for z, names in (c.get('calles') or {}).items():
+        for n in names:
+            ws = ways.get(norm(c.get('otras', {}).get(n, n)))
+            if not ws:
+                print(f'  {k}: no está «{n}»')
+                continue
+            box = c.get('tramos', {}).get(f'{z}:{n}') or c.get('tramos', {}).get(n)
+            for w in ws:
+                if w['id'] in done:
+                    continue
+                if f'{z}:{n}' not in c.get('tramos', {}):
+                    done.add(w['id'])
+                for p in (clip(geom(w), box) if box else [geom(w)]):
+                    if dist(p[0], c['c']) < c['r']:
+                        out.append([idx[z], w['tags']['name'], rnd(simple(p))])
+    for z, l in (c.get('bolsas') or {}).items():
+        for n, la, lo in l:
+            e = min((e for e in els if e['tags'].get('amenity') == 'parking' and len(geom(e)) > 2), key=lambda e: dist(center(e), (la, lo)))
+            a, b = max(((a, b) for a in geom(e) for b in geom(e)), key=lambda x: dist(*x))
+            out.append([idx[z], n, rnd([a, b])])
+    # en OpenStreetMap: calles con hora de pago (Salamanca) y plazas de pago junto a la acera (Segovia, Toledo, Zamora)
+    for e in els:
+        t = e['tags']
+        if t.get('highway') and k == 'salamanca' and e['id'] not in done:
+            stay = [v for a, v in t.items() if re.fullmatch(r'parking:\w+:maxstay:conditional', a)]
+            if stay and any(re.fullmatch(r'parking:\w+:fee:conditional', a) and v.startswith('yes') for a, v in t.items()):
+                out.append([idx['azul' if stay[0].startswith('2') else 'verde'], t['name'], rnd(simple(geom(e)))])
+        elif c.get('osm') and t.get('amenity') == 'parking' and t.get('fee') == 'yes' and t.get('access') != 'customers' and (t.get('parking') in ('street_side', 'lane') or (k == 'segovia' and t.get('charge', '').startswith('0.60'))):
+            g = geom(e)
+            if len(g) > 1:   # el lado largo de la plaza, como una línea
+                a, b = max(((a, b) for a in g for b in g), key=lambda x: dist(*x))
+                out.append([idx[c['osm']], t.get('name', ''), rnd([a, b])])
+    return out
+
+
+def parkings(k, c, els):
+    bolsas = [(la, lo) for l in (c.get('bolsas') or {}).values() for _, la, lo in l]
+    roads = [(t, geom(e)) for e in els if (t := e['tags'].get('name')) and e['tags'].get('highway')]
+    mine = [dict(p) for p in PARKINGS.get(k, [])]
+    free = []
+    for e in els:
+        t = e['tags']
+        if t.get('amenity') != 'parking' or t.get('access') in ('private', 'no', 'customers', 'permit') or re.search(FUERA, t.get('name', '') + ' ' + t.get('operator', '')):
+            continue
+        la, lo, size = center(e)
+        kind, name = t.get('parking', 'surface'), re.sub(r'^Apac', 'Aparc', t.get('name', ''))
+        cap = int(re.match(r'\d*', t.get('capacity', '')).group() or 0)
+        if any(dist((la, lo), q['p']) < 90 for q in mine) or any(dist((la, lo), b) < 60 for b in bolsas):
+            continue
+        h = re.match(r'\d+(\.\d+)?', t.get('maxheight', ''))
+        if t.get('fee') == 'yes' and kind in ('underground', 'multi-storey', 'surface') and not t.get('charge', '').startswith('0.60'):
+            if not name and not t.get('charge'):
+                continue
+            q = dict(n=name or 'Parking de pago', p=(la, lo))
+            m = re.match(r'([\d.]+) EUR/hour', t.get('charge', ''))
+            if m:
+                q.update(h1=float(m.group(1)), osm=1)
+            if h:
+                q['alto'] = round(float(h.group()) * 100)
+            mine.append(q)
+        elif t.get('fee') == 'no' and kind in ('surface', 'street_side') and (cap >= 30 or size >= 60 or t.get('park_ride') == 'yes'):
+            free.append((-(size + cap), dict(n=name, p=(la, lo), g=1)))
+    keep = []
+    for _, q in sorted(free, key=lambda x: x[0]):
+        if all(dist(q['p'], r['p']) > 120 for r in keep) and len(keep) < 40:
+            keep.append(q)
+    for q in mine + keep:
+        if q['n'] in ('', 'Parking de pago'):   # sin nombre en el mapa: el de la calle más cercana
+            d, n = min((dist(q['p'], g), n) for n, gs in roads for g in gs)
+            q['n'] = ('Gratis' if q.get('g') else 'Parking') + (f' junto a {n}' if d < 200 else '')
+        q['p'] = [round(v, 5) for v in q['p']]
+    return mine + keep
+
+
+def main():
+    out = {}
+    for k, c in CIUDADES.items():
+        els = fetch(k, c) if k in PARKINGS else []
+        o = {a: c[a] for a in ('n', 'r', 'c', 'apps', 'src', 'nota', 'z', 'veto', 'aprox') if a in c}
+        o['s'] = streets(k, c, els)
+        o['p'] = parkings(k, c, els)
+        out[k] = o
+        print(k, len(o['s']), 'tramos,', len(o['p']), 'parkings')
+    js = ('// Zonas de aparcamiento y parkings, generado por tools/aparcar/build.py (calles y parkings: © OpenStreetMap, ODbL). No editar a mano.\n'
+          'window.VOY_APARCAR = ' + json.dumps({'v': '2026-12-23', 'c': out}, ensure_ascii=False, separators=(',', ':')) + ';\n')
+    open(os.path.join(HERE, '..', '..', 'aparcar-datos.js'), 'w').write(js)
+    print(len(js) // 1024, 'KB')
+
+
+main()

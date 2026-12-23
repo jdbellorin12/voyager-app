@@ -38,8 +38,8 @@
   // ---------------------------------------------------------------- Pantalla con el mapa
   const hoja = document.createElement('div'); hoja.id = 'apSheet'; hoja.hidden = true;
   hoja.innerHTML = `<div id="apMap"></div><button type="button" class="apx" aria-label="Cerrar">✕</button>
-    <div class="appanel"><div class="apnum"><b></b><span></span></div><div class="apwhere"></div><div class="apmsg" role="status"></div>
-    <div class="apbtns"><a class="button apmaps" target="_blank" rel="noopener">Ir con Mapas</a><button type="button" id="apHere">Está aquí</button><button type="button" id="apUndo" hidden>Deshacer</button></div></div>`;
+    <div class="appanel"><div class="apnum"><b></b><span></span></div><div class="apwhere"></div><div class="apzona"></div><div class="apmsg" role="status"></div>
+    <div class="apbtns"><a class="button apmaps" target="_blank" rel="noopener">Ir con Mapas</a><button type="button" id="apBusca">Dónde aparcar</button><button type="button" id="apHere">Está aquí</button><button type="button" id="apUndo" hidden>Deshacer</button></div></div>`;
   document.body.append(hoja);
   const q = s => hoja.querySelector(s), S = { me: null, watch: null, R: null, busy: false, tryT: 0, fails: 0, n: 0, fit: false, prev: null };
   let map = null, mCar = null, mMe = null, mAcc = null, line = null;
@@ -86,6 +86,7 @@
   }
   function numeros() {
     const p = car().parked, b = q('.apnum b'), s = q('.apnum span'), w = q('.apwhere');
+    const Z = p && window.VoyagerAparcar && window.VoyagerAparcar.resumen(p.lat, p.lon, NOW(), p.acc); q('.apzona').innerHTML = Z ? Z.html : '';
     q('.apmaps').hidden = !p; q('#apUndo').hidden = !S.prev;
     if (!p) { b.textContent = 'Sin sitio guardado'; s.textContent = ''; w.textContent = 'Se guarda solo al aparcar con la app abierta. Si estás en el coche, pulsa «Está aquí».'; return; }
     q('.apmaps').href = `https://maps.apple.com/?daddr=${p.lat},${p.lon}&dirflg=w`;
@@ -149,6 +150,7 @@
     pon({ lat: +m.lat.toFixed(6), lon: +m.lon.toFixed(6), t: NOW(), at: NOW(), acc: Math.round(m.acc), man: 1 });
   };
   q('#apUndo').onclick = () => { const v = S.prev; if (!v) return; S.prev = null; pon({ ...v, at: NOW() }); };
+  q('#apBusca').hidden = !window.VoyagerAparcar; q('#apBusca').onclick = () => window.VoyagerAparcar.abrir();
   q('.apx').onclick = cerrar;
   if (go) go.onclick = abrir;
   if (card) $('#apCard').onclick = abrir;

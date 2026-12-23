@@ -925,3 +925,32 @@ h2.fold-h { margin-top: 8px; }
 .navtraf.ok { background: #1c4a2d; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 17px; }
 #dash .navswap { min-height: 46px; padding: 0 18px; border-radius: 14px; border: none; background: #fff; color: #10301c; font-size: 17px; font-weight: 700; pointer-events: auto; }
 .navtr { padding: 5px 0 5px 10px; border-left: 4px solid #8a939c; margin: 6px 0; } .navtr.l2 { border-left-color: #f08c00; } .navtr.l3 { border-left-color: #e0262b; }
+/* v95 · Dónde aparcar (aparcar.js) */
+#azSheet { position: fixed; inset: 0 0 var(--tabh) 0; z-index: 1200; background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+#azSheet[hidden], #azCard[hidden] { display: none; }
+#azMap { flex: 1 1 42%; min-height: 0; background: #2a2d33; }
+#azMap .leaflet-control-container .leaflet-top { top: env(safe-area-inset-top); }
+#azSheet .apx { position: absolute; z-index: 1000; right: 12px; top: calc(12px + env(safe-area-inset-top)); width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; border: none; background: rgba(22,24,28,.9); color: #fff; font-size: 18px; }
+#azSheet .appanel { flex: 1 1 58%; min-height: 0; padding: 12px 14px 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#azSheet .appanel > * { max-width: 620px; margin-left: auto; margin-right: auto; }
+.azh { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; } .azh b { font-size: 21px; } .azh span { color: var(--muted); font-size: 14px; }
+.azm { display: flex; gap: 6px; margin: 10px 0 8px; } .azm button { flex: 1; min-height: 44px; padding: 0 4px; border-radius: 12px; border: none; background: var(--card); color: var(--text); font-size: 15px; font-weight: 600; white-space: nowrap; } .azm button.a { background: #1a6df0; color: #fff; }
+.azrow { display: flex; gap: 6px; margin-bottom: 6px; } .azrow.sel .azsel { outline: 2px solid #ffcf40; }
+.azsel { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; min-height: 58px; border: none; border-radius: 14px; background: var(--card); color: var(--text); font-weight: 400; }
+.azsel span { flex: 1; min-width: 0; } .azsel b { font-size: 16px; font-weight: 600; } .azsel small { display: block; font-size: 13px; line-height: 1.3; color: var(--muted); } .azsel small b { font-size: 13px; }
+.azsel em { flex: none; font-style: normal; font-weight: 700; font-size: 16px; text-align: right; } .azsel em small { font-weight: 400; max-width: 76px; }
+.azir { flex: none; width: 54px; border: none; border-radius: 14px; background: #1f8f5f; color: #fff; font-size: 16px; font-weight: 700; padding: 0; }
+.azdot { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 5px; } .azp { flex: none; display: inline-flex; width: 22px; height: 22px; border-radius: 5px; color: #fff; font: 800 14px system-ui; align-items: center; justify-content: center; margin: 0 -2px; }
+.azmal { color: #ff7a6e; } .azok { color: #58c98f; } .azmas { width: 100%; min-height: 44px; border: none; border-radius: 14px; background: none; color: #6fb0ff; font-size: 15px; }
+.azveto { background: #5a1c20; color: #fff; border-radius: 14px; padding: 12px 14px; margin-top: 10px; font-size: 16px; }
+.azzs h4 { margin: 14px 0 6px; font-size: 16px; } .azz { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(128,136,148,.25); } .azz span { flex: 1; } .azz b { font-size: 15px; } .azz small { display: block; font-size: 13.5px; color: var(--muted); line-height: 1.4; } .azz small.azya { color: var(--text); font-size: 15px; }
+.azapps { display: flex; gap: 8px; margin: 12px 0 8px; } .azapps a { flex: 1; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; border-radius: 14px; font-size: 16px; }
+.azpin { background: none; border: none; } .azpin span { display: flex; width: 24px; height: 24px; margin: 8px; border-radius: 6px; color: #fff; border: 2px solid #fff; align-items: center; justify-content: center; font: 800 14px system-ui; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
+.apzona .navpk { font-size: 15px; } .azres .azdot { width: 20px; height: 20px; }
+.apbtns { flex-wrap: wrap; } .apbtns > * { flex: 1 1 40%; }
+.navpkbtn { margin-top: 8px; }
+#azCard { position: absolute; left: 12px; right: 12px; top: 28%; max-width: 420px; margin: 0 auto; z-index: 40; background: #20252ef7; color: #f2f3f5; border-radius: 18px; padding: 14px 16px; box-shadow: 0 8px 28px #0009; font-size: 16px; line-height: 1.4; }
+#azCard .azct { display: flex; align-items: center; gap: 8px; font-size: 18px; margin-bottom: 4px; } #azCard small { color: #b9c2ce; font-size: 14px; }
+#azCard .azcb { display: flex; gap: 8px; margin-top: 8px; } #azCard .azcb button { flex: 1; min-height: 46px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 600; background: #3a4250; color: #fff; } #azCard .azcb button[data-k="ok"] { background: #1f8f5f; }
+#azCard:not([hidden]) ~ #recuerda { display: none; }
+@media (orientation: landscape) and (max-height: 559px) { #azSheet { flex-direction: row; } #azMap { flex: 1 1 50%; } #azSheet .appanel { flex: 1 1 50%; padding-top: 60px; } #azCard { top: 8px; } }
