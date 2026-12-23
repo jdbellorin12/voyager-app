@@ -678,7 +678,7 @@
   }
 
   // Un «recorrido» en el que el coche no se ha movido (pruebas en casa) no se guarda
-  // v93: ni andar con la app abierta (ir a por el coche): hace falta haber pasado de 10 km/h, o que lo diga el OBD
+  // v94: ni andar con la app abierta (ir a por el coche): hace falta haber pasado de 10 km/h, o que lo diga el OBD
   const tripMoved = t => {
     const vs = (t.pts || []).map(p => p[3]).filter(v => v != null), top = vs.reduce((a, b) => Math.max(a, b), t.maxSpeed || 0);
     return top >= 15 || (t.obdDist || 0) >= 0.3 || ((t.gpsDist || 0) >= 0.3 && (top >= 10 || !vs.length));
@@ -1470,7 +1470,7 @@
     // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable; y a igualdad, el que trae el informe escaneado), venga de donde venga
     { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') + (r.report ? '1' : '0') : '';
       if (a && rank(a) > rank(b)) { db.car.itvResult = a; if (data.car.itvDue) db.car.itvDue = data.car.itvDue; } }
-    // v93 dónde está aparcada: manda el sitio más nuevo, venga del iPhone o del iPad
+    // v94 dónde está aparcada: manda el sitio más nuevo, venga del iPhone o del iPad
     { const a = (data.car || {}).parked, when = p => p ? Math.max(p.t || 0, p.at || 0) : 0; if (when(a) > when(db.car.parked)) db.car.parked = a; else if (when(mineParked) > when(db.car.parked)) db.car.parked = mineParked; }
     // Disposición del salpicadero: de iPhone y de iPad, cada una se queda con la más reciente
     { const a = (newer ? mineDash : (data.car || {}).dash) || {}, b = (newer ? (data.car || {}).dash : mineDash) || {}, out = Object.assign({}, a);
@@ -1826,7 +1826,7 @@
   window.VoyagerApp = { officialFuel: () => officialFuel(), showTab, showSub, openDash, closeDash, gps: () => gps, destHtml, wazeQuery, wazeLL, discount, distKm, fuelPrice: () => fuelPrice(),
     obd: () => ({ ok: OBD.isConnected(), rpm: OBD.isConnected() && Date.now() - (live.rpmT || 0) < 4000 ? live.rpm : null }),
     live: () => live, trip: () => trip, stopTrip: () => stopTrip(),
-    walkDone: () => { if (trip && trip.auto && !tripMoved(trip)) { stopTrip(); if (!$('#dash').hidden) startTrip(true); } },   // v93: lo andado hasta el coche no cuenta como viaje
+    walkDone: () => { if (trip && trip.auto && !tripMoved(trip)) { stopTrip(); if (!$('#dash').hidden) startTrip(true); } },   // v94: lo andado hasta el coche no cuenta como viaje
     tripKm: t => tripKm(t || trip), gear: () => gearSt.g, status };
   showTab('conducir');
   autoEnd();   // un viaje que se quedó abierto al aparcar

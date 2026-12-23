@@ -1,4 +1,4 @@
-// v93 (Jesús, 23/12/2026): DÓNDE ESTÁ APARCADA. El sitio se guarda solo al aparcar (extras.js, apartado 5); aquí se ve en
+// v94 (Jesús, 23/12/2026): DÓNDE ESTÁ APARCADA. El sitio se guarda solo al aparcar (extras.js, apartado 5); aquí se ve en
 // el mapa y se calcula la ruta andando desde donde estás. Si el sitio no es ese, «Está aquí» lo cambia (y se puede deshacer).
 // · En Conducir, el botón «P» dice a qué distancia está el coche si estás lejos; en marcha se esconde. En Coche, una línea.
 // · La ruta a pie sale de los mismos servidores que el navegador (Valhalla y, si falla, el OSRM a pie de FOSSGIS). Sin

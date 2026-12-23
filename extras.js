@@ -216,7 +216,7 @@
   }
 
   // ---------------------------------------------------------------- 5. Dónde has aparcado
-  // v93 (Jesús 23/12): el sitio bueno es donde el coche se PARÓ, no donde estabas al guardar: si te vas andando con la app
+  // v94 (Jesús 23/12): el sitio bueno es donde el coche se PARÓ, no donde estabas al guardar: si te vas andando con la app
   // abierta, el coche no se mueve contigo. En un garaje sin GPS vale el último punto bueno (q: 1 = «aproximado»).
   const PK = { drove: false, stillT: 0, stop: null, good: null, last: 0, gap: false };
   const motorOn = () => { const V = window.VoyagerApp, o = V && V.obd(); return !!(o && o.ok && o.rpm > 400); };
