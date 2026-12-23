@@ -10,6 +10,7 @@
 # desde: fecha en que empieza a multar (la app pasa sola a 'multa' ese día)
 # ok: matrículas de carretera por las que se puede pasar sin multa aunque estén dentro (Madrid: M-40, autovías…)
 # osm: ids de OpenStreetMap con el contorno (w = way, r = relation); c + r: zona APROXIMADA (círculo, metros)
+# pts: contorno APROXIMADO a mano, de esquina a esquina por las calles que lo limitan
 # Fuentes: conductorpro.es (revisión 3/11/2026), ecomovilidad.es (4/12/2026), motor16.com (agosto 2026),
 #          carwow.es (Madrid 2026), zbemapa.com (1/12/2026) y las etiquetas de OpenStreetMap.
 LV = 'LMXJV'
@@ -77,7 +78,8 @@ Z = [
  dict(n='Ponferrada', osm=['w1138440357'], st='libre', h=None, nota='Solo en episodios de contaminación.'),
  dict(n='Mataró', osm=['r15050786'], st='libre', h=None, nota='Sin multas por pegatina hasta 2028.'),
  dict(n='Badalona', osm=['r15052609', 'r15052861'], st='libre', h=None, nota='Suspendida; moratoria hasta 2027.'),
- dict(n='Alcobendas', c=[40.5400, -3.6400], r=600, st='libre', h=None, nota='No multa a los de fuera hasta 2028. Zona dibujada a ojo.'),
+ dict(n='Alcobendas', pts=[[40.5372, -3.6371], [40.5410, -3.6337], [40.5413, -3.6318], [40.5405, -3.6286], [40.5403, -3.6282], [40.5371, -3.6365]], st='pronto', desde='2028-01-01', h=None, nota='Casco histórico. La ordenanza (BOCM 31/7/2026) ya no deja entrar sin pegatina a los de fuera, pero el Ayuntamiento ha dicho que no los multará hasta 2028; en 2027 manda cartas de aviso. Mejor no meterse. Zona dibujada a ojo.'),
+ dict(n='Majadahonda (Gran Vía)', c=[40.4730, -3.8722], r=300, st='cuidado', h=None, nota='Desde el 1/1/2026 no dejan entrar sin pegatina a los de fuera. No consta que ya multen, pero la multa prevista es de 200 €. La estación de tren queda fuera. Zona dibujada a ojo.'),
  dict(n='Lisboa (ZER)', osm=['w1068923907', 'w1068919577'], st='libre', h=None, nota='Tu Voyager (2002) cumple: la Zona 1 solo prohíbe coches anteriores a 2000.'),
 ]
 # Autovías y autopistas del Estado (A-, AP-): se puede pasar por ellas aunque crucen una ZBE (no son municipales).

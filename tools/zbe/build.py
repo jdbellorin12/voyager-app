@@ -61,6 +61,7 @@ out, bad = [], 0
 for z in Z:
     rings = []
     if 'c' in z: rings = [circle(z['c'], z['r'])]
+    if 'pts' in z: rings = [z['pts'] + z['pts'][:1]]
     for i in z.get('osm', []):
         if i not in E: print('  falta en OpenStreetMap:', z['n'], i); bad += 1; continue
         rings += rings_of(E[i])
@@ -74,7 +75,7 @@ for z in Z:
     o = {'n': z['n'], 'st': z['st'], 'h': z.get('h'), 'nota': z['nota'], 'bb': [min(la), min(lo), max(la), max(lo)], 'poly': rings}
     if z.get('desde'): o['desde'] = z['desde']
     if z.get('ok'): o['ok'] = z['ok']
-    if 'c' in z: o['aprox'] = 1
+    if 'c' in z or 'pts' in z: o['aprox'] = 1
     out.append(o)
 if bad: print(bad, 'zonas con problemas')
 js = '// Zonas de bajas emisiones para la Voyager (sin pegatina), generado por tools/zbe/build.py. No editar a mano.\nwindow.VOY_ZBE = ' + json.dumps({'v': REVISADO, 'z': out}, ensure_ascii=False, separators=(',', ':')) + ';\n'

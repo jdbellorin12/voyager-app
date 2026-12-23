@@ -328,24 +328,44 @@
   const hitTxt = h => h.src === 'avila' && h.cut ? `${h.where}, cortada` : `${h.txt}${h.where ? (h.src === 'dgt' ? ' en la ' : ' en ') + h.where : ''}${h.delay >= 60 ? ` · ${hm(h.delay / 60)} más` : ''}`;
   // Destino dentro de una ZBE que multa: el aparcamiento más cercano fuera de ella (zbe-aparca.js, sacado de OpenStreetMap)
   const zName = n => n.replace(/ \(.*\)$/, '');   // «Barcelona (Rondes)» → «Barcelona»
+  // v95 (Jesús, 23/12): primero gratis y con transporte público, luego calle de pago y al final parking de pago.
+  // f: 2 gratis · 3 calle de pago · 1 parking de pago · 0 no se sabe (cuenta como de pago). x.c: gratis con condiciones · x.max: minutos como mucho
+  const cat = p => {
+    const sirve = p.d <= 1500 || !!p.tr;   // se llega andando o hay estación al lado
+    if (p.fee === 3) return sirve && !(p.x.max && p.x.max < (p.d <= 1500 ? 60 : 300)) ? 1 : 3;   // tren + 2 horas de límite = multa segura
+    return p.fee === 2 ? (sirve ? 0 : 3) : 2;
+  };
   function stopsFor(to, z, t) {
-    const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] || (p[4] ? 'Aparcamiento junto a ' + p[4].replace(/^\S+ /, '') : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], d: distM(p[0], p[1], to.lat, to.lon) }));
-    // si queda lejos para ir andando, cuenta tener una estación al lado y que sea un sitio conocido (mejor, disuasorio)
-    const sc = p => p.d + (p.d <= 1500 ? 0 : (p.tr ? 2 * p.trm + (/^Tranvía/.test(p.tr) ? 1200 : 0) : 2500) + (p.anon ? 2000 : 0) - (p.pr ? 2000 : 0));
-    return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).sort((a, b) => sc(a) - sc(b));
+    const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] ? p[2] : (p[4] ? (p[3] === 3 ? 'Calle junto a ' : 'Aparcamiento junto a ') + p[4].replace(/^\S+ /, '') : p[3] === 3 ? 'Calle de pago' : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], nota: p[7] || '', x: p[8] || {}, d: distM(p[0], p[1], to.lat, to.lon) }));
+    // y las calles de pago que la app conoce con su precio (aparcar.js), si se llega andando
+    const AZ = window.VoyagerAparcar;
+    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: o.z.max ? { max: o.z.max } : {}, d: o.d });
+    return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
   }
-  // De varios sin multa gana el que antes te deja en el destino, contando el coche y lo que queda andando o en transporte.
+  // Lo que falta desde el aparcamiento: andando, o esperar el tren y el viaje (segundos)
+  const restSec = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;
+  // De cada clase gana el que antes te deja en el destino. Uno gratis que te haga tardar 35 min más que otra opción no compensa.
   async function bestStop(g, to, z, t, not = []) {
-    const L = stopsFor(to, z, t).filter(p => !not.includes(p.lat + ',' + p.lon)), out = [], ok = [];
-    const rest = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;   // segundos
-    for (const p of L) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
-      if (out.length >= 5) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
-      try { const R = await safeRoute(g, p); if (!zbites(R).length) { ok.push({ p, R, s: R.dur * 1.15 + rest(p) }); if (p.d <= 1500 || ok.length >= 3) break; } } catch {}
-      out.push(p);
+    const estS = p => distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 + restSec(p) + (p.x.c ? 600 : 0) + (p.x.mal ? 600 : 0) + (p.x.z && new Date(t).getHours() >= 18 ? 1800 : 0) + (p.anon ? 300 : 0) + (p.fee === 2 && !p.nota ? 600 : 0);   // sin comprobar: antes, uno comprobado
+    const L = stopsFor(to, z, t).filter(p => !not.includes(p.lat + ',' + p.lon)).map(p => Object.assign(p, { e: estS(p) })).sort((a, b) => a.e - b.e);
+    if (!L.length) return null; const fast = L[0].e; let n = 0, best = null;
+    const order = [0, 1, 2, 3].map(c => L.filter(p => p.cat === c && p.e <= fast + 2100)); order.push(L.filter(p => p.e > fast + 2100));
+    for (const G of order) {
+      const out = [], ok = [];
+      for (const p of G) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
+        if (out.length >= 3 || n >= 6) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
+        n++; try { const R = await safeRoute(g, p); if (!zbites(R).length) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
+        out.push(p);
+      }
+      best = ok.sort((a, b) => a.s - b.s)[0]; if (best) break;
     }
-    return ok.sort((a, b) => a.s - b.s)[0] || null;
+    if (!best) return null;
+    // las otras clases, para poder elegir (la ruta se calcula si las tocas)
+    // si el elegido es gratis solo con condiciones, primero otro gratis sin ellas
+    best.p.alts = [best.p.x.c ? L.find(p => p.cat === 0 && !p.x.c && p.nota) || L.find(p => p.cat === 0 && !p.x.c) : null, ...[0, 1, 2].filter(c => c !== best.p.cat).map(c => L.find(p => p.cat === c))].filter(Boolean).map(({ alts, ...p }) => p);
+    return best;
   }
-  const stopDest = (p, to, z, not) => ({ name: p.name, lat: p.lat, lon: p.lon, saved: true, stop: { final: { name: to.name, lat: to.lat, lon: to.lon, query: to.query, saved: to.saved, approx: to.approx }, zone: z.n, d: p.d, tr: p.tr, trm: p.trm, fee: p.fee, not: not || [] } });
+  const stopDest = (p, to, z, not) => ({ name: p.name, lat: p.lat, lon: p.lon, saved: true, stop: { final: { name: to.name, lat: to.lat, lon: to.lon, query: to.query, saved: to.saved, approx: to.approx }, zone: z.n, d: p.d, tr: p.tr, trm: p.trm, fee: p.fee, nota: p.nota, x: p.x, alts: p.alts || [], not: not || [] } });
 
   // ============================================================ 5. Estado del viaje guiado
   const KEY = 'voyager.nav';
@@ -737,9 +757,10 @@
   }
   // Al llegar al aparcamiento de fuera de la ZBE: cómo seguir
   const appleMaps = (a, b, how) => `https://maps.apple.com/?saddr=${a.lat.toFixed(5)},${a.lon.toFixed(5)}&daddr=${b.lat.toFixed(5)},${b.lon.toFixed(5)}&dirflg=${how}`;
+  const feeTxt = p => (p.fee === 2 ? ((p.x || {}).c ? 'gratis con condiciones' : 'gratis') : p.fee === 3 ? 'calle de pago' : p.fee === 1 ? 'parking de pago' : 'mira si es de pago') + ((p.x || {}).max ? `, máximo ${hm(p.x.max)}` : '');
   function stopHow(S) {
     const w = Math.round(S.d * 1.25 / 1000 / ((FR() || {}).walkKmh || 4.8) * 60);
-    return { w, txt: `${fmtD(S.d)} de ${esc(String(S.final.name || 'tu destino').split(',')[0])}` + (w <= 45 ? ` · ${hm(w)} andando` : '') + (S.tr ? `<br>${esc(S.tr)} a ${fmtD(S.trm)}` : '') + (S.fee ? ` · ${S.fee === 1 ? 'de pago' : 'gratis'}` : '') };
+    return { w, txt: `${fmtD(S.d)} de ${esc(String(S.final.name || 'tu destino').split(',')[0])}` + (w <= 45 ? ` · ${hm(w)} andando` : '') + (S.tr ? `<br>${esc(S.tr)} a ${fmtD(S.trm)}` : '') + ` · <b>${feeTxt(S)}</b>` + (S.nota ? `<small>${esc(S.nota)}</small>` : S.fee === 2 ? '<small>Gratis según el mapa, sin comprobar: mira la señal al llegar.</small>' : '') };
   }
   function review(to) {
     const S = to.stop, f = S.final, H = stopHow(S);
@@ -852,6 +873,7 @@
       const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ En ${esc(zName(S.zone))} te multan</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
       const av = R && R.zbeAvoid ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
       box.innerHTML = stopTop + (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + (S ? '' : av || fineHtml()) + trafTop()
+        + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button><button class="navforce">Ir igualmente</button></div>' : '')
         + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
         + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
@@ -863,6 +885,15 @@
         + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
         + trafMore() + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
+        box.querySelectorAll('.navalt').forEach(b => b.onclick = async () => {
+          const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
+          try {
+            const Q = await safeRoute(g, p); if (sheet.hidden || !box.isConnected) return;
+            if (zbites(Q).length) { sp.textContent = 'Para llegar hay que cruzar la zona que multa'; b.disabled = true; return; }
+            const yo = { lat: to.lat, lon: to.lon, name: to.name, d: S.d, tr: S.tr, trm: S.trm, fee: S.fee, nota: S.nota, x: S.x };
+            preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { pre: Q });
+          } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
+        });
         box.querySelector('.navforce').onclick = () => preview(S.final, { force: true }); }
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P, false, force); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => preview(to, { pre: X.better.R, force });

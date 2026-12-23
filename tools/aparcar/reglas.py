@@ -62,6 +62,39 @@ CIUDADES.update({
  'madrid': dict(n='Madrid', r=13000, c=(40.4200, -3.6950), apps=[], src='', aprox=1, z=[], veto='La Voyager no tiene pegatina: en Madrid multan solo por entrar (200 €), así que tampoco puede aparcar en la calle. Déjala fuera.'),
 })
 
+AL = [[LV, 9.5, 14], [LV, 16.5, 20], [S, 9.5, 14]]
+AU = [[LV, 9.5, 20], [S, 9.5, 14]]
+AGO = [['LMXJVS', 9.5, 14]]
+AZ_AL, VE_AL = [[15, .25], [30, .45], [45, .70], [60, .90], [90, 1.65], [120, 2.30]], [[15, .45], [30, .90], [45, 1.40], [60, 1.85]]
+SIN = 'Sin pegatina puede costar un 25 % más: paga lo que diga la máquina.'
+# Alcobendas: calles de la lista oficial «zona ORA Centro y Norte» y de la ampliación verde de 2023 (alcobendas.org); urbanizaciones, ordenanza de 2019 y
+# prensa de febrero de 2024. Precios iguales en 2023, 2025 y agosto de 2026 (lamoraleja.com). La lista antigua no separa azul y verde: aquí va como azul con aviso.
+CIUDADES.update({
+ 'alcobendas': dict(n='Alcobendas', r=5500, c=(40.5400, -3.6400), area='Alcobendas', apps=[], src='Ayuntamiento de Alcobendas, zona-azul.es y prensa local (hasta octubre de 2026)', aprox=1,
+  nota='Se paga en la máquina o con las apps Presto Parking y Blinkay (no me consta Telpark ni EasyPark). En la misma calle puede haber plazas azules y verdes: manda la línea del suelo. En agosto, solo de 9:30 a 14. Los lunes hay mercadillo junto a la Ciudad Deportiva Valdelasfuentes: ese día no aparques allí.',
+  z=[dict(id='azul', n='Zona azul', col='azul', h=AL, ago=AGO, max=120, t=AZ_AL, nota='Si la línea es verde: 1 hora como mucho y 1,85 €. ' + SIN),
+     dict(id='verde', n='Zona verde', col='verde', h=AL, ago=AGO, max=60, t=VE_AL, nota='De residentes: los demás, 1 hora como mucho. ' + SIN),
+     dict(id='azulm', n='Zona azul de La Moraleja y Arroyo de la Vega', col='azul', h=AU, ago=AGO, max=120, t=AZ_AL, nota='No para a mediodía. ' + SIN),
+     dict(id='mixta', n='El Soto, Juncal y Fuente Hito: azul o verde', col='gris', h=AU, ago=AGO, max=60, t=None, nota='No sé el color de cada calle. Verde: 1 hora como mucho, 1,85 €. Azul: 2 horas, 0,90 € la primera')],
+  calles={
+   'verde': 'Álava; Alicante; Almendro; Ángel Baena Gómez; Antonio Machado; Arce; Arsenio Fuster; Ávila; Bachiller Alonso López; Barcelona; Bulevar Salvador Allende; Cáceres; Cádiz; Cañón; Codo; Covachuelas; La Cruz; Daoiz; Dos de Mayo; Duero; Ebro; Fayón; La Flor; Fuentidueña; Gerona; Granada; Las Huertas; Huesca; Ibiza; Isla de Córcega; Islas Azores; Islas Bikini; José Méndez Baena; Julián Baena de Castro; Lacedón; León; León Pérez Bayo; Lérida; Menorca; Mequinenza; Nuestra Señora del Pilar; Olmo; Padilla; Pasaje del Codo; Pascual Hermanos; Paulino Aguado Baena; Picatrés; Plaza de los Abogados de Atocha; Plaza de los Afligidos; Plaza del Aliso; Plaza de la Encina; Plaza del Pino; Plaza del Sauce; Plaza de Francisco Casillas; Plaza de Henry Dunant; Plaza de Ramón Rubial; Plaza de Rosa Chacel; Quevedo; Real Vieja; Salamanca; Sandalio Aguado; Santa Lucía; Sariñena; Segovia; Soria; Tajo; Toledo; Transradio; Travesía del Cañón; Travesía de Huesca; Travesía de San Andrés; Travesía del Hospital; Travesía de la Marquesa Viuda de Aldama; Triana; Turco; Valladolid; Velarde; Vigo; Viñas; Zamora; Zaragoza'.split('; '),
+   'azul': 'Marquesa Viuda de Aldama; Mariano Sebastián Izuel; Avenida de España; Unión; Ramiro Gómez Garibay; San Vicente; San Isidro; Empecinado; Capitán Francisco Sánchez; Tomás Rodríguez Puertas; Antonio Méndez; Concilio; Miraflores; Libertad; Santiago Apóstol; Paseo de la Chopera; Constitución; Pablo Picasso; Orense; Nemesio de Castro; Travesía Pablo Picasso; Primero de Mayo; Príncipe; Manuel Gómez Oria; Gobernador; Manuel Serrano Frutos; Jardín; Marqués de la Valdavia; Guadiana; Sil; Jarama; Miño; Manzanares; Telegrafía; Navarra; Córdoba; Ramón Fernández Guisasola; Melilla; Naranjos; Travesía de Sevilla; Sevilla; Ceuta; Antonio López; Mina; Isabel Rosillo; Fuego; Oviedo; Obispo Eijo de Garay; Travesía Francisco Baena Valdemoro; Francisco Baena Valdemoro; Camilo José Cela'.split('; '),
+   'azulm': ['Plaza de la Moraleja', 'Estafeta', 'Camino del Encinar', 'Avenida de Bruselas', 'Avenida Olímpica'],
+   'mixta': 'Azalea; Salvia; Margarita; Quejigo; Tomillo; Petunia; Nardo; Zarzamora; Iris; Hiedra; Dalia; Kerria; Forsitia; Camino Nuevo; Cuesta del Cerro; Orquídea; Caléndula; Begonia; Jazmín; Espliego; Laurel; Yuca; Camino del Soto; Veredilla; Avenida de la Vega; Avenida de la Ermita; Francisca Delgado; Anabel Segura; Avenida de Rafael Nadal; Teresa Perales; Iker Casillas; Francisco Fernández Ochoa; Avenida de Fernando Alonso; Enrique López García; Felisa Esteban; Barbastro; Caspe; Albarracín; Daroca; Ateca; Sos del Rey Católico'.split('; ')},
+  entre={'Marquesa Viuda de Aldama': [('Avenida de España', 'Libertad')], 'Avenida de España': [('Nuestra Señora del Pilar', 'Barcelona')], 'Miraflores': [('Constitución', 'Jarama')], 'Jarama': [('Constitución', 'Miraflores')],
+         'Constitución': [('Avenida de España', 'Oviedo')], 'Pablo Picasso': [('Orense', 'Constitución')], 'Marqués de la Valdavia': [('Avenida de España', 'Libertad'), ('Camilo José Cela', 'Manuel de Falla')],
+         'Camilo José Cela': [('Marqués de la Valdavia', 'Paseo de la Chopera')], 'Avenida de Bruselas': [('Salvia', 'Nardo')], 'Camino del Encinar': [('Paseo del Conde de los Gaitanes', 'Estafeta')]}),
+ # Sanse: calles de la web municipal y de cronicanorte.es (16/12/2026). La ampliación a Estafeta y otro tramo de Colmenar Viejo está solo en proyecto.
+ 'sanse': dict(n='San Sebastián de los Reyes', r=5500, c=(40.5520, -3.6270), area='San Sebastián de los Reyes', apps=[T], src='Telpark, Ayuntamiento y prensa local (diciembre de 2026)', aprox=1,
+  nota='No hay zona de bajas emisiones. En agosto no se paga. Precios de la app de Telpark: en la máquina sale algo menos. En avenida de España y Colmenar Viejo solo se paga un trozo; la app marca la calle entera. El solar gratuito junto al Hospital Infanta Sofía lleva cerrado desde al menos febrero de 2026: no cuentes con él. El primer domingo de mes hay mercadillo en el Parque de la Marina.',
+  z=[dict(id='azul', n='Zona azul', col='azul', h=AL, ago=[], max=120, t=[[15, .20], [30, .35], [60, .80], [90, 1.25], [120, 1.76]])],
+  calles={'azul': ['Avenida de España', 'Avenida de Colmenar Viejo', 'Real', 'Mayor', 'San Onofre', 'Silvio Abad', 'Ramón Esteban']}),
+ 'pozuelo': dict(n='Pozuelo de Alarcón', r=4500, c=(40.4420, -3.8090), area='Pozuelo de Alarcón', apps=[], src='Ayuntamiento de Pozuelo (23/12/2026)', aprox=1, nota='No tengo la lista de calles: mira la línea del suelo. En agosto, solo de 9:30 a 14. En Somosaguas y Prado de la Vega cambian los horarios.',
+  z=[dict(id='azul', n='Zona azul', col='azul', h=[[LV, 9.5, 14], [LV, 16, 20], [S, 10, 14]], ago=AGO, max=240, t=[[20, .20], [30, .35], [60, .85], [90, 1.35], [120, 1.90], [150, 2.40]]),
+     dict(id='verde', n='Zona verde', col='verde', h=[[LV, 9.5, 14], [LV, 16, 20], [S, 10, 14]], ago=AGO, max=120, t=[[20, .40], [30, .75], [60, 1.70]]),
+     dict(id='roja', n='Zona roja (empresas)', col='rojo', h=[[LV, 9, 18]], ago=[[LV, 9, 14]], max=None, t=[[1440, 2.0]], nota='2 € todo el día')]),
+})
+
 # Parkings con datos del operador (los demás salen de OpenStreetMap). alto en cm; h1 = 1.ª hora, dia = máximo diario
 # app: 'telpark' + mat = entra leyendo la matrícula (Entrada Express)
 PARKINGS = {
@@ -79,5 +112,16 @@ PARKINGS = {
             dict(n='Miradero', p=(39.86115, -4.02064), h1=2.50, dia=24.60),
             dict(n='Corralillo San Miguel', p=(39.85631, -4.01957), dia=25.0, nota='Entrada estrecha')],
  'zamora': [dict(n='Marina Española', p=(41.50733, -5.74046), h1=2.35, dia=19.90, alto=210, app=T, mat=1)],
+ 'alcobendas': [dict(n='Estación de Valdelasfuentes', p=(40.54758, -3.65547), g=1, nota='431 plazas, junto al tren C-4. Es la opción para ir a Madrid'),
+                dict(n='Ciudad Deportiva Valdelasfuentes', p=(40.55068, -3.64966), g=1, no='L', nota='Los lunes no: mercadillo y prohibido aparcar'),
+                dict(n='Ciudad Deportiva Valdelasfuentes (segundo)', p=(40.55234, -3.64979), g=1, no='L', nota='Los lunes no: mercadillo y prohibido aparcar'),
+                dict(n='Anabel Segura 10', p=(40.53451, -3.62781), alto=225, nota='De lunes a viernes, de 7 a 22'),
+                dict(n='Centro de Arte', p=(40.54124, -3.63037))],
+ 'sanse': [dict(n='Plaza del Tejar (municipal)', p=(40.54733, -3.62393), nota='192 plazas de rotación')],
+ 'pozuelo': [dict(n='Antiguo Matadero (estación)', p=(40.44814, -3.80071), h1=1.56, dia=17.0, nota='Abre de 6 a 24. Gratis si lo dejas entre 5 y 15 horas y usas la tarjeta de transporte')],
 }
+# Aparcamientos que el mapa da por buenos y no lo son (o ya están arriba): [lat, lon, metros]
+VETADOS = [(40.55999, -3.60968, 120),   # solar junto al Hospital Infanta Sofía: cerrado (soydemadrid.com 27/2/2026, madridnorte24horas.com 5/3/2026)
+           (40.5480, -3.6553, 140),   # los trozos del de la estación de Valdelasfuentes
+           (40.54057, -3.65725, 90)]   # Multiparking Alcobendas: sin datos de que sea público
 FUERA = r'(?i)mercadona|gadis|simply|leclerc|dia market|corte ingl|hospital|cl[ií]nico|alimerka|vallsur|delibes|sercotel|nissan|pesados|restaurante|hiper|cementerio|tanatorio|univers|ucav|lidl|aldi|carrefour|alcampo|colegio|ceip|instituto|autocar|cami[oó]n|personal|residentes'

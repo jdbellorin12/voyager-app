@@ -954,3 +954,7 @@ h2.fold-h { margin-top: 8px; }
 #azCard .azcb { display: flex; gap: 8px; margin-top: 8px; } #azCard .azcb button { flex: 1; min-height: 46px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 600; background: #3a4250; color: #fff; } #azCard .azcb button[data-k="ok"] { background: #1f8f5f; }
 #azCard:not([hidden]) ~ #recuerda { display: none; }
 @media (orientation: landscape) and (max-height: 559px) { #azSheet { flex-direction: row; } #azMap { flex: 1 1 50%; } #azSheet .appanel { flex: 1 1 50%; padding-top: 60px; } #azCard { top: 8px; } }
+.navalts { display: grid; gap: 8px; margin: 10px 0; } .navalts > small { opacity: .75; font-size: 14px; }
+.navalt { display: grid; gap: 2px; width: 100%; min-height: 56px; padding: 10px 14px; border: 0; border-radius: 14px; background: rgba(255,255,255,.1); color: inherit; text-align: left; font-family: inherit; } .navalt b { font-size: 16px; } .navalt span { font-size: 14px; opacity: .8; font-weight: 400; } .navalt:disabled { opacity: .5; }
+.aztren { width: 100%; min-height: 50px; margin: 10px 0 4px; }
+.navstop span b { font-size: inherit; } .navstop span small { display: block; margin-top: 6px; line-height: 1.4; }

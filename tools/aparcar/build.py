@@ -5,7 +5,7 @@ Uso: python3 tools/aparcar/build.py [carpeta de descargas]     Lo ya bajado se r
 Las calles que no aparecen en OpenStreetMap se avisan por pantalla: nunca se inventan.
 """
 import json, math, os, re, sys, time, unicodedata, urllib.parse, urllib.request
-from reglas import CIUDADES, PARKINGS, FUERA
+from reglas import CIUDADES, PARKINGS, FUERA, VETADOS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '.cache')
@@ -25,6 +25,8 @@ def fetch(k, c):
     la, lo = c['c']
     d = .022
     q = f'[out:json][timeout:50][bbox:{la - d},{lo - d * 1.5},{la + d},{lo + d * 1.5}];(nwr[amenity=parking];way[highway][name];);out tags geom;'
+    if 'area' in c:   # solo dentro del municipio: el de al lado repite nombres de calles
+        q = f'[out:json][timeout:50];area[name="{c["area"]}"][admin_level=8]->.a;(nwr(area.a)[amenity=parking];way(area.a)[highway][name];);out tags geom;'
     for _ in range(12):
         try:
             r = urllib.request.Request(API, urllib.parse.urlencode({'data': q}).encode(), {'User-Agent': 'Mozilla/5.0'})
@@ -82,6 +84,20 @@ def center(e):
     return (b['minlat'] + b['maxlat']) / 2, (b['minlon'] + b['maxlon']) / 2, dist((b['minlat'], b['minlon']), (b['maxlat'], b['maxlon']))
 
 
+def cruce(a, b):
+    """Dónde se tocan dos calles: el punto de `a` más cercano a `b` (None si no se acercan a 60 m)."""
+    d, p = min(((dist(p, q), p) for u in a for p in fino(geom(u)) for v in b for q in geom(v)), default=(1e9, None))
+    return p if d < 60 else None
+
+
+def fino(p, paso=8):
+    out = p[:1]
+    for a, b in zip(p, p[1:]):
+        n = max(1, int(dist(a, b) // paso))
+        out += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(1, n + 1)]
+    return out
+
+
 def streets(k, c, els):
     idx = {z['id']: i for i, z in enumerate(c['z'])}
     ways = {}
@@ -95,6 +111,17 @@ def streets(k, c, els):
             ws = ways.get(norm(c.get('otras', {}).get(n, n)))
             if not ws:
                 print(f'  {k}: no está «{n}»')
+                continue
+            if n in c.get('entre', {}):   # solo el trozo entre dos calles
+                for a, b in c['entre'][n]:
+                    p, q = (cruce(ws, ways.get(norm(x), [])) for x in (a, b))
+                    if not p or not q:
+                        print(f'  {k}: «{n}» no cruza con {a if not p else b}')
+                        continue
+                    m = .00012
+                    caja = [min(p[0], q[0]) - m, min(p[1], q[1]) - m, max(p[0], q[0]) + m, max(p[1], q[1]) + m]
+                    for w in ws:
+                        out += [[idx[z], w['tags']['name'], rnd(simple(g))] for g in clip(fino(geom(w)), caja)]
                 continue
             box = c.get('tramos', {}).get(f'{z}:{n}') or c.get('tramos', {}).get(n)
             for w in ws:
@@ -125,7 +152,7 @@ def streets(k, c, els):
     return out
 
 
-def parkings(k, c, els):
+def parkings(k, c, els, calles):
     bolsas = [(la, lo) for l in (c.get('bolsas') or {}).values() for _, la, lo in l]
     roads = [(t, geom(e)) for e in els if (t := e['tags'].get('name')) and e['tags'].get('highway')]
     mine = [dict(p) for p in PARKINGS.get(k, [])]
@@ -139,6 +166,8 @@ def parkings(k, c, els):
         cap = int(re.match(r'\d*', t.get('capacity', '')).group() or 0)
         if any(dist((la, lo), q['p']) < 90 for q in mine) or any(dist((la, lo), b) < 60 for b in bolsas):
             continue
+        if any(dist((la, lo), v[:2]) < v[2] for v in VETADOS):
+            continue
         h = re.match(r'\d+(\.\d+)?', t.get('maxheight', ''))
         if t.get('fee') == 'yes' and kind in ('underground', 'multi-storey', 'surface') and not t.get('charge', '').startswith('0.60'):
             if not name and not t.get('charge'):
@@ -151,7 +180,9 @@ def parkings(k, c, els):
                 q['alto'] = round(float(h.group()) * 100)
             mine.append(q)
         elif t.get('fee') == 'no' and kind in ('surface', 'street_side') and (cap >= 30 or size >= 60 or t.get('park_ride') == 'yes'):
-            free.append((-(size + cap), dict(n=name, p=(la, lo), g=1)))
+            if 'area' in c and any(dist((la, lo), q) < 60 for x in calles for q in fino(x[2])):   # pegado a una calle de pago: el mapa puede estar viejo
+                continue
+            free.append((-(size + cap), dict(n=name, p=(la, lo), g=1, m=1)))
     keep = []
     for _, q in sorted(free, key=lambda x: x[0]):
         if all(dist(q['p'], r['p']) > 120 for r in keep) and len(keep) < 40:
@@ -170,7 +201,7 @@ def main():
         els = fetch(k, c) if k in PARKINGS else []
         o = {a: c[a] for a in ('n', 'r', 'c', 'apps', 'src', 'nota', 'z', 'veto', 'aprox') if a in c}
         o['s'] = streets(k, c, els)
-        o['p'] = parkings(k, c, els)
+        o['p'] = parkings(k, c, els, o['s'])
         out[k] = o
         print(k, len(o['s']), 'tramos,', len(o['p']), 'parkings')
     js = ('// Zonas de aparcamiento y parkings, generado por tools/aparcar/build.py (calles y parkings: © OpenStreetMap, ODbL). No editar a mano.\n'
