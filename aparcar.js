@@ -79,10 +79,10 @@
   // Hay días que no se puede (mercadillo): si la estancia toca uno, ese sitio no se propone
   const cerrado = (p, t, m) => !!p.no && [t, t + m * MIN].some(x => p.no.includes(DAYS[new Date(x).getDay()]));
   // Mercadillos, cabalgatas, carreras…: los que tocan este sitio entre t y t + m minutos, con su hora de empezar y acabar
-  function avisos(lat, lon, t = NOW(), m = 60, acc = 0) {
-    const out = [], M = 24 + Math.min(12, Math.max(0, acc - 10));
+  function avisos(lat, lon, t = NOW(), m = 60, acc = 0, cerca = 24) {
+    const out = [], M = cerca + Math.min(12, Math.max(0, acc - 10));
     for (const { c } of ciudades(lat, lon)) for (const a of c.x || []) {
-      if (!(a.c ? dist(lat, lon, a.c[0], a.c[1]) <= a.c[2] + M - 24 : a.l.some(l => aLinea(lat, lon, l).d <= M))) continue;
+      if (!(a.c ? dist(lat, lon, a.c[0], a.c[1]) <= a.c[2] + M - cerca : a.l.some(l => aLinea(lat, lon, l).d <= M))) continue;
       const d0 = new Date(t); d0.setHours(0, 0, 0, 0);
       for (let i = 0; i <= Math.ceil(m / 1440) + 1; i++) {
         const d = new Date(d0); d.setDate(d.getDate() + i); const f = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -92,6 +92,28 @@
       }
     }
     return out.sort((x, y) => x.ini - y.ini);
+  }
+  // Escaleras mecánicas, rampas y ascensores que suben hasta cerca de un sitio (escaleras.js): conviene aparcar abajo.
+  // En las que tienen horario publicado solo valen si están abiertas. Devuelve lo que falta para que cierren en `cierra`.
+  const TIPO = { e: 'escaleras mecánicas', r: 'rampas mecánicas', a: 'ascensor' };
+  function escaleras(lat, lon, t = NOW()) {
+    const out = [];
+    for (const [a, b, c, d, dz, k, n, H] of window.VOY_ESCALERAS || []) {
+      const dt = dist(lat, lon, c, d), db = dist(lat, lon, a, b); if (dt > 700 || db < 60 || db <= dt) continue;
+      let cierra = null;
+      if (H) {
+        for (const x of [t - 864e5, t]) { const m = new Date(x), l = DAYS[m.getDay()], dia = festivo(m, '') ? 'D' : l; m.setHours(0, 0, 0, 0); for (const [ds, i, f] of H) if (ds.includes(dia) && t >= m.getTime() + i * 36e5 && t < m.getTime() + f * 36e5) cierra = m.getTime() + f * 36e5; }
+        if (!cierra || cierra - t < 45 * MIN) continue;
+      }
+      const s = /^(escaleras|rampas?) mec|^ascensor|^funicular/i.test(n) ? n[0].toLowerCase() + n.slice(1) : TIPO[k] + (n && !/^\d/.test(n) ? ` (${n})` : '');
+      out.push({ b: { lat: a, lon: b }, t: { lat: c, lon: d }, dz, l: dist(a, b, c, d), n: (/^(ascensor|funicular)/.test(s) ? 'el ' : 'las ') + s.replace(/^rampa /, 'rampas ').replace(/^rampas mecánica$/, 'rampas mecánicas'), cierra });
+    }
+    return out.sort((x, y) => dist(lat, lon, x.t.lat, x.t.lon) - dist(lat, lon, y.t.lat, y.t.lon));
+  }
+  // Las que ahorran cuesta entre donde has aparcado y tu destino
+  function porEscaleras(g, c, t) {
+    const d = dist(g.lat, g.lon, c.lat, c.lon);
+    return escaleras(c.lat, c.lon, t).map(e => ({ ...e, a: dist(g.lat, g.lon, e.b.lat, e.b.lon), total: dist(g.lat, g.lon, e.b.lat, e.b.lon) + e.l + dist(e.t.lat, e.t.lon, c.lat, c.lon) })).filter(e => dist(g.lat, g.lon, e.b.lat, e.b.lon) < dist(g.lat, g.lon, e.t.lat, e.t.lon) && e.total < d * 1.5 + 100).sort((a, b) => a.total - b.total)[0] || null;
   }
   const avisoTxt = v => `${v.a.n}. ${v.ya ? `Aquí no se puede aparcar hasta ${cuando(v.fin, NOW())}` : `Quita el coche antes de ${cuando(v.ini, NOW()).replace(/^mañana a las 0:00$/, 'mañana, esta medianoche')}`}. ${v.a.nota || ''}`;
   // Opciones cerca de un sitio para quedarse m minutos. Orden: dinero más lo que andas (100 m de más = 10 céntimos).
@@ -175,6 +197,10 @@
         X.marker(p.p, { icon: X.divIcon({ className: 'azpin', iconSize: [40, 40], iconAnchor: [20, 20], html: `<span style="background:${mal ? '#777' : color(o)}">P</span>` }) }).on('click', e => { X.DomEvent.stop(e); elige({ ...o, d: dist(S.at.lat, S.at.lon, o.lat, o.lon), desde: p.h1, eur: p.g ? 0 : S.m <= 60 && p.h1 != null ? p.h1 : null }); }).addTo(capa);
       }
     }
+    for (const [a, b, c, d, , k] of window.VOY_ESCALERAS || []) if (dist(S.at.lat, S.at.lon, a, b) < 2500) {
+      X.polyline([[a, b], [c, d]], { color: '#0f8b8d', weight: 5, dashArray: '2 7', interactive: false }).addTo(capa);
+      X.marker([a, b], { interactive: false, icon: X.divIcon({ className: 'azpin', iconSize: [40, 40], iconAnchor: [20, 20], html: `<span style="background:#0f8b8d">↑</span>` }) }).addTo(capa);
+    }
     X.circleMarker([S.at.lat, S.at.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d81e1e', fillOpacity: 1, interactive: false }).addTo(capa);
     if (S.sel) X.circleMarker([S.sel.lat, S.sel.lon], { radius: 20, color: '#ffcf40', weight: 4, fill: false, interactive: false }).addTo(capa);
     if (encuadra) { const pts = [[S.at.lat, S.at.lon], ...L.slice(0, 4).map(o => [o.lat, o.lon])]; if (pts.length > 1) map.fitBounds(pts, { padding: [36, 60], maxZoom: 17, animate: false }); else map.setView(pts[0], 16, { animate: false }); }
@@ -188,6 +214,8 @@
     const w = `a ${fmtD(o.d)}`; if (o.tipo === 'zona') return `${esc(o.calle || 'junto a la acera')} · ${w}${o.eur && o.fin && o.z.max ? ` · máximo ${dur(o.z.max)}` : o.z.max ? '' : ' · sin límite'}`;
     const p = o.p; return w + (p.dia ? ` · máximo ${eur(p.dia)} al día` : '') + alto(p) + (p.mat ? ' · <b class="azok">entras con la matrícula (Telpark)</b>' : p.app === 'telpark' ? ' · Telpark' : '') + (p.nota ? ` · ${esc(p.nota)}` : '') + (p.tierra === 1 ? ' · <b>descampado de tierra</b>' : '') + (p.m ? ` · gratis según el mapa: mira la señal${p.tierra === 2 ? '. No sé si es de tierra' : ''}` : '') + (p.osm ? ' · precio de OpenStreetMap' : '');
   }
+  // «Aparca abajo y sube»: la fila de las escaleras mecánicas o el ascensor más cercano
+  const escHtml = t => { const e = S.at && escaleras(S.at.lat, S.at.lon, t)[0]; S.esc = e || null; return e ? `<div class="azrow"><button type="button" class="azsel" data-esc="1"><i class="azp" style="background:#0f8b8d">↑</i><span><b>Aparcar abajo y subir por ${esc(e.n)}</b><small>Empieza a ${fmtD(dist(S.at.lat, S.at.lon, e.b.lat, e.b.lon))} · salva unos ${e.dz} m de cuesta${e.cierra ? ` · hasta las ${hora(e.cierra)}` : ''}</small></span><em></em></button><button type="button" class="azir" data-esc="1">Ir</button></div>` : ''; };
   const fila = (o, i) => `<div class="azrow${S.sel && S.sel.lat === o.lat && S.sel.lon === o.lon ? ' sel' : ''}"><button type="button" class="azsel" data-i="${i}">${o.tipo === 'zona' ? dot(o.z.col) : `<i class="azp" style="background:${color(o)}">P</i>`}<span><b>${esc(o.n)}</b><small>${detalle(o)}${o.zbe ? ` · <b class="azmal">dentro de la ZBE de ${esc(o.zbe)}: sin pegatina te pueden multar</b>` : ''}</small></span><em>${precioTxt(o)}</em></button><button type="button" class="azir" data-ir="${i}">Ir</button></div>`;
   // Los días que no se puede aparcar en algún sitio de aquí, los próximos primero
   function diasHtml() {
@@ -210,7 +238,7 @@
       + (!C ? '<p class="hint">Aquí no tengo zonas guardadas. Las tengo en ' + Object.values(DT.c).filter(x => x.z.length).map(x => x.n).join(', ') + '.</p>'
         : c.veto ? `<p class="azveto">${esc(c.veto)}</p>` + trenHtml()
         : `<div class="azm" role="group" aria-label="Cuánto tiempo">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [240, '4 h'], [480, '8 h']].map(([m, x]) => `<button type="button" data-m="${m}" class="${m === S.m ? 'a' : ''}">${x}</button>`).join('')}</div>`
-          + (lista.length ? lista.slice(0, S.n).map(fila).join('') + (lista.length > S.n ? '<button type="button" class="azmas">Ver más</button>' : '') : '<p class="hint">No tengo nada a menos de 900 m. Toca otro punto del mapa.</p>')
+          + escHtml(t) + (lista.length ? lista.slice(0, S.n).map(fila).join('') + (lista.length > S.n ? '<button type="button" class="azmas">Ver más</button>' : '') : '<p class="hint">No tengo nada a menos de 900 m. Toca otro punto del mapa.</p>')
           + `<div class="azzs"><h4>Zonas de ${esc(c.n)}, si aparcas ${t > NOW() + 5 * MIN ? 'a las ' + hora(t) : 'ahora'}</h4>${zs.map(z => `<div class="azz">${dot(z.col)}<span><b>${esc(z.n)}</b><small class="azya">${esc(ahora(z, C.k, t))}</small><small>${horario(z)}</small>${z.t ? `<small>${tarifa(z)}</small>` : ''}${z.nota ? `<small>${esc(z.nota)}</small>` : ''}</span></div>`).join('')}</div>`
           + diasHtml() + appsHtml(c) + `<p class="hint azsrc">${esc(c.nota || '')} Domingos y festivos no se paga, salvo que ponga otra cosa. Si la señal de la calle dice algo distinto, manda la señal. Datos: ${esc(c.src)}.</p>`);
     dibuja(lista, encuadra);
@@ -220,6 +248,7 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.m) { S.m = +b.dataset.m; S.sel = null; pinta(false); }
     else if (b.classList.contains('azmas')) { S.n += 10; pinta(false); }
+    else if (b.dataset.esc) { const e = S.esc; if (!e) return; if (b.classList.contains('azir')) ir({ name: 'Zona de ' + e.n, lat: e.b.lat, lon: e.b.lon, busca: 1, sitio: 1 }); else if (map) map.panTo([e.b.lat, e.b.lon]); }
     else if (b.dataset.i != null) { const o = lista[+b.dataset.i]; S.sel = o; pinta(false); if (map) map.panTo([o.lat, o.lon]); }
     else if (b.classList.contains('aztren')) ir({ name: S.at.n && S.at.n !== 'ti' ? S.at.n : 'Madrid', lat: S.at.lat, lon: S.at.lon, saved: true });
     else if (b.dataset.tr != null) { const p = tren()[+b.dataset.tr]; ir({ name: p[2], lat: p[0], lon: p[1], saved: true }); }
@@ -270,5 +299,5 @@
     return { col: COL[Z.z.col], n: Z.z.n, txt: ahora(Z.z, Z.k, t), html: `<div class="navpk azres">${dot(Z.z.col)}<span><b>${esc(Z.z.n)}</b> · ${esc(ahora(Z.z, Z.k, t))}</span></div>` + v };
   }
   const cerca = (lat, lon, t, n = 3) => opciones(lat, lon, t, 60).filter(o => !o.zbe).slice(0, n).map(o => ({ lat: o.lat, lon: o.lon, d: o.d, name: o.tipo === 'zona' ? `${o.n} (${o.calle || 'calle'})` : o.n, fee: o.eur != null ? (o.eur ? eur(o.eur) + ' la hora' : 'gratis') : o.desde != null ? eur(o.desde) + ' la 1.ª hora' : 'de pago' }));
-  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
+  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, escaleras, porEscaleras, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
 })();

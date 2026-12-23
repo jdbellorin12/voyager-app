@@ -410,23 +410,24 @@
   const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
   async function rutaVuelta(g, z, visto, c) {
     const V = await VT().vuelta(g, z, visto, N.zbeOk); let P = V.P; if (!P.length) return null;
-    const skip = [];
-    for (let k = 0; k < 5; k++) {
+    const skip = []; let forz = null;   // forz: la calle que obligaba a pasar por donde no se puede
+    for (let k = 0; k < 8; k++) {
       const via = P.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' })), fin = P[P.length - 1];
       let R; try { R = await routeFrom(g, fin, false, skip, via); } catch (e) {   // «ruta 400»: por ahí no hay paso (se prueba con menos calles); otra cosa: sin conexión
-        if (!/ruta 4/.test(e.message)) throw e; if (P.length < 2) return null; P = P.filter((_, i) => i % 2 === 0); continue;
+        if (!/ruta 4/.test(e.message)) throw e; if (P.length < 2) return null; if (P.includes(forz)) { P = P.filter(q => q !== forz); skip.length = 0; } else P = P.filter((_, i) => i % 2 === 0); continue;
       }
       // ni ZBE que multe ni calles cortadas: fuera las calles que obligan a pasar por ahí
       // en un centro lleno de direcciones únicas, a veces al revés sale mucho más corto
       if (!k && R.total > 3300 && P.length > 3) { const Q = [...P].reverse(); try { const S = await routeFrom(g, Q[Q.length - 1], false, skip, Q.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' }))); if (S.total < R.total) { R = S; P = Q; } } catch {} }
-      const np = noPasa(R); if (np && k < 3) { skip.push(np.p); if (k === 2) P = P.filter(p => distM(p.lat, p.lon, np.p.lat, np.p.lon) > 120); if (P.length) continue; return null; }
-      const mal = np ? { at: np.at } : [...(N.zbeOk ? [] : zbites(R).filter(h => !ZB().inside(h.z, g.lat, g.lon))), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
+      const np = noPasa(R); if (np) forz = P[P.map(p => (locate(R, p, null) || {}).along ?? 1e9).findIndex(x => x > np.at)] || P[P.length - 1];
+      if (np) { if (!skip.length) skip.push(np.p); else P = P.filter(p => p !== forz); if (P.length) continue; return null; }
+      const mal = [...(N.zbeOk ? [] : zbites(R).filter(h => !ZB().inside(h.z, g.lat, g.lon))), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
       if (mal) { const d = P.map(p => (locate(R, p, null) || {}).along ?? 1e9), j = d.findIndex(x => x > mal.at); P = P.filter((_, i) => i !== (j < 0 ? P.length - 1 : j)); if (!P.length) return null; continue; }
       // una calle que obliga a un rodeo grande no compensa: se quita y se vuelve a pedir
       const al = [0, ...P.map(p => (locate(R, p, null) || {}).along || 0)]; let peor = -1, ex = R.total > 3000 ? 250 : 500;
       for (let i = 1; i < al.length; i++) { const q = i > 1 ? P[i - 2] : g, e = al[i] - al[i - 1] - 1.6 * distM(q.lat, q.lon, P[i - 1].lat, P[i - 1].lon); if (e > ex && !P[i - 1].lote && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { ex = e; peor = i - 1; } }
       if (peor < 0 && R.total > 3300 && P.length > 3) { let m = 0; for (let i = 1; i < al.length; i++) if (!P[i - 1].lote && al[i] - al[i - 1] > m && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { m = al[i] - al[i - 1]; peor = i - 1; } }
-      if (peor >= 0 && k < 4 && P.length > 3) { P = P.filter((_, i) => i !== peor); continue; }
+      if (peor >= 0 && k < 7 && P.length > 3) { P = P.filter((_, i) => i !== peor); continue; }
       R.busca = VT().pasa(R, V.T); return R;
     }
     return null;
@@ -436,7 +437,7 @@
     const A = window.VoyagerAparcar; if (!A) return null; const np = A.ciudades(...R.pts[0]).flatMap(x => x.c.np || []);
     const s = R.steps.find(x => x.dist > 15 && x.at > 60 && np.includes(x.name)), en = d => { let i = R.cum.findIndex(x => x >= d); if (i < 1) i = R.pts.length - 1; const u = (d - R.cum[i - 1]) / (R.cum[i] - R.cum[i - 1] || 1), a = R.pts[i - 1], b = R.pts[i]; return { at: d, p: { lat: +(a[0] + u * (b[0] - a[0])).toFixed(6), lon: +(a[1] + u * (b[1] - a[1])).toFixed(6) } }; };
     if (s) return en(s.at + s.dist / 2);
-    for (let d = 200; d < R.total; d += 40) { const q = en(d); if (A.avisos(q.p.lat, q.p.lon, NOW(), 30).length) return q; }   // los primeros metros no cuentan: ya estás ahí
+    let antes = null; for (let d = 200; d < R.total; d += 30) { const q = en(d), si = A.avisos(q.p.lat, q.p.lon, NOW(), 30, 0, 10).length; if (si && antes) return q; antes = si ? q : null; }   // los primeros metros no cuentan: ya estás ahí. Pasar por la esquina no es entrar
     return null;
   }
   // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
@@ -444,9 +445,10 @@
     const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, N.zbeOk).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
     N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: {} } };
     N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = (hecho && hecho.R) || null; N.pre = null; guarda(); stat('buscar'); limpiaP();
-    N.note = { t: NOW(), txt: `Esta es la puerta. Si no hay sitio, sigue: vamos por ${N.to.vueltas.Z[0].solo ? 'las ' + N.to.vueltas.Z[0].n + ' de alrededor' : N.to.vueltas.Z[0].n}`, ok: true };
+    N.note = { t: NOW(), txt: `Esta es la puerta. Si no hay sitio, sigue: ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
+  const zonaTxt = z => z.esc ? `vamos cerca de ${z.esc}, y luego subes por ahí` : z.solo ? `vamos por las ${z.n} de alrededor${z.libre ? '. Las azules y verdes ahora no se pagan' : ''}` : `vamos a la ${z.n}`;
   async function otraVuelta(g, cambia, mismo) {
     const B = N.to && N.to.vueltas; if (!B || N.busy) return;
     N.busy = true; N.lastTry = NOW(); paint(); const de = N.to;
@@ -463,7 +465,7 @@
         let R = null; try { R = await rutaVuelta(g, z, B.visto, B.c); } catch (e) { if (N.to !== de) return; throw e; }
         if (N.to !== de) return; if (!R) { cambia = true; continue; }
         if (!mismo || !B.n) B.n++; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
-        if (B.i && B.n === 1) N.note = { t: NOW(), txt: z.solo ? `Sin suerte. Ahora, ${z.n} cerca de tu destino` : `Sin suerte. Vamos a otra: ${z.n}, a ${fmtD(z.d)} de tu destino`, ok: true };
+        if (B.i && B.n === 1) N.note = { t: NOW(), txt: z.esc ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.solo ? `Sin suerte. Ahora, ${z.n} cerca de tu destino` : `Sin suerte. Vamos a otra: ${z.n}, a ${fmtD(z.d)} de tu destino`, ok: true };
         try { window.VoyagerTurn.corridor(R.pts); } catch {} guarda(); limpiaP(); return;
       }
     } catch { N.err = 'Sin conexión para preparar la vuelta. Lo vuelvo a intentar…'; N.msg = N.R ? 'Sin conexión: sigue buscando por aquí' : ''; }
@@ -483,9 +485,10 @@
     const B = N.to && N.to.vueltas, c = B ? B.c : N.to && N.to.de; if (!c) return; const min = B ? (NOW() - B.t0) / 60000 : 0;
     if (!auto) try { window.VoyagerExtras.aparca(); } catch {}
     const g = gpsNow() || ((D() || {}).car || {}).parked; stat('sitio'); stop(); if (!g) return;
-    const d = distM(g.lat, g.lon, c.lat, c.lon) * 1.25, f = c.final || c;
+    const f = c.final || c, A = window.VoyagerAparcar, E = !c.final && A ? A.porEscaleras(g, c) : null, d = E ? E.total * 1.1 : distM(g.lat, g.lon, c.lat, c.lon) * 1.25;
     sheet.hidden = false;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Aparcada</h3><p class="navsum">${min >= 1 ? `Has tardado ${hm(min)} en encontrar sitio. ` : ''}${esc(String(f.name || 'Tu destino').split(',')[0])} está a ${fmtD(c.final ? distM(g.lat, g.lon, f.lat, f.lon) : d)}.</p>
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Aparcada</h3><p class="navsum">${min >= 1 ? `Has tardado ${hm(min)} en encontrar sitio. ` : ''}${esc(String(f.name || 'Tu destino').split(',')[0])} está a ${fmtD(c.final ? distM(g.lat, g.lon, f.lat, f.lon) : d)}.${E ? ` Sube por ${esc(E.n)}: la subida empieza a ${fmtD(E.a)}${E.cierra ? ` y cierra a las ${new Date(E.cierra).toLocaleTimeString('es-ES', { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}</p>
+      ${E ? `<a class="navgoon" href="${appleMaps(g, E.b, 'w')}" target="_blank" rel="noopener">Andando hasta la subida</a>` : ''}
       <a class="navgoon" href="${appleMaps(g, f, c.final && distM(g.lat, g.lon, f.lat, f.lon) > 2500 ? 'r' : 'w')}" target="_blank" rel="noopener">${c.final && distM(g.lat, g.lon, f.lat, f.lon) > 2500 ? 'Seguir en transporte público' : 'Seguir andando'}</a>
       <button class="navgoon" data-k="ok">Cerrar</button></div>`;
     sheet.querySelector('.dsheet-x').onclick = sheet.querySelector('[data-k=ok]').onclick = () => { sheet.hidden = true; };

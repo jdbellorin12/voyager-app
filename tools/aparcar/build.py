@@ -5,6 +5,7 @@ Uso: python3 tools/aparcar/build.py [carpeta de descargas]     Lo ya bajado se r
 Las calles que no aparecen en OpenStreetMap se avisan por pantalla: nunca se inventan.
 """
 import json, math, os, re, sys, time, unicodedata, urllib.parse, urllib.request
+from alturas import alturas
 from reglas import AVISOS, CASCO, CIUDADES, PARKINGS, PROHIBIDAS, FUERA, VETADOS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -242,7 +243,10 @@ def buscables(els, c, k, pago):
         if casco and any(casco[0] < a < casco[2] and casco[1] < b < casco[3] for a, b in g) and t['name'] not in pago:
             continue   # dentro del casco antiguo hay calles con cámaras: solo las que tienen zona de pago
         p = [(round(a * 1e5), round(b * 1e5)) for a, b in simple(g, 4)]   # el primer punto y luego diferencias
-        out.append([w, t['name'], [*p[0], *(v for a, b in zip(p, p[1:]) for v in (b[0] - a[0], b[1] - a[1]))]])
+        out.append([w, t['name'], [*p[0], *(v for a, b in zip(p, p[1:]) for v in (b[0] - a[0], b[1] - a[1]))], [g[0], g[-1]]])
+    H = alturas([p for x in out for p in x[3]])   # la altura de cada punta: aparcar 20 m más abajo cansa más que andar 100 de más
+    for i, x in enumerate(out):
+        x[3] = [round(v) for v in H[2 * i:2 * i + 2]]
     return out
 
 
