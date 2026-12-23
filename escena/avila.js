@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeG, bend } from './comun.js?v=100';
 import { materiales } from './escenarios.js?v=100';
 import { SENAL, tex } from './cosas.js?v=100';
-import { CASAS, SIERPE, TEJADO, casa } from './fachadas.js?v=100';
+import { CASAS, SIERPE, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=100';
 import { muebles, suelos } from './muebles.js?v=100';
 import { HORNOS, XH, iglesia, casitas } from './hornos.js?v=100';
 import { HORNOS2, XJ, HG2, SENAL2 } from './hornos2.js?v=100';
@@ -22,13 +22,14 @@ const CENTRO = [[210, 40], [330, 90], [390, 250], [250, -140], [380, -290], [500
 const V = [2.6, 1.0];   // media Voyager
 
 export class Barrio {
-  constructor(ciudad, baja) { this.c = ciudad; this.baja = baja; this.G = null; this.L = []; this.quitados = []; }
+  constructor(ciudad, baja) { this.c = ciudad; this.baja = baja; this.G = null; this.L = []; this.quitados = []; this.nf = 0; ciudad.r.domElement.addEventListener('webglcontextrestored', repinta); }
   // cada fotograma: pide los datos al acercarse, levanta un poco y esconde lo que queda lejos
   paso(x, y, repasa) {
     if (this.mal) return; const d = Math.min(...CENTRO.map(p => Math.hypot(p[0] - x, p[1] - y)));
     if (!this.pide && d < CERCA && !(this.espera > Date.now())) this.pide = this.trae().catch(e => { console.log('barrio', e.message); this.pide = null; this.espera = Date.now() + 15000; });
     if (this.obra) try { const t = performance.now(); do { if (this.obra.next().done) { this.obra = null; this.repasa = true; } } while (this.obra && performance.now() - t < 5); } catch (e) { console.error('barrio', e); this.obra = null; this.mal = true; }
     if (!this.G) return; if (this.G.parent !== this.c.mundoG) { this.c.mundoG.add(this.G); this.repasa = true; } this.G.visible = d < CERCA;
+    if (this.puestas && this.nf++ % 2 === 0) cercanas(this.c.r, x, -y, false, { lejos: this.corto ? 150 : 450, fuera: 1500, nitida: 0 });   // cada fachada se pinta una sola vez, al acercarse y a media resolución, y su lienzo se suelta
     if (repasa || this.repasa) { this.repasa = false; for (const m of this.G.children) { const s = m.userData.z || (m.userData.z = this.caja(m)); m.visible = Math.hypot(s.x - x, -s.z - y) < (m.isInstancedMesh && !m.material.map ? MENUDO : VISTA) * (this.corto ? .4 : 1) + s.r; } this.despeja(x, y, this.c.ruta.pos()[2]); }
   }
   caja(m) { const s = m.isInstancedMesh ? m.boundingSphere : new THREE.Box3().setFromObject(m).getBoundingSphere(new THREE.Sphere()); return { x: s.center.x, z: s.center.z, r: s.radius }; }
@@ -60,7 +61,7 @@ export class Barrio {
     { const q = TEJADO.p.map(XT), z = alt(...q[0]) + TEJADO.h, m = q.reduce((s, p) => [s[0] + p[0] / 4, s[1] + p[1] / 4], [0, 0]), v = [], pt = (p, k, h) => [m[0] + (p[0] - m[0]) * k, z + h, -(m[1] + (p[1] - m[1]) * k)]; for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4], a = pt(A, 1.07, 0), b = pt(B, 1.07, 0), c = pt(B, .42, 3.4), d = pt(A, .42, 3.4), e = pt(A, .42, 3.4); v.push(...a, ...b, ...c, ...a, ...c, ...d, ...d, ...c, m[0], z + 3.4, -m[1], ...b, ...a, m[0], z, -m[1]); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals(); const M = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xb0603f, roughness: .9, envMapIntensity: .4, side: THREE.DoubleSide })); M.castShadow = true; casas.push(M); }
     for (const [a, b] of [[[145, -16], [164, -16]], [[164, -18], [184, -18]], [[145, -16], [145, -29]], [[195, -23.5], [218, -23.5]], [[218, -23.5], [218, -46]]]) this.L.push([XJ(a), XJ(b)]);
     for (const [a, b] of [[[230, 15.2], [242, 15.2]], [[230, 15.2], [230, 39.7]], [[242, 15.2], [242, 39.7]]]) this.L.push([XH(a), XH(b)]);
-    yield* this.junta(casas); yield;
+    situa(); this.puestas = true; yield* this.junta(casas); yield;
     const c = this.c, G = yield* muebles(this.K, alt, k => { const m = c['p_' + k] || (c['p_' + k] = materiales().cartel(tex(k, SENAL[k]))); m.alphaTest = .5; return m; }); G.updateMatrixWorld(true); yield;
     this.coches = [...this.K.coches, ...(this.K.policia || [])]; for (const m of [...G.children]) { this.G.add(m); yield; }
   }
