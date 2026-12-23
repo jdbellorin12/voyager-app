@@ -1568,12 +1568,18 @@
     return await r.text();
   }
   // v57: otros archivos del repositorio privado (p. ej. viajes_antiguos.json con los viajes largos de antes de la app)
-  window.VoyagerPriv = { on: syncOn, file: async name => {
+  window.VoyagerPriv = { on: syncOn, file: async (name, ref) => {
     if (!syncOn() || !navigator.onLine) return null;
-    const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${encodeURIComponent(name)}?t=${Date.now()}`, { headers: ghHeaders(), cache: 'no-store' });
+    const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${encodeURIComponent(name)}?t=${Date.now()}${ref ? '&ref=' + ref : ''}`, { headers: ghHeaders(), cache: 'no-store' });
     if (r.status === 404) return { missing: true };
     if (!r.ok) throw new Error('GitHub respondió ' + r.status);
     return JSON.parse(await ghText(await r.json(), name));
+  },
+  // v93: pide a GitHub que haga una tarea ya (p. ej. «trafico»: leer las incidencias de la DGT)
+  ask: async type => {
+    if (!syncOn() || !navigator.onLine) return false;
+    const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/dispatches`, { method: 'POST', headers: { ...ghHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ event_type: type }) });
+    return r.ok;
   } };
   function setSyncState(msg) { syncState = msg; const el = $('#syncState'); if (el) el.textContent = msg; }
 
