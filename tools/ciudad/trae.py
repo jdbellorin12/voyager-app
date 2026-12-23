@@ -6,7 +6,7 @@ import re, sys
 M, A, v = sys.argv[1], sys.argv[2], sys.argv[3]
 lee = lambda f: re.sub(r'\?v=\d+', '', open(f'{M}/{f}.js').read()).replace("'./escena/", "'./")
 def pon(f, s): open(f'{A}/escena/{f}.js', 'w').write(re.sub(r"(from '\./\w+\.js)'", rf"\1?v={v}'", s))
-for f in ('fachadas', 'hornos'): pon(f, lee(f))
+for f in ('fachadas', 'hornos', 'hornos2'): pon(f, lee(f))
 o, fuera = [], False
 for l in lee('coches').split('\n'):
     if re.match(r'// (Furgoneta de Correos|Seat Panda|Camión de gasóleo)', l): fuera = True
