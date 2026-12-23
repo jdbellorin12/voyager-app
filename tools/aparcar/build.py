@@ -6,7 +6,7 @@ Las calles que no aparecen en OpenStreetMap se avisan por pantalla: nunca se inv
 """
 import json, math, os, re, sys, time, unicodedata, urllib.parse, urllib.request
 from alturas import alturas
-from reglas import AVISOS, CASCO, CIUDADES, PARKINGS, PROHIBIDAS, FUERA, VETADOS
+from reglas import AVISOS, CASCO, CIUDADES, FESTIVOS, PARKINGS, PROHIBIDAS, FUERA, VETADOS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '.cache')
@@ -255,6 +255,7 @@ def main():
     for k, c in CIUDADES.items():
         els = fetch(k, c) if k in PARKINGS else []
         o = {a: c[a] for a in ('n', 'r', 'c', 'apps', 'src', 'nota', 'z', 'veto', 'aprox') if a in c}
+        o.update(FESTIVOS.get(k, {}))
         o['s'] = streets(k, c, els)
         o['p'] = parkings(k, c, els, o['s'])
         if k in PROHIBIDAS:

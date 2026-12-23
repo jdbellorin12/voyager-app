@@ -1,7 +1,7 @@
 // v95 (Jesús, 23/12/2026): DÓNDE APARCAR. Zonas por colores con horario, precio y límite, y parkings, en Ávila y cerca.
 // · aparcar-datos.js lo genera tools/aparcar/build.py. Lo que no se sabe se dice: nunca se inventa un precio.
-// · La cuenta solo suma los minutos que se pagan (se salta la comida, la noche, domingos y festivos nacionales y regionales).
-//   Los festivos locales no están: ese día la app dirá que se paga aunque sea gratis, nunca al revés.
+// · La cuenta solo suma los minutos que se pagan (se salta la comida, la noche, domingos y festivos: nacionales, autonómicos y locales).
+//   Los locales van por años en reglas.py (FESTIVOS): si falta el año, la app dirá que se paga aunque sea gratis, nunca al revés.
 // · Telpark y EasyPark no dejan pagar desde fuera: se abre su ficha, que en el iPhone tiene el botón «Abrir».
 (() => {
   const DT = window.VOY_APARCAR; if (!DT) return;
@@ -13,13 +13,15 @@
 
   // ---------------------------------------------------------------- Horarios y precios
   const FIJOS = ['1-1', '1-6', '5-1', '8-15', '10-12', '11-1', '12-6', '12-8', '12-25'];
-  const REG = { toledo: ['5-31'], madrid: ['5-2'], villalba: ['5-2'], alcobendas: ['5-2'], sanse: ['5-2'], pozuelo: ['5-2'] };   // las demás, Castilla y León
+  const REG = { toledo: ['5-31'], madrid: ['5-2'], villalba: ['5-2'], alcobendas: ['5-2'], sanse: ['5-2'], pozuelo: ['5-2'], es: [] };   // las demás, Castilla y León
+  // '' si no es festivo. k = 'es': solo los nacionales
   function festivo(d, k) {
-    const s = (d.getMonth() + 1) + '-' + d.getDate(); if (FIJOS.includes(s) || (REG[k] || ['4-23']).includes(s)) return true;
+    const C = DT.c[k], f = C && C.fl ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''; if (f && C.fl.includes(f)) return 'festivo local'; if (f && C.fe.includes(f)) return 'festivo';
+    const s = (d.getMonth() + 1) + '-' + d.getDate(); if (FIJOS.includes(s) || (REG[k] || ['4-23']).includes(s)) return 'festivo';
     const y = d.getFullYear(), a = y % 19, b = Math.floor(y / 100), c = y % 100, e = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
     const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - e - (c % 4)) % 7, m = Math.floor((a + 11 * e + 22 * l) / 451), n = e + l - 7 * m + 114;
     const pascua = new Date(y, Math.floor(n / 31) - 1, n % 31 + 1);
-    return [2, 3].some(q => { const x = new Date(pascua); x.setDate(x.getDate() - q); return x.toDateString() === d.toDateString(); });
+    return [2, 3].some(q => { const x = new Date(pascua); x.setDate(x.getDate() - q); return x.toDateString() === d.toDateString(); }) ? 'festivo' : '';
   }
   // Ratos de pago desde t: [[inicio, fin]…] en los próximos `n` días. Sin horario (z.h = null) se paga siempre.
   function ratos(z, k, t, n = 8) {
@@ -36,6 +38,9 @@
     return out.sort((x, y) => x[0] - y[0]);
   }
   const estado = (z, k, t) => { const R = ratos(z, k, t); const r = R[0]; return !r ? { paga: false } : r[0] <= t ? { paga: true, hasta: r[1], R } : { paga: false, desde: r[0], R }; };
+  // Zona de pago de una ciudad que no tengo: el mapa dice que se paga, pero no cuándo. Casi en toda España no se paga de noche, ni el
+  // sábado por la tarde, ni en domingo o festivo nacional. Sirve para elegir por dónde buscar; al conductor se le dice que lo mire en la señal.
+  const SUELE = { h: [['LMXJV', 8, 21], ['S', 8, 15]] };
   const minPago = (z, k, t, m) => ratos(z, k, t, Math.ceil(m / 1440) + 2).reduce((s, [a, b]) => s + Math.max(0, Math.min(b, t + m * MIN) - a) / MIN, 0);
   // Cuándo se acaba el tiempo máximo, contando solo los ratos de pago
   function tope(z, k, t) {
@@ -163,7 +168,7 @@
   // Lo importante de una zona ahora mismo, en una frase
   function ahora(z, k, t) {
     if (z.veto) return z.veto;
-    const e = estado(z, k, t); if (!e.paga) return e.desde ? `Gratis hasta ${cuando(e.desde, t).replace(/^las/, 'las')}` : 'Gratis';
+    const e = estado(z, k, t), F = festivo(new Date(t), k); if (!e.paga) return (e.desde ? `Gratis hasta ${cuando(e.desde, t)}` : 'Gratis') + (F && new Date(t).getDay() ? ` · hoy es ${F}${/local/.test(F) ? ': confírmalo en la máquina' : ''}` : '');
     const fin = tope(z, k, t);
     return `Se paga hasta las ${hora(e.hasta)}` + (z.max && fin ? ` · máximo ${dur(z.max)}${fin > t + z.max * MIN + MIN || fin < e.hasta ? `, hasta ${cuando(fin, t)}` : ''}` : ' · sin límite de tiempo');
   }
@@ -299,5 +304,5 @@
     return { col: COL[Z.z.col], n: Z.z.n, txt: ahora(Z.z, Z.k, t), html: `<div class="navpk azres">${dot(Z.z.col)}<span><b>${esc(Z.z.n)}</b> · ${esc(ahora(Z.z, Z.k, t))}</span></div>` + v };
   }
   const cerca = (lat, lon, t, n = 3) => opciones(lat, lon, t, 60).filter(o => !o.zbe).slice(0, n).map(o => ({ lat: o.lat, lon: o.lon, d: o.d, name: o.tipo === 'zona' ? `${o.n} (${o.calle || 'calle'})` : o.n, fee: o.eur != null ? (o.eur ? eur(o.eur) + ' la hora' : 'gratis') : o.desde != null ? eur(o.desde) + ' la 1.ª hora' : 'de pago' }));
-  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, escaleras, porEscaleras, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
+  window.VoyagerAparcar = { abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, escaleras, porEscaleras, minPago, SUELE, _t: { ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
 })();

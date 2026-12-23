@@ -333,21 +333,25 @@
   const cat = p => {
     if (p.x.s === 1) return 4;   // descampado de tierra: lo último (Jesús 23/12)
     const sirve = p.d <= 1500 || !!p.tr;   // se llega andando o hay estación al lado
+    if (p.fee === 3 && p.x.g) return sirve ? 0 : 3;
     if (p.fee === 3) return sirve && !(p.x.max && p.x.max < (p.d <= 1500 ? 60 : 300)) ? 1 : 3;   // tren + 2 horas de límite = multa segura
     return p.fee === 2 ? (sirve ? 0 : 3) : 2;
   };
+  // Una calle de pago cuenta como gratis si no se paga en las 4 horas siguientes a llegar (noche, domingo, festivo…)
+  const calleGratis = (z, k, t) => window.VoyagerAparcar && window.VoyagerAparcar.minPago(z, k, t, 240) === 0;
   function stopsFor(to, z, t) {
     const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] ? p[2] : (p[4] ? (p[3] === 3 ? 'Calle junto a ' : 'Aparcamiento junto a ') + p[4].replace(/^\S+ /, '') : p[3] === 3 ? 'Calle de pago' : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], nota: p[7] || '', x: p[8] || {}, d: distM(p[0], p[1], to.lat, to.lon) }));
     // y las calles de pago que la app conoce con su precio (aparcar.js), si se llega andando
     const AZ = window.VoyagerAparcar;
-    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: o.z.max ? { max: o.z.max } : {}, d: o.d });
+    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: calleGratis(o.z, o.k, t) ? { g: 1 } : o.z.max ? { max: o.z.max } : {}, d: o.d });
+    if (AZ) for (const p of L) if (p.fee === 3 && !p.x.g && !p.nota && calleGratis(AZ.SUELE, 'es', t)) p.x = { ...p.x, g: 2, max: 0 };   // del mapa, sin horario
     return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
   }
   // Lo que falta desde el aparcamiento: andando, o esperar el tren y el viaje (segundos)
   const restSec = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;
   // De cada clase gana el que antes te deja en el destino. Uno gratis que te haga tardar 35 min más que otra opción no compensa.
   async function bestStop(g, to, z, t, not = []) {
-    const estS = p => distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 + restSec(p) + (p.x.c ? 600 : 0) + (p.x.mal ? 600 : 0) + (p.x.z && new Date(t).getHours() >= 18 ? 1800 : 0) + (p.anon ? 300 : 0) + (p.fee === 2 && !p.nota ? 600 : 0) + (p.x.s === 2 ? 300 : 0);   // sin comprobar: antes, uno comprobado
+    const estS = p => distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 + restSec(p) + (p.x.c ? 600 : 0) + (p.x.mal ? 600 : 0) + (p.x.z && new Date(t).getHours() >= 18 ? 1800 : 0) + (p.anon ? 300 : 0) + (p.fee === 2 && !p.nota ? 600 : 0) + (p.x.s === 2 ? 300 : 0) + (p.x.g === 2 ? 600 : 0);   // sin comprobar: antes, uno comprobado
     const L = stopsFor(to, z, t).filter(p => !not.includes(p.lat + ',' + p.lon)).map(p => Object.assign(p, { e: estS(p) })).sort((a, b) => a.e - b.e);
     if (!L.length) return null; const fast = L[0].e; let n = 0, best = null;
     const order = [0, 1, 2, 3].map(c => L.filter(p => p.cat === c && p.e <= fast + 2100)); order.push(L.filter(p => p.cat < 4 && p.e > fast + 2100), L.filter(p => p.cat === 4));
@@ -448,7 +452,7 @@
     N.note = { t: NOW(), txt: `Esta es la puerta. Si no hay sitio, sigue: ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
-  const zonaTxt = z => z.esc ? `vamos cerca de ${z.esc}, y luego subes por ahí` : z.solo ? `vamos por las ${z.n} de alrededor${z.libre ? '. Las azules y verdes ahora no se pagan' : ''}` : `vamos a la ${z.n}`;
+  const zonaTxt = z => z.esc ? `vamos cerca de ${z.esc}, y luego subes por ahí` : z.nose ? 'vamos por las calles de alrededor. Aquí no sé cuáles son de pago: mira la señal' : z.solo ? `vamos por las ${z.n} de alrededor${z.libre === 1 ? '. Las de pago ahora son gratis' : z.libre ? '. Las de pago suelen ser gratis a esta hora: míralo en la señal' : ''}` : `vamos a la ${z.n}`;
   async function otraVuelta(g, cambia, mismo) {
     const B = N.to && N.to.vueltas; if (!B || N.busy) return;
     N.busy = true; N.lastTry = NOW(); paint(); const de = N.to;
@@ -465,7 +469,7 @@
         let R = null; try { R = await rutaVuelta(g, z, B.visto, B.c); } catch (e) { if (N.to !== de) return; throw e; }
         if (N.to !== de) return; if (!R) { cambia = true; continue; }
         if (!mismo || !B.n) B.n++; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
-        if (B.i && B.n === 1) N.note = { t: NOW(), txt: z.esc ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.solo ? `Sin suerte. Ahora, ${z.n} cerca de tu destino` : `Sin suerte. Vamos a otra: ${z.n}, a ${fmtD(z.d)} de tu destino`, ok: true };
+        if (B.i && B.n === 1) N.note = { t: NOW(), txt: z.esc ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.nose || z.libre ? `Sin suerte. Ahora ${zonaTxt(z)}` : z.solo ? `Sin suerte. Ahora, ${z.n} cerca de tu destino` : `Sin suerte. Vamos a otra: ${z.n}, a ${fmtD(z.d)} de tu destino`, ok: true };
         try { window.VoyagerTurn.corridor(R.pts); } catch {} guarda(); limpiaP(); return;
       }
     } catch { N.err = 'Sin conexión para preparar la vuelta. Lo vuelvo a intentar…'; N.msg = N.R ? 'Sin conexión: sigue buscando por aquí' : ''; }
@@ -586,8 +590,10 @@
     const B = N.to && N.to.vueltas, si = !!(B || (N.to && N.to.parking && N.to.de)); if (vu.hidden === si) vu.hidden = !si; dash.classList.toggle('nav-vu', si); if (!si) return;
     const g = gpsNow(), Z = g && window.VoyagerAparcar, V = Z ? Z.avisos(g.lat, g.lon, NOW(), 60, g.acc)[0] : null, z = Z ? Z.resumen(g.lat, g.lon, NOW(), g.acc) : null;
     const aqui = !B ? '' : V ? `<b class="mal">Aquí no: ${esc(V.a.n.toLowerCase())}</b>` : z && z.n ? `<i style="background:${z.col}"></i><b>${esc(z.n)}</b> ${esc(z.txt)}` : 'Aquí no me consta que se pague: mira la señal';
+    // en una ciudad que no tengo: lo que diga el mapa de la calle por la que vas
+    const m = !z && B && g && N.R && (N.R.busca || []).find(x => x.fee && x.pts.some((p, i) => distM(g.lat, g.lon, p[0], p[1]) < 30 || (i && distM(g.lat, g.lon, (p[0] + x.pts[i - 1][0]) / 2, (p[1] + x.pts[i - 1][1]) / 2) < 30)));
     const lleva = B ? `Buscando sitio · ${hm((NOW() - B.t0) / 60000)}${B.i ? ' · ' + esc(B.Z[B.i] ? B.Z[B.i].n || 'otra zona' : '') : ''}` : 'Camino de ' + (N.to.tierra === undefined || N.to.tierra ? 'un parking' : esc(N.to.name.toLowerCase()));
-    const h = `<small>${lleva}</small>${aqui ? `<span>${aqui}</span>` : ''}`, t = vu.querySelector('.navvut'); if (t._h !== h) { t.innerHTML = h; t._h = h; }
+    const de = m && !V ? `<b>Calle de pago</b> ${m.paga ? 'Según el mapa, ahora se paga' : m.duda ? 'A esta hora suele ser gratis' : 'Según el mapa, ahora es gratis'}: mira la señal` : aqui, h = `<small>${lleva}</small>${de ? `<span>${de}</span>` : ''}`, t = vu.querySelector('.navvut'); if (t._h !== h) { t.innerHTML = h; t._h = h; }
     const o = vu.querySelector('[data-v=otra]'), ot = B ? 'Otra zona' : N.to.tierra ? 'Prefiero gratis, aunque sea de tierra' : 'Seguir en la calle'; if (o.textContent !== ot) o.textContent = ot;
   }
   vu.addEventListener('click', e => {
@@ -888,7 +894,7 @@
   }
   // Al llegar al aparcamiento de fuera de la ZBE: cómo seguir
   const appleMaps = (a, b, how) => `https://maps.apple.com/?saddr=${a.lat.toFixed(5)},${a.lon.toFixed(5)}&daddr=${b.lat.toFixed(5)},${b.lon.toFixed(5)}&dirflg=${how}`;
-  const feeTxt = p => (p.fee === 2 ? ((p.x || {}).c ? 'gratis con condiciones' : 'gratis') : p.fee === 3 ? 'calle de pago' : p.fee === 1 ? 'parking de pago' : 'mira si es de pago') + ((p.x || {}).max ? `, máximo ${hm(p.x.max)}` : '');
+  const feeTxt = p => (p.fee === 2 ? ((p.x || {}).c ? 'gratis con condiciones' : 'gratis') : p.fee === 3 ? ((p.x || {}).g === 1 ? 'calle de pago, gratis a esa hora' : (p.x || {}).g ? 'calle de pago, suele ser gratis a esa hora: mira la señal' : 'calle de pago') : p.fee === 1 ? 'parking de pago' : 'mira si es de pago') + ((p.x || {}).max ? `, máximo ${hm(p.x.max)}` : '');
   function stopHow(S) {
     const w = Math.round(S.d * 1.25 / 1000 / ((FR() || {}).walkKmh || 4.8) * 60);
     return { w, txt: `${fmtD(S.d)} de ${esc(String(S.final.name || 'tu destino').split(',')[0])}` + (w <= 45 ? ` · ${hm(w)} andando` : '') + (S.tr ? `<br>${esc(S.tr)} a ${fmtD(S.trm)}` : '') + ` · <b>${feeTxt(S)}</b>` + (S.nota ? `<small>${esc(S.nota)}</small>` : S.fee === 2 ? `<small>Gratis según el mapa, sin comprobar: mira la señal al llegar.${(S.x || {}).s === 1 ? ' Es un descampado de tierra.' : (S.x || {}).s === 2 ? ' No sé si es de tierra.' : ''}</small>` : '') };

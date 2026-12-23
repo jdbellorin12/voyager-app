@@ -154,3 +154,13 @@ CASCO = {'avila': (40.6537, -4.7075, 40.6592, -4.6965), 'salamanca': (40.9590, -
          'toledo': (39.8535, -4.0335, 39.8628, -4.0185), 'zamora': (41.4985, -5.7560, 41.5070, -5.7445)}
 # Calles por las que una vuelta no puede pasar
 PROHIBIDAS = {'avila': ['Plaza de la Catedral', 'Puerta de la Catedral', 'Calle de los Reyes Católicos', 'Calle Alemania', 'Calle Tomás Luis de Victoria', 'Calle Bracamonte', 'Calle de Vallespín', 'Plaza del Mercado Chico', 'Calle Don Gerónimo', 'Calle Estrada']}
+
+# Festivos de 2027 que no son nacionales: en ellos tampoco se paga. `fe` autonómicos (los fijos de cada año están en aparcar.js), `fl` locales.
+# Madrid: BOCM 14/12/2026 (locales). Castilla y León: elcalendariolaboral.es y BOP de Ávila 8/7/2026 y Salamanca 8/7/2026. Toledo: cmmedia.es 15/7/2026.
+# Hay que ponerlos cada año, cuando salgan (julio a diciembre del anterior).
+FESTIVOS = {k: dict(fe=['2027-08-16'], fl=v) for k, v in {
+    'avila': ['2027-05-03', '2027-10-15'], 'salamanca': ['2027-06-12', '2027-09-08'], 'segovia': ['2027-06-29', '2027-10-25'],
+    'valladolid': ['2027-05-13', '2027-09-08'], 'zamora': ['2027-05-17', '2027-06-29'], 'bejar': ['2027-09-07', '2027-09-08']}.items()}
+FESTIVOS.update({k: dict(fe=['2027-03-19', '2027-08-16'], fl=v) for k, v in {
+    'alcobendas': ['2027-01-25', '2027-05-15'], 'sanse': ['2027-01-20', '2027-08-28'], 'pozuelo': ['2027-07-16', '2027-09-06'], 'villalba': ['2027-06-11', '2027-07-23']}.items()})
+FESTIVOS['toledo'] = dict(fe=['2027-05-27'], fl=['2027-03-19', '2027-03-29'])
