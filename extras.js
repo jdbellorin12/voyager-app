@@ -11,7 +11,6 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const distM = (la1, lo1, la2, lo2) => { const r = Math.PI / 180, x = (lo2 - lo1) * r * Math.cos((la1 + la2) / 2 * r), y = (la2 - la1) * r; return Math.hypot(x, y) * 6371000; };
   const fmtN = (n, d = 0) => Number(n).toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
-  const ago = t => { const m = Math.round((NOW() - t) / 60000); return m < 1 ? 'ahora mismo' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
 
   let gps = null, rpm = null, rpmT = 0;
   window.addEventListener('voyager-obd', e => { if (e.detail && e.detail.rpm != null) { rpm = e.detail.rpm; rpmT = NOW(); } });
@@ -217,21 +216,52 @@
   }
 
   // ---------------------------------------------------------------- 5. Dónde has aparcado
-  const PK = { drove: false, stillT: 0 };
+  // v93 (Jesús 23/12): el sitio bueno es donde el coche se PARÓ, no donde estabas al guardar: si te vas andando con la app
+  // abierta, el coche no se mueve contigo. En un garaje sin GPS vale el último punto bueno (q: 1 = «aproximado»).
+  const PK = { drove: false, stillT: 0, stop: null, good: null, last: 0, gap: false };
+  const motorOn = () => { const V = window.VoyagerApp, o = V && V.obd(); return !!(o && o.ok && o.rpm > 400); };
+  const mts = (a, b) => Math.hypot((a.lat - b.lat) * 110540, (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180));
   function parkTick(g) {
-    if (g.speed != null && g.speed > 20) { PK.drove = true; PK.stillT = 0; }
-    if (g.speed != null && g.speed < 2) { if (!PK.stillT) PK.stillT = NOW(); if (PK.drove && NOW() - PK.stillT > 3 * 60000) parkHere(); }
-    else if (g.speed != null && g.speed >= 2) PK.stillT = 0;
+    const v = g.speed, on = motorOn(), t = g.t || NOW();
+    if (PK.drove && !PK.stop && PK.last && t - PK.last > 5 * 60000) PK.gap = true;   // la app no vio cómo aparcabas
+    PK.last = t;
+    if (v != null && (v > 20 || (on && v > 5))) { PK.drove = true; PK.gap = false; PK.stop = null; PK.stillT = 0; }
+    else if (v != null && v >= 9) { PK.stop = null; PK.stillT = 0; }
+    if (!PK.drove) return;
+    if (g.acc <= 60) PK.good = g;
+    if (v == null || v >= 2) { PK.stillT = 0; return; }
+    if (!PK.stillT) PK.stillT = NOW();
+    if (g.acc <= 60 && (!PK.stop || on || (mts(PK.stop, g) < 30 && g.acc < PK.stop.acc))) PK.stop = g;
+    if (NOW() - PK.stillT > 3 * 60000) parkHere();
   }
   function parkHere() {
-    const g = gps; if (!g || NOW() - g.t > 5 * 60000 || (g.speed != null && g.speed > 5) || g.acc > 60) return;
     const d = db(); if (!d) return;
     if (!PK.drove && d.car.parked) return;              // andando no se mueve el coche
-    d.car.parked = { lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), t: NOW(), acc: Math.round(g.acc) };
-    PK.drove = false; save(); render();
+    let g = PK.stop, q = PK.gap;
+    if (!g && gps && NOW() - gps.t < 5 * 60000 && gps.acc <= 60) { if (gps.speed != null && gps.speed > 5) return; g = gps; }
+    if (!g && PK.good && NOW() - PK.good.t < 15 * 60000 && !(gps && gps.speed > 5 && NOW() - gps.t < 60000)) { g = PK.good; q = true; }
+    if (!g) return;
+    setParked({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), t: g.t || NOW(), acc: Math.round(g.acc), ...(q ? { q: 1 } : {}) });
+    Object.assign(PK, { drove: false, stop: null, good: null, gap: false, stillT: 0 });
   }
-  window.addEventListener('voyager-trip-end', parkHere);
-  window.addEventListener('voyager-handbrake', () => { PK.drove = true; parkHere(); });   // freno de mano oído con el coche parado: aparcado aquí
+  function setParked(p) {
+    const d = db(), st = $('#dStreet'), name = st && !$('#dash').hidden ? st.textContent.trim() : '';
+    if (name && !p.calle) p.calle = name.slice(0, 60);
+    d.car.parked = p;
+    save(); render(); window.dispatchEvent(new Event('voyager-parked'));
+  }
+  // Si la app se cerró sola al aparcar, el sitio sale del último recorrido: donde se paró después de la última vez que iba rápido
+  function parkFromTrip() {
+    const d = db(), T = d && (d.trips || [])[0], P = T && T.pts; if (!P || !P.length) return;
+    const v = p => Math.max(p[3] ?? 0, p[4] ?? 0); let i = P.length - 1;
+    while (i >= 0 && v(P[i]) < 12) i--;
+    if (i < 0) return;
+    let k = i; while (k + 1 < P.length && v(P[k]) >= 2 && P[k + 1][2] - P[i][2] < 120000) k++;
+    const p = P[k], old = d.car.parked; if (!p || p[0] == null || (old && p[2] < Math.max(old.t, old.at || 0) + 120000)) return;
+    setParked({ lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), t: p[2], ...(v(p) >= 2 ? { q: 1 } : {}) });
+  }
+  window.addEventListener('voyager-trip-end', () => { parkHere(); parkFromTrip(); });
+  window.addEventListener('voyager-handbrake', parkHere);   // freno de mano oído con el coche parado: aparcado aquí
   window.addEventListener('voyager-dash-close', () => { parkHere(); suspClose(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && !$('#dash').hidden) { parkHere(); suspClose(); } else fuelAsk(); });
 
@@ -313,10 +343,6 @@
   let bumpMap = null;
   function render() {
     const d = db(); if (!d) return;
-    const p = d.car.parked, pc = $('#parkCard');
-    if (pc) pc.innerHTML = p ? `<div class="card park"><b>🅿️ Aparcado ${ago(p.t)}</b>
-      <a class="button" href="https://maps.apple.com/?daddr=${p.lat},${p.lon}&dirflg=w" target="_blank" rel="noopener">Ir andando (Mapas)</a>
-      <a class="button" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=walking" target="_blank" rel="noopener">Google Maps</a></div>` : '';
     const ni = $('#noiseInfo');
     if (ni) {
       const c = noiseCheck();
@@ -354,6 +380,6 @@
     return L;
   }
 
-  window.VoyagerExtras = { render, report, wipers, _t: { bandsOf, tonalPeak, wiperRhythm, noiseCheck, suspCheck, bumpHit, fuelTick, parkHere } };
-  render(); fuelAsk();
+  window.VoyagerExtras = { render, report, wipers, _t: { bandsOf, tonalPeak, wiperRhythm, noiseCheck, suspCheck, bumpHit, fuelTick, parkHere, parkTick, parkFromTrip, PK } };
+  parkFromTrip(); render(); fuelAsk();
 })();
