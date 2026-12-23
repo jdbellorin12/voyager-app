@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Ciudad } from './escena/ciudad.js?v=98';
-import { TXT, aparcada } from './escena/escenarios.js?v=98';
-import { visto, funde, quita } from './escena/cosas.js?v=98';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=98';
+import { Ciudad } from './escena/ciudad.js?v=99';
+import { TXT, aparcada } from './escena/escenarios.js?v=99';
+import { visto, funde, quita } from './escena/cosas.js?v=99';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=99';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -672,7 +672,7 @@ class Vista extends Ciudad {
       // un fallo suelto no puede dejar la imagen congelada: se apunta y se sigue
       try { this.tick(dt, now / 1000); } catch (e) { if (!this.fallo) console.error('3D', e); this.fallo = (this.fallo || 0) + 1; if (this.esc === 'ciudad' && this.fallo > 5) this.sinCiudad(); try { this.step(dt, now / 1000); } catch {} }
       // si el aparato no llega, baja un poco la nitidez en vez de ir a tirones
-      this.nf++; this.tf += ms; if (this.nf === 60) { this.lentas = this.esc === 'ciudad' && this.pr === 1 && this.tf / this.nf > 75 ? (this.lentas || 0) + 1 : 0; if (this.lentas >= 3) this.sinCiudad(); if (this.tf / this.nf > 1000 / FPS + 9 && this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.r.setPixelRatio(this.pr); this.resize(); } this.nf = this.tf = 0; }
+      this.nf++; this.tf += ms; if (this.nf === 60) { this.lentas = this.esc === 'ciudad' && this.pr === 1 && this.tf / this.nf > 75 ? (this.lentas || 0) + 1 : 0; if (this.lentas >= 3) { this.lentas = 0; if (!(this.barrio && this.barrio.ligero())) this.sinCiudad(); } if (this.tf / this.nf > 1000 / FPS + 9 && this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.r.setPixelRatio(this.pr); this.resize(); } this.nf = this.tf = 0; }
     };
     requestAnimationFrame(loop);
   }

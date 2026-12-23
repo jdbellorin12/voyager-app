@@ -1,7 +1,7 @@
 // Asfalto en mal estado. Va encima del firme de cada escenario, con dos capas que aparecen y desaparecen poco a poco:
 // 1 = gastado (grietas selladas y parches viejos), 2 = roto (baches, piel de cocodrilo y gravilla suelta).
 import * as THREE from 'three';
-import { LEN, rng, canvasTex, bend } from './comun.js?v=98';
+import { LEN, rng, canvasTex, bend } from './comun.js?v=99';
 
 const AN = 12, LA = 30, W = 1024, H = 2048, X0 = -6;      // la baldosa: 12 m de ancho por 30 m de largo (LA divide a LEN)
 const TAU = Math.PI * 2;

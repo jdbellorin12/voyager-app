@@ -1,18 +1,21 @@
 // Ávila de verdad en 3D (v86): calles, curvas, cruces, rotondas, muralla y edificios de OpenStreetMap, en su sitio y a su
 // tamaño (las fachadas son inventadas). La Voyager se queda quieta y es la ciudad la que gira y se mueve a su alrededor.
 // Las cuestas también son las de verdad (relieve láser MDT05 del IGN): el mundo sube y baja, y el coche se inclina con la calle.
+// Las calles medidas con vídeo (celdas con z3) llevan el suelo punto a punto; sus fachadas, coches y árboles los pone avila.js.
 // Los datos están en ciudad/ (hechos con tools/ciudad) y se bajan por trozos; ruta.js dice por qué calle vas.
 import * as THREE from 'three';
-import { Mundo, CAMS } from './mundo.js?v=98';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=98';
-import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=98';
-import { SENAL, tex, quita } from './cosas.js?v=98';
-import { Ruta } from './ruta.js?v=98';
+import { Mundo, CAMS } from './mundo.js?v=99';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=99';
+import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=99';
+import { SENAL, tex, quita } from './cosas.js?v=99';
+import { Ruta } from './ruta.js?v=99';
+import { monumentos } from './monumentos.js?v=99';
+import { Barrio, SUELO, suelosMedidos } from './avila.js?v=99';
 
-const DATOS = 3;   // súbelo al rehacer la carpeta ciudad/
+const DATOS = 4;   // súbelo al rehacer la carpeta ciudad/
 const PI = Math.PI, ENT = { urb: true, ciudad: true, veg: [0, 0, 0, 0, 0, 0], bend: 0, niebla: 0.0042 }, VER = 300, OLV = 420, CX = 1.85, Q = 15, NQ = 9;   // Q: el suelo son triángulos de 15 m, 8 × 8 por cuadrado (9 × 9 alturas)
 // altura en un cuadrado, a x, y metros de su esquina (tools/ciudad corta los suelos por esos mismos triángulos)
-const enRed = (h, x, y) => { const i = Math.min(NQ - 2, Math.max(0, Math.floor(x / Q))), j = Math.min(NQ - 2, Math.max(0, Math.floor(y / Q))), u = x / Q - i, v = y / Q - j, k = j * NQ + i, a = h[k], d = h[k + NQ + 1], b = u >= v ? h[k + 1] : h[k + NQ]; return (u >= v ? a + u * (b - a) + v * (d - b) : a + v * (b - a) + u * (d - b)) / 100; };
+const enRed = (h, x, y) => { const N = Math.sqrt(h.length), q = Q * (NQ - 1) / (N - 1), i = Math.min(N - 2, Math.max(0, Math.floor(x / q))), j = Math.min(N - 2, Math.max(0, Math.floor(y / q))), u = x / q - i, v = y / q - j, k = j * N + i, a = h[k], d = h[k + N + 1], b = u >= v ? h[k + 1] : h[k + N]; return (u >= v ? a + u * (b - a) + v * (d - b) : a + v * (b - a) + u * (d - b)) / 100; };
 const i16 = b => new Int16Array(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer), u16 = b => new Uint16Array(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer);
 // los datos se guardan en el aparato: la segunda vez no hacen falta ni datos ni cobertura
 async function baja(f) {
@@ -20,15 +23,15 @@ async function baja(f) {
   const r = await fetch(u); if (!r.ok) throw new Error(f + ' ' + r.status); if (c) try { await c.put(u, r.clone()); } catch {} return r.json();
 }
 // altura de cada suelo, metros de cada baldosa
-const CAPA = { asf: [0, 9], adq: [0, 5], tie: [0, 7.5], ace: [0.13, 2], pav: [0.125, 4], ces: [0.12, 5], sue: [-0.03, 7.5], isl: [0.17, 5] };
+const CAPA = { asf: [0, 9], adq: [0, 5], tie: [0, 7.5], ace: [0.13, 2], pav: [0.125, 4], ces: [0.12, 5], sue: [-0.03, 7.5], isl: [0.17, 5], ...SUELO };
 
 export class Ciudad extends Mundo {
   // Se baja el mapa de calles; mientras tanto (o si falla) siguen los paisajes de siempre
-  prepara() { this.trozo = new Map(); this.viva = new Map(); try { caches.keys().then(L => L.filter(k => /^ciudad-/.test(k) && k !== 'ciudad-' + DATOS).forEach(k => caches.delete(k)), () => {}); } catch {} return this.lista = baja('calles').then(D => { this.hay = new Set(D.t); this.C = D.C; this.B = D.B; this.lej = D.lejos; this.ruta = new Ruta(D); return true; }).catch(e => { console.log('ciudad', e.message); return false; }); }
+  prepara() { this.trozo = new Map(); this.viva = new Map(); try { caches.keys().then(L => L.filter(k => /^ciudad-/.test(k) && k !== 'ciudad-' + DATOS).forEach(k => caches.delete(k)), () => {}); } catch {} return this.lista = baja('calles').then(D => { this.hay = new Set(D.t); this.C = D.C; this.B = D.B; this.lej = D.lejos; this.ruta = new Ruta(D); this.barrio = new Barrio(this, baja); return true; }).catch(e => { console.log('ciudad', e.message); return false; }); }
   // los trozos de alrededor de un punto; devuelve true si los más cercanos ya están
   pide(x, y) {
     const L = this.C * this.B; let ok = true; for (const [dx, dy] of [[0, 0], [-VER, 0], [VER, 0], [0, -VER], [0, VER], [-VER, -VER], [VER, VER], [-VER, VER], [VER, -VER]]) { const k = Math.floor((x + dx) / L) + '_' + Math.floor((y + dy) / L); if (!this.hay.has(k)) continue; const t = this.trozo.get(k);
-      if (!t || (t.mal && Date.now() - t.mal > 15000)) { const q = { c: null }; this.trozo.set(k, q); baja(k).then(c => { q.h = new Map(c.map(v => [v.x + '_' + v.y, v.h])); q.c = c; }, () => { q.mal = Date.now(); }); if (!dx && !dy) ok = false; } else if (!t.c && !dx && !dy) ok = false; }
+      if (!t || (t.mal && Date.now() - t.mal > 15000)) { const q = { c: null }; this.trozo.set(k, q); baja(k).then(c => { for (const v of c) if (v.z3) v.h = i16(v.h); q.h = new Map(c.map(v => [v.x + '_' + v.y, v.h])); q.c = c; }, () => { q.mal = Date.now(); }); if (!dx && !dy) ok = false; } else if (!t.c && !dx && !dy) ok = false; }
     if (this.trozo.size > 16) for (const k of this.trozo.keys()) { const [i, j] = k.split('_').map(Number); if (Math.hypot((i + 0.5) * L - x, (j + 0.5) * L - y) > 1300) this.trozo.delete(k); } return ok;
   }
   // metros de altura del suelo (sobre la cota de los datos) en un punto de la ciudad
@@ -36,6 +39,7 @@ export class Ciudad extends Mundo {
     const C = this.C, i = Math.floor(x / C) * C, j = Math.floor(y / C) * C, t = this.trozo.get(Math.floor(x / C / this.B) + '_' + Math.floor(y / C / this.B)), h = t && t.h && t.h.get(i + '_' + j); if (h) return enRed(h, x - i, y - j); if (solo) return null;
     const L = this.lej; if (!L) return 0; const n = L.n, m = L.h.length / n, u = THREE.MathUtils.clamp((x - L.x) / L.d, 0, n - 1.001), v = THREE.MathUtils.clamp((y - L.y) / L.d, 0, m - 1.001), a = Math.floor(u), b = Math.floor(v), p = u - a, q = v - b, k = b * n + a; return (L.h[k] * (1 - p) + L.h[k + 1] * p) * (1 - q) + (L.h[k + n] * (1 - p) + L.h[k + n + 1] * p) * q;
   }
+  enRed(h, x, y) { return enRed(h, x, y); }
   // altura del suelo en un punto de la escena, contando desde los pies del coche
   piso(X, Z) { if (this.esc !== 'ciudad' || !this.tr) return 0; const [c, s, px, pz, h] = this.tr, x = X - px, z = Z - pz; return this.altura(x * c - z * s, -(x * s + z * c)) - h; }
   // ¿se puede enseñar ya la calle de verdad donde estás?
@@ -44,7 +48,7 @@ export class Ciudad extends Mundo {
   setEsc(n) {
     const c = n === 'ciudad'; this.tr = null; this.cuesta = null; if (this.car) { this.car.rotation.x = this.car.rotation.z = 0; this.contact.position.y = c ? 0.05 : 0.012; } if (this.viva) this.viva.clear(); this.vec = null; for (const m of this.mtn) { if (!m.children.length) { const k = m.clone(); k.scale.z = -1; m.add(k); } m.children[0].visible = c; m.rotation.y = 0; this.bruma(m, c); } this.sky.rotation.y = 0;
     if (!c) return super.setEsc(n); (this.cosas || []).forEach(o => { this.s.remove(o); quita(o); }); this.cosas = [];
-    if (this.mundoG) { this.s.remove(this.mundoG); this.mundoG.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); }
+    if (this.barrio) this.barrio.suelta(); if (this.mundoG) { this.s.remove(this.mundoG); this.mundoG.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); }
     this.E = ENT; this.esc = n; this.rot = null; this.ch = []; this.dist = 0; this.sky.visible = true; this.mtn.forEach(m => { m.scale.y = 1; m.position.y = 0; }); this.s.add(this.mundoG = new THREE.Group()); this.suelos(); this.firme.busca(this.mundoG); this.setHora(this.hora); this.lag = null; this.des = null; this.zl = null; this.cam0 = null; this.nf0 = 0; this.cerca(9);
   }
   // en la ciudad se puede mirar hacia abajo: las montañas se deshacen en la bruma por el pie, para que no se vea dónde acaban
@@ -63,14 +67,15 @@ export class Ciudad extends Mundo {
   }
   // --- construye un cuadrado de 120 m
   celda(c) {
+    if (c.z3 && !this.mat.roj) Object.assign(this.mat, suelosMedidos(this.mat, materiales()));
     const M = { ...materiales(), ...Object.fromEntries(Object.entries(this.mat).map(([k, m]) => ['s_' + k, m])) }, o = new Obra(M), R = rng((c.x * 7 + c.y * 13) | 0), G = new THREE.Group();
     const geo = (p, n, u, ix) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setIndex(ix); return g; };
     // altura y pendiente del suelo; e, f en metros desde la esquina del cuadrado
-    const H0 = c.h || new Array(NQ * NQ).fill(0), hc = (e, f) => enRed(H0, e, f), nor = (e, f, n) => { const q = Q / 2, a = Math.min(C0 - q, Math.max(q, e)), b = Math.min(C0 - q, Math.max(q, f)), x = -(hc(a + q, f) - hc(a - q, f)) / Q, z = (hc(e, b + q) - hc(e, b - q)) / Q, l = Math.hypot(x, 1, z); n.push(x / l, 1 / l, z / l); }, C0 = this.C;
+    const H0 = c.h || new Array(NQ * NQ).fill(0), hc = (e, f) => enRed(H0, e, f), nor = (e, f, n) => { const q = c.z3 ? 2 : Q / 2, a = Math.min(C0 - q, Math.max(q, e)), b = Math.min(C0 - q, Math.max(q, f)), x = -(hc(a + q, f) - hc(a - q, f)) / q / 2, z = (hc(e, b + q) - hc(e, b - q)) / q / 2, l = Math.hypot(x, 1, z); n.push(x / l, 1 / l, z / l); }, C0 = this.C;
     // P: contorno en cm; y: altura fija, o sobre el suelo si va suelo = true
-    const up = (P, I, y, k, suelo) => { const x0 = c.x, y0 = c.y; const n = P.length / 2, p = [], nn = [], u = [], ix = []; for (let i = 0; i < n; i++) { const e = P[i * 2] / 100, f = P[i * 2 + 1] / 100; p.push(e, suelo ? y + hc(e, f) : y, -f); if (suelo) nor(e, f, nn); else nn.push(0, 1, 0); u.push((x0 + e) / k, (y0 + f) / k); }
-      for (let i = 0; i < I.length; i += 3) { const [a, b, d] = [I[i], I[i + 1], I[i + 2]], z = (P[b * 2] - P[a * 2]) * (P[d * 2 + 1] - P[a * 2 + 1]) - (P[b * 2 + 1] - P[a * 2 + 1]) * (P[d * 2] - P[a * 2]); z > 0 ? ix.push(a, b, d) : ix.push(a, d, b); } return geo(p, nn, u, ix); };
-    for (const k in c.l) { const [y, t] = CAPA[k]; o.add('s_' + k, up(i16(c.l[k][0]), u16(c.l[k][1]), y, t, true), k === 'tie' ? 0xd8c9ae : k === 'pav' ? 0xd9d6cd : k === 'sue' ? 0xf1ecdc : 0xffffff); }
+    const up = (P, I, y, k, suelo, S = 2) => { const x0 = c.x, y0 = c.y; const n = P.length / S, p = [], nn = [], u = [], ix = []; for (let i = 0; i < n; i++) { const e = P[i * S] / 100, f = P[i * S + 1] / 100; p.push(e, S === 3 ? y + P[i * 3 + 2] / 100 : suelo ? y + hc(e, f) : y, -f); if (suelo) nor(e, f, nn); else nn.push(0, 1, 0); u.push((x0 + e) / k, (y0 + f) / k); }
+      for (let i = 0; i < I.length; i += 3) { const [a, b, d] = [I[i], I[i + 1], I[i + 2]], z = (P[b * S] - P[a * S]) * (P[d * S + 1] - P[a * S + 1]) - (P[b * S + 1] - P[a * S + 1]) * (P[d * S] - P[a * S]); z > 0 ? ix.push(a, b, d) : ix.push(a, d, b); } return geo(p, nn, u, ix); };
+    for (const k0 in c.l) { const k = k0.split('#')[0], [y, t, cc] = CAPA[k]; o.add('s_' + k, up(i16(c.l[k0][0]), u16(c.l[k0][1]), y, t, true, c.z3 ? 3 : 2), cc ? cc : k === 'tie' ? 0xd8c9ae : k === 'pav' ? 0xd9d6cd : k === 'sue' ? 0xf1ecdc : 0xffffff); }
     // bordillos
     { const p = [], n = [], u = [], ix = [], tramo = (a, b, d, e, l) => { const w = 0.09, nx = -(e - b) / l * w, ny = (d - a) / l * w, A = hc(a, b), D = hc(d, e);
         for (const s of [1, -1]) { const q = p.length / 3; p.push(a + nx * s, A - 0.05, -(b + ny * s), d + nx * s, D - 0.05, -(e + ny * s), d + nx * s, D + 0.16, -(e + ny * s), a + nx * s, A + 0.16, -(b + ny * s)); for (let k = 0; k < 4; k++) n.push(nx * s / w, 0, -ny * s / w); u.push(0, 0, l, 0, l, 0.2, 0, 0.2); s > 0 ? ix.push(q, q + 2, q + 1, q, q + 3, q + 2) : ix.push(q, q + 1, q + 2, q, q + 2, q + 3); }
@@ -100,7 +105,8 @@ export class Ciudad extends Mundo {
       if (k === 'semaforo') { o.box('prop', off, 2.4, 0, 0.34, 1.0, 0.26, 0x17191b); [[3.2, 0x5a1c17], [2.9, 0x54401a], [2.6, 0x35e08a]].forEach(([yy, q]) => { const g = new THREE.CircleGeometry(0.105, 16); g.translate(off, yy, 0.14); o.add('prop', g, q); }); }
       else { const g = new THREE.PlaneGeometry(0.72, 0.72); g.translate(off, 2.3, 0); (o.L['p_' + k] = o.L['p_' + k] || []); o.add('p_' + k, g); pl[k] = 1; const b = g.clone(); b.index.array.reverse(); b.translate(0, 0, -0.012); o.add('metal', b, 0x8c8f92); } });
     for (const k in pl) { M['p_' + k] = this['p_' + k] || (this['p_' + k] = (() => { const m = materiales().cartel(tex(k, SENAL[k])); m.alphaTest = 0.5; return m; })()); }
-    o.fin(G); G.traverse(m => { if (m.isMesh) { m.frustumCulled = true; m.castShadow = m.castShadow && !Object.values(this.mat).includes(m.material); if (m.isInstancedMesh) m.computeBoundingSphere(); } }); if (c.l.asf) this.firme.pon(G, up(i16(c.l.asf[0]), u16(c.l.asf[1]), 0, 1, true)); G.position.set(c.x, 0, -c.y); return G;
+    o.fin(G); G.traverse(m => { if (m.isMesh) { m.frustumCulled = true; m.castShadow = m.castShadow && !Object.values(this.mat).includes(m.material); if (m.isInstancedMesh) m.computeBoundingSphere(); } }); { const q = c.l.asf || c.l['asf#0']; if (q) this.firme.pon(G, up(i16(q[0]), u16(q[1]), 0, 1, true, c.z3 ? 3 : 2)); } G.position.set(c.x, 0, -c.y);
+    if (c.e) { const g = monumentos(c.e, (x, y) => this.altura(x, y)); g.position.set(-c.x, 0, c.y); G.add(g); } return G;
   }
   // cuadrados cerca de donde vas: cada vez se construyen n, los más próximos primero
   cerca(n) {
@@ -112,6 +118,7 @@ export class Ciudad extends Mundo {
   // los dos coches entre los que está aparcada
   vecinos() {
     const R = this.ruta; if (R.vecinos && R.vecinos.length && Math.hypot(R.vecinos[0][0] - R.pos()[0], R.vecinos[0][1] - R.pos()[1]) > 110) R.vecinos = null;
+    if (R.vecinos && R.vecinos.length && this.barrio.K) { const h = this.barrio.hueco(...R.pos()); if (h) { R.er = R.er.map((v, i) => v + h[i]); R.vecinos = []; } }   // en una calle medida ocupa el sitio de uno de los coches aparcados
     const V = R.vecinos; if (V === this.vec) return; if (this.vecG) { this.vecG.parent && this.vecG.parent.remove(this.vecG); this.vecG = null; } this.vec = V; if (!V || !V.length) return;
     const c = coches(), o = new Obra(materiales()), [x0, y0] = R.pos(), L = V.map(([x, y, a]) => [x - x0, 0, -(y - y0), 1, a - PI / 2]), k = V[0][0] | 0, P = V.map((_, i) => PINT[Math.abs(k + i * 5) % PINT.length]); o.inst(c.body, c.bm, L, P); o.inst(c.rest, c.rm, L); this.vecG = new THREE.Group(); o.fin(this.vecG); this.vecG.traverse(m => { m.frustumCulled = false; }); this.mundoG.add(this.vecG);
     const E = 2, h = (x, y) => this.altura(x0 + x, y0 + y), n = new THREE.Vector3(-(h(E, 0) - h(-E, 0)) / 2 / E, 1, (h(0, E) - h(0, -E)) / 2 / E).normalize(); this.vecG.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); this.vecG.position.set(x0, (h(E, 0) + h(-E, 0) + h(0, E) + h(0, -E)) / 4, -y0);   // apoyados en la misma cuesta que la Voyager
@@ -120,13 +127,13 @@ export class Ciudad extends Mundo {
   libre(x0, y0, x1, y1) {
     let t = 1; const C = this.C; for (const c of this.viva.keys()) { if (Math.max(x0, x1) < c.x - 30 || Math.min(x0, x1) > c.x + C + 30 || Math.max(y0, y1) < c.y - 30 || Math.min(y0, y1) > c.y + C + 30) continue;
       const mira = P => { for (let i = 0, n = P.length; i < n; i += 2) { const j = (i + 2) % n, ax = P[i] / 100 + c.x, ay = P[i + 1] / 100 + c.y, bx = P[j] / 100 + c.x, by = P[j + 1] / 100 + c.y, dx = x1 - x0, dy = y1 - y0, ex = bx - ax, ey = by - ay, k = dx * ey - dy * ex; if (Math.abs(k) < 1e-6) continue; const u = ((ax - x0) * ey - (ay - y0) * ex) / k, v = ((ax - x0) * dy - (ay - y0) * dx) / k; if (u > 0 && u < t && v >= 0 && v <= 1) t = u; } };
-      for (const b of c.b) mira(b[2]); for (const w of c.w) if (!w[0]) w[1].forEach(mira); } return t;
+      for (const b of c.b) mira(b[2]); for (const e of c.e || []) if (e.z[0] < 3) mira(e.p || (e.p = e.r[0].map((v, i) => (v - (i % 2 ? c.y : c.x)) * 100))); for (const w of c.w) if (!w[0]) w[1].forEach(mira); } if (this.barrio) t = this.barrio.libre(x0, y0, x1, y1, t); return t;
   }
   calzada() { if (this.esc !== 'ciudad') return super.calzada(); const w = this.ruta.via(); if (!w) return { L: -3.5, R: 3.5, C: 0, mia: [CX], suya: [] }; const o = this.ruta.off(w), c = CX - o; return { L: c - w.an / 2, R: c + w.an / 2, C: c, mia: [CX], suya: w.one ? [] : [c - o] }; }
   aparece(f, d) { if (this.esc !== 'ciudad') super.aparece(f, d); }   // en la ciudad las señales ya están en su sitio
   step(dt, t) {
     if (this.esc !== 'ciudad') return super.step(dt, t);
-    const R = this.ruta; this.nf0 = (this.nf0 + 1) % 5; if (!this.nf0) this.cerca(1); this.vecinos(); const [x, y, a] = R.pos(), s = R.s;
+    const R = this.ruta; this.nf0 = (this.nf0 + 1) % 5; if (!this.nf0) this.cerca(1); this.vecinos(); const [x, y, a] = R.pos(), s = R.s; this.barrio.paso(x, y, !this.nf0);
     const g = this.mundoG, th = PI / 2 - a, c = Math.cos(th), q = Math.sin(th); 
     // la cuesta: altura bajo cada eje y a cada lado; el coche se apoya en las cuatro ruedas y todo lo demás sube o baja
     const ca = Math.cos(a), sa = Math.sin(a), hs = [[1.515, 0], [-1.515, 0], [0, 0.85], [0, -0.85]].map(([d, l]) => this.altura(x + ca * d + sa * l, y + sa * d - ca * l, true)), k0 = this.cuesta == null || this.still ? 1 : Math.min(1, dt * 8), va = (v, o) => v + (o - v) * k0;
