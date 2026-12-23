@@ -201,8 +201,6 @@ body.dash-on { overflow: hidden; }
   background: #1c2230; color: #fff; border: 1px solid #f29900; border-radius: 14px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
 .fuel-ask .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .fuel-ask input { flex: 1 1 90px; min-width: 0; }
-.card.park { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.card.park b { flex: 1 1 auto; }
 .bump-map { height: 300px; border-radius: 12px; margin-top: 10px; }
 #noiseInfo .warn, #bumpInfo .warn { color: #b3261e; font-weight: 600; }
 
@@ -805,7 +803,7 @@ html.nav-on #itvLockBar span { display: none; }
 h2.fold-h { margin-top: 8px; }
 
 /* v81: la app solo conduce y navega; en Coche queda un menú pequeño (averías, ruedas, apuntar). Lo demás va al panel. */
-#carIcons, #parkCard, #summary, #tab-viajes, #tab-coleccion,
+#carIcons, #summary, #tab-viajes, #tab-coleccion,
 #tab-coche details.fold:not([data-fold="dtc"]):not([data-fold="ruedas"]):not([data-fold="libro"]) { display: none !important; }
 .solo-note { margin: 4px 2px 12px; }
 
@@ -895,6 +893,30 @@ h2.fold-h { margin-top: 8px; }
 .tabs button img { width: 32px; height: 32px; border-radius: 50%; margin: -7px 0 0; }
 .tabs button[aria-expanded="true"] { color: #fff; }
 .tabs button[aria-expanded="true"] img { box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* v94: dónde está aparcada (aparcado.js) */
+#dash .apgo { width: auto; min-width: 54px; flex-direction: row; gap: 7px; padding: 0 14px; border-radius: 27px; }
+#dash .apgo span { display: inline; font-size: 16px; font-weight: 600; white-space: nowrap; }
+#dash .apgo span:empty { display: none; }
+#dash .apgo[hidden] { display: none; }
+.apcard { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin-bottom: 8px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: none; color: var(--text); justify-content: flex-start; }
+.apcard .ic { flex: none; width: 26px; height: 26px; }
+.apcard b, .apcard small { display: block; } .apcard b { font-size: 16px; font-weight: 600; } .apcard small { color: var(--muted); font-size: 13px; }
+#apSheet { position: fixed; inset: 0 0 var(--tabh) 0; z-index: 58; background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+#apSheet[hidden] { display: none; }
+#apMap { flex: 1 1 auto; min-height: 0; background: #2a2d33; }
+#apMap .leaflet-control-container .leaflet-top { top: env(safe-area-inset-top); }
+#apSheet .apx { position: absolute; z-index: 1000; right: 12px; top: calc(12px + env(safe-area-inset-top)); width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; border: none; background: rgba(22,24,28,.9); color: #fff; font-size: 18px; }
+#apSheet .appanel { flex: none; padding: 14px 16px 16px; max-height: 60%; overflow-y: auto; }
+#apSheet .appanel > * { max-width: 560px; margin-left: auto; margin-right: auto; }
+.apnum { display: flex; align-items: baseline; gap: 12px; } .apnum b { font-size: 32px; line-height: 1.1; } .apnum span { font-size: 19px; color: var(--muted); }
+.apwhere { font-size: 15px; color: var(--muted); margin-top: 4px; } .apmsg { font-size: 15px; margin-top: 8px; color: #ffcf70; } .apmsg:empty { display: none; }
+.apbtns { display: flex; gap: 8px; margin-top: 12px; } .apbtns > * { flex: 1; min-height: 48px; border-radius: 14px; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.apbtns a { text-decoration: none; } .apbtns [hidden] { display: none; }
+.apcar, .apme { background: none; border: none; }
+.apcar span { display: flex; width: 34px; height: 34px; border-radius: 50%; background: #1d4fa0; color: #fff; border: 3px solid #fff; align-items: center; justify-content: center; font: 800 18px system-ui; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+@media (orientation: landscape) and (max-height: 559px) { #apSheet { flex-direction: row; } #apMap { flex: 1 1 60%; } #apSheet .appanel { flex: 1 1 40%; max-height: none; padding-top: 64px; } .apbtns { flex-wrap: wrap; } }
+#dash .dov-bl { flex-direction: column-reverse; align-items: flex-start; }   /* la P encima de «Ir a»: al lado la tapaba INICIALIZAR */
 
 /* v93: tráfico en directo (trafico.js) */
 #dash .navtrbtn { background: #2a2d33; border-color: #5b6470; }
