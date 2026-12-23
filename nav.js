@@ -233,15 +233,16 @@
     try { const r = await fetch(url, ac ? { signal: ac.signal } : {}); if (!r.ok) throw new Error('ruta ' + r.status); return await r.json(); }
     finally { if (to) clearTimeout(to); }
   }
-  async function routeFrom(g, to, noToll, skip) {
+  async function routeFrom(g, to, noToll, skip, via) {
     const head = g.heading != null && (g.speed || 0) > 5 ? Math.round(g.heading) : null;
     // 1) Valhalla (FOSSGIS): sale en el sentido en el que ya vas (no te manda a dar la vuelta)
     try {
-      const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), { lat: to.lat, lon: to.lon }],
+      const q = { locations: [Object.assign({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) }, head != null ? { heading: head, heading_tolerance: 45 } : {}), ...(via || []), { lat: to.lat, lon: to.lon }],
         costing: 'auto', costing_options: { auto: { use_tolls: noToll ? 0 : 0.5, ...(noToll ? { toll_booth_penalty: 3600 } : {}) } }, directions_options: { language: 'es-ES', units: 'kilometers' }, format: 'osrm', banner_instructions: true, ...(skip && skip.length ? { exclude_locations: skip } : {}) };
       const j = await fetchJ('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
       const R = parseRoute(j, 6, 'valhalla'); if (R) return R;
     } catch (e) { stat('fail'); }
+    if (via) throw new Error('sin ruta');
     // 2) OSRM de reserva
     const b = head != null ? `&bearings=${head},45;` : '';
     const j = await fetchJ(`https://router.project-osrm.org/route/v1/driving/${g.lon.toFixed(6)},${g.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}?steps=true&overview=full&geometries=geojson${b}${noToll ? '&exclude=toll' : ''}`);
@@ -253,9 +254,9 @@
   // que a esa hora multa, se vuelve a pedir prohibiendo las calles por las que la pisaba (hasta 4 veces). La zona en la que
   // ya estás, o la del propio destino, no se puede rodear: de esa se encarga bestStop().
   const zbites = (R, from = 0) => R && ZB() ? ZB().forRoute(R, NOW()).filter(h => h.bites && h.at >= from) : [];
-  async function safeRoute(g, to, noToll) {
-    const first = await routeFrom(g, to, noToll); if (!ZB()) return first;
-    const skip = [], names = new Set(); let R = first;
+  async function zbeRoute(g, to, noToll, skip0 = []) {
+    const first = await routeFrom(g, to, noToll, skip0); if (!ZB()) return first;
+    const skip = [...skip0], names = new Set(); let R = first;
     const around = Q => zbites(Q).filter(h => !ZB().inside(h.z, to.lat, to.lon) && !ZB().inside(h.z, g.lat, g.lon));
     for (let k = 0; k < 4; k++) {
       const h = around(R)[0]; if (!h) { if (names.size) R.zbeAvoid = { names: [...names], extra: Math.max(0, R.dur - first.dur) }; return R; }
@@ -270,6 +271,61 @@
     }
     return around(R).length ? first : R;
   }
+  // v93: y tampoco va por una carretera o una calle cortada (DGT y cortes de Ávila; los de TomTom llegan en «block»).
+  // Si el corte no se puede rodear (el destino está dentro) o el rodeo es un disparate, se queda la ruta normal y se avisa.
+  const TR = () => window.VoyagerTrafico;
+  const ptsOf = h => h.skip.map(p => ({ lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) }));
+  async function safeRoute(g, to, noToll, block = []) {
+    const news = TR() ? TR().refresh(5000) : null;
+    const first = await zbeRoute(g, to, noToll, block); if (!TR()) return first;
+    await news;
+    const cuts = Q => TR().forRoute(Q).filter(h => h.cut), seen = new Map(), n0 = cuts(first).length; let R = first, skip = [...block];
+    for (let k = 0; k < 4; k++) {
+      const hs = cuts(R).filter(h => !seen.has(h.id)); if (!hs.length) break;
+      for (const h of hs) { seen.set(h.id, h); skip.push(...ptsOf(h)); }
+      try { const Q = await zbeRoute(g, to, noToll, skip.slice(-45)); if (Q.src !== 'valhalla') break; R = Q; } catch { break; }
+    }
+    if (R === first) return first;
+    const left = cuts(R).length, extra = R.dur - first.dur;
+    if (left >= n0 || (extra > 2700 && R.dur > first.dur * 2)) return first;
+    R.cutAvoid = { hits: [...seen.values()].filter(h => !cuts(R).some(q => q.id === h.id)), extra: Math.max(0, extra) };
+    return R;
+  }
+  // La ruta más rápida que propone TomTom, vuelta a pedir a Valhalla pasando por los mismos sitios (así trae los carriles,
+  // las rotondas y los carteles de siempre). Si no sale el mismo camino, no vale.
+  async function followAlt(g, to, alt, noToll) {
+    const P = alt.pts, c = [0]; for (let i = 1; i < P.length; i++) c.push(c[i - 1] + distM(...P[i - 1], ...P[i])); const tot = c[c.length - 1];
+    const n = Math.max(3, Math.min(14, Math.round(tot / 1500))), via = []; let j = 1;
+    for (let k = 1; k <= n; k++) {
+      const want = tot * k / (n + 1); while (j < P.length - 1 && c[j] < want) j++;
+      via.push({ lat: (P[j - 1][0] + P[j][0]) / 2, lon: (P[j - 1][1] + P[j][1]) / 2, type: 'through', heading: Math.round(bearing(...P[j - 1], ...P[j])) % 360, heading_tolerance: 60 });
+    }
+    const Q = await routeFrom(g, to, noToll, null, via);
+    let near = 0; const T = Array.from({ length: 60 }, (_, k) => P[Math.round(k * (P.length - 1) / 59)]);
+    for (const p of T) { const L = locate(Q, { lat: p[0], lon: p[1] }, null); if (L && L.d < 60) near++; }
+    if (near < 56 || Math.abs(Q.total - tot) > Math.max(400, tot * .06)) throw new Error('otro camino');
+    if (zbites(Q).length || (TR() && TR().forRoute(Q).some(h => h.cut))) throw new Error('cortada o ZBE');
+    return Q;
+  }
+  // Mira el tráfico de una ruta en TomTom y lo deja apuntado en ella: tf (cuánto más tarda), jams y, si la hay, mejor
+  const clampTf = x => Math.max(.6, Math.min(8, x));
+  async function live(R, from, g, to, noToll) {
+    const j = await TR().tomtom(R, from, noToll); if (!j) return null;
+    R.ttT = NOW(); R.jams = j.jams; R.delay = j.delay; R.tf = clampTf(j.sec / Math.max(1, remainSec(R, from) * 1.15));
+    if (!j.alt) return null;
+    const Q = await followAlt(g, to, j.alt, noToll); Q.ttT = NOW(); Q.jams = []; Q.tf = clampTf(j.alt.sec / Math.max(1, Q.dur * 1.15));
+    // si el otro camino tiene un peaje que el tuyo no tiene, no se propone como «mejor»
+    const PJ = window.VoyagerPeajes; if (PJ) { const a = PJ.forRoute(R, NOW()), b = PJ.forRoute(Q, NOW()); if (b && b.hasToll && (b.missing || b.eur > ((a && a.eur) || 0) + .01)) return null; }
+    return { R: Q, save: j.sec - j.alt.sec };
+  }
+  const tDur = R => R.dur * 1.15 * (R.tf || 1);
+  // Todo lo que queda por delante: DGT, Ávila y atascos de TomTom, sin repetir lo mismo dos veces
+  function hitsOf(R, from = 0) {
+    if (!TR() || !R) return [];
+    const a = TR().forRoute(R, NOW(), from), b = (R.jams || []).filter(j => j.to > from && !(j.cut && a.some(h => h.cut && h.at < j.to + 300 && h.to > j.at - 300)));
+    return [...a, ...b].sort((x, y) => x.at - y.at);
+  }
+  const hitTxt = h => h.src === 'avila' && h.cut ? `${h.where}, cortada` : `${h.txt}${h.where ? (h.src === 'dgt' ? ' en la ' : ' en ') + h.where : ''}${h.delay >= 60 ? ` · ${hm(h.delay / 60)} más` : ''}`;
   // Destino dentro de una ZBE que multa: el aparcamiento más cercano fuera de ella (zbe-aparca.js, sacado de OpenStreetMap)
   const zName = n => n.replace(/ \(.*\)$/, '');   // «Barcelona (Rondes)» → «Barcelona»
   function stopsFor(to, z, t) {
@@ -297,7 +353,7 @@
   function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
-    N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW();
+    N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
     recentAdd((to.stop && to.stop.final) || to);
@@ -313,16 +369,40 @@
     if (NOW() - N.lastTry < (first ? 0 : 8000)) return;
     N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
     try {
-      let R = await safeRoute(g, N.to, N.noToll);
+      let R = await safeRoute(g, N.to, N.noToll, N.block || []);
       // si al destino ya no se puede llegar sin multa (o la hora ha cambiado), se cambia solo al aparcamiento de fuera
       const hz = N.zbeOk ? null : zbites(R).find(h => ZB().inside(h.z, N.to.lat, N.to.lon) && !ZB().inside(h.z, g.lat, g.lon));
       if (hz) { const f = (N.to.stop && N.to.stop.final) || N.to, b = await bestStop(g, f, hz.z, hz.t); if (b) { N.to = stopDest(b.p, f, hz.z); R = b.R; lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll }); N.note = { t: NOW(), txt: `En ${zName(hz.z.n)} te multan: te llevo a aparcar fuera` }; } }
       if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: 'Ruta cambiada para rodear la ZBE de ' + R.zbeAvoid.names.join(' y ') };
+      if (R.cutAvoid && !first) N.note = { t: NOW(), txt: 'Ruta cambiada: ' + hitTxt(R.cutAvoid.hits[0] || { txt: 'hay un corte' }) };
+      N.offer = null; N.tchk = NOW() - 45000;
       N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; try { window.VoyagerTurn.corridor(R.pts); } catch {}
       stat(first ? 'rutas' : 'recalc');
     } catch { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; }
     finally { N.busy = false; paint(); }
   }
+  // Conduciendo, cada minuto: si hay algo cortado por delante se cambia de camino solo; si hay otro más rápido, se propone
+  async function trafficTick(g) {
+    const R = N.R; if (!TR() || !R || N.along == null || N.arrivedT || N.busy || N.tbusy || N.off || NOW() - (N.tchk || 0) < 60000) return;
+    N.tchk = NOW(); N.tbusy = true;
+    try {
+      await TR().refresh(20000); if (N.R !== R || N.busy) return;
+      let best = null;
+      if (TR().hasKey() && NOW() - (R.ttT || 0) > 170000) { try { best = await live(R, N.along, g, N.to, N.noToll); } catch {} R.ttT = NOW(); if (N.R !== R || N.busy) return; }
+      const cut = hitsOf(R, N.along).find(h => h.cut && h.at > N.along + 120 && !(N.tried || {})[h.id]);
+      if (cut) {
+        (N.tried = N.tried || {})[cut.id] = NOW(); if (cut.src === 'tomtom') N.block = [...(N.block || []), ...ptsOf(cut)].slice(-20);
+        N.lastTry = 0; stat('corte'); await reroute(false);
+        if (N.R !== R && !hitsOf(N.R).some(h => h.id === cut.id)) { N.note = { t: NOW(), txt: 'Ruta cambiada: ' + hitTxt(cut) }; N.noOffer = 0; }
+      } else if (best && NOW() > (N.noOffer || 0)) {
+        // hasta dónde vale: el punto en el que los dos caminos se separan
+        const A = best.R; let fork = 0; for (const p of A.pts) { const L = locate(R, { lat: p[0], lon: p[1] }, null); if (!L || L.d > 60) break; fork = Math.max(fork, L.along); }
+        if (fork > N.along + 250) { N.offer = { R: A, save: best.save, fork, t: NOW() }; N.noOffer = NOW() + 600000; stat('otra'); }
+      }
+    } finally { N.tbusy = false; paint(); }
+  }
+  const offerOn = () => { const o = N.offer; return o && NOW() - o.t < 120000 && (N.along || 0) < o.fork - 120 ? o : null; };
+  function takeOffer() { const o = offerOn(); if (!o) return; N.R = o.R; N.along = null; N.off = 0; N.offer = null; N.note = { t: NOW(), txt: 'Vas por el camino más rápido', ok: true }; try { window.VoyagerTurn.corridor(o.R.pts); } catch {} stat('cambio'); paint(); }
   function onGps(g) {
     if (!N.to) return;
     if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
@@ -339,6 +419,7 @@
       const bad = ZB().forRoute(N.R, NOW() - N.along * v * 1000).some(h => h.at > N.along && ZB().verdict(h.z, h.t).bites && !ZB().inside(h.z, g.lat, g.lon));
       if (bad && !(N.zfail > NOW())) { N.zfail = NOW() + 600000; N.lastTry = 0; reroute(false); }
     }
+    trafficTick(g).catch(() => {});
     const left = N.R.total - (N.along || 0);
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
@@ -399,8 +480,8 @@
           + (lanes ? `<div class="navlanes">${lanes}</div>` : '')
           + (s2 && s2.at - s.at < 200 ? `<div class="navthen">Luego ${arrowSvg(s2, R)} ${esc(roOf(R, s2) && s2.exit ? `rotonda, ${ord(s2.exit)} salida` : stepText(s2).t)}</div>` : '');
       }
-      const sec = remainSec(R, along), left = Math.max(0, R.total - along), at = new Date(NOW() + sec * 1.15 * 1000);   // un poco de margen en ciudad
-      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${hm(Math.max(1, sec * 1.15 / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
+      const sec = remainSec(R, along), left = Math.max(0, R.total - along), sT = sec * 1.15 * (R.tf || 1), at = new Date(NOW() + sT * 1000);   // un poco de margen en ciudad
+      const e1 = at.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), e2 = `${hm(Math.max(1, sT / 60))} · ${fmtD(left)}${N.to.name ? ' · ' + String(N.to.name).split(',')[0] : ''}`;
       if ($('#navEta').textContent !== e1) $('#navEta').textContent = e1;
       if ($('#navLeft').textContent !== e2) $('#navLeft').textContent = e2;
     }
@@ -411,7 +492,15 @@
       if (inz.length) html += `<div class="navzbew">⛔ Estás en la ZBE de ${esc(inz[0].z.n)}${inz[0].st === 'multa' ? ' · multa sin pegatina' : ''}</div>`;
       else if (nx) html += `<div class="navzbew">⛔ ZBE de ${esc(nx.z.n)} en ${fmtD(Math.max(0, nx.at - along))}${nx.st === 'multa' ? ' · multa sin pegatina' : ' · ojo'}</div>`;
     }
-    if (N.note && NOW() - N.note.t < 20000) html += `<div class="navzbew">↻ ${esc(N.note.txt)}</div>`;
+    // tráfico: solo lo que te afecta y ya está cerca (lo grave, con más antelación); una línea como mucho
+    if (R && TR() && !N.arrivedT) {
+      const o = offerOn(), fast = ((gpsNow() || {}).speed || 0) > 70;
+      if (N._hr !== R || NOW() - (N._ht || 0) > 10000) { N._hr = R; N._ht = NOW(); N.hits = hitsOf(R, along); }
+      const h = o ? null : (N.hits || []).find(x => x.to >= along - 30 && x.at - along < (x.lvl >= 2 ? (fast ? 10000 : 4000) : x.src === 'avila' ? 400 : 1500));
+      if (o) html += `<div class="navtraf ok"><span>Otro camino: <b>${hm(o.save / 60)} menos</b></span><button class="navswap">Cambiar</button></div>`;
+      else if (h) html += `<div class="navtraf l${h.lvl}">${esc(hitTxt(h))}${h.at - along > 50 ? ' · a ' + fmtD(h.at - along) : ''}</div>`;
+    }
+    if (N.note && NOW() - N.note.t < 20000) html += `<div class="${N.note.ok ? 'navtraf ok' : 'navzbew'}">↻ ${esc(N.note.txt)}</div>`;
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
     // el aviso rojo de la ITV va pegado arriba: el cartel se pone justo debajo para que no lo tape
@@ -491,6 +580,8 @@
     }
   }
   $('#navEnd').addEventListener('click', stop);
+  // al tocar (no al soltar): el cartel se repinta cada poco y se comería el toque
+  ban.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.navswap')) takeOffer(); });
   $('#navMapBtn').addEventListener('click', () => { mapOn = !mapOn; lsSet('voyager.navMap', mapOn); paint(); if (map) setTimeout(() => map.invalidateSize(), 50); });
 
   // ---------------------------------------------------------------- Elegir destino
@@ -690,7 +781,7 @@
     }
     const P = { last: lastPark(to), list: [] };
     const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
-    const min = R ? Math.max(1, Math.round(R.dur * 1.15 / 60)) : null;
+    const minOf = () => R ? Math.max(1, Math.round(tDur(R) / 60)) : null; let min = minOf();
     const c = costPerKm(km), f = FR();
     const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
@@ -702,10 +793,10 @@
       if (X.alt === null) return '<p class="hint">Mirando la ruta sin peaje…</p>';
       if (!altOk()) return '<p class="hint">No hay una ruta razonable sin peaje.</p>';
       const f1 = fuelOf(R, X.up, c, fp), f2 = fuelOf(X.alt, X.up2, c, fp);
-      const dT = (X.alt.dur - R.dur) * 1.15, dFuel = f2.eur - f1.eur, dMoney = T.eur - (X.T2 ? X.T2.eur : 0) - dFuel;   // positivo = sin peaje ahorras
+      const dT = tDur(X.alt) - tDur(R), dFuel = f2.eur - f1.eur, dMoney = T.eur - (X.T2 ? X.T2.eur : 0) - dFuel;   // positivo = sin peaje ahorras
       const up = X.up != null && X.up2 != null ? ` <small>(sube ${X.up2} m, con peaje ${X.up} m)</small>` : X.up === undefined ? ' <small>(calculando los puertos…)</small>' : '';
       const verdict = dMoney > 0.05 ? `Sin peaje te ahorras <b>${fmtE(dMoney)}</b>` : dMoney < -0.05 ? `Sin peaje te sale <b>${fmtE(-dMoney)} más caro</b> (gasta más gasoil que lo que vale el peaje)` : 'Sin peaje te cuesta <b>lo mismo</b>';
-      return `<div class="navalt">${T.missing ? '<div class="warn">Ojo: falta el precio de algún tramo, la comparación solo cuenta lo que está guardado.</div>' : ''}<div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(X.alt.dur * 1.15)} · ${fmtD(X.alt.total)}</div>`
+      return `<div class="navalt">${T.missing ? '<div class="warn">Ojo: falta el precio de algún tramo, la comparación solo cuenta lo que está guardado.</div>' : ''}<div>🚫🛣️ <b>Sin peaje:</b> ${fmtMin(tDur(X.alt))} · ${fmtD(X.alt.total)}</div>`
         + `<div>Gasoil ${dFuel >= 0 ? '+' : '−'}${fmtE(Math.abs(dFuel))}${up}</div>`
         + `<div>${verdict} y tardas <b>${hm(Math.abs(dT / 60))} ${dT >= 0 ? 'más' : 'menos'}</b>.</div></div>`;
     };
@@ -725,19 +816,38 @@
       const inside = all.some(h => h.at > (a.length ? R : X.alt).total - 60);
       return `<div class="navfine ${sure ? 'no' : 'eh'}">⛔ ${sure ? 'Te multan' : 'Te pueden multar'} en ${esc(name)}${only}${inside ? '<small>Aparca antes de entrar</small>' : ''}</div>`;
     };
+    // v93: el tráfico. Arriba, solo lo que cambia el viaje (cortes y retenciones); las obras y de dónde sale, en «Ver detalle»
+    const trafTop = () => {
+      if (!R || !TR()) return '';
+      const hs = hitsOf(R), cut = hs.filter(h => h.cut), slow = hs.filter(h => !h.cut && h.lvl >= 2 && h.t - NOW() < 5400000), ca = R.cutAvoid; let out = '';
+      if (ca) out += `<div class="navfine ok">✓ Ruta cambiada: evita un corte<small>${esc(ca.hits.map(hitTxt).slice(0, 2).join(' · '))}${ca.extra > 90 ? ` · ${hm(ca.extra * 1.15 / 60)} más` : ''}</small></div>`;
+      if (cut.length) out += `<div class="navfine no">⛔ ${esc(hitTxt(cut[0]))}<small>No encuentro otro camino</small></div>`;
+      if (slow.length) out += `<div class="navfine eh">${esc(hitTxt(slow[0]))}<small>A ${fmtD(slow[0].at)} de aquí${slow.length > 1 ? ` · y ${slow.length - 1} más en el detalle` : ''}</small></div>`;
+      else if (R.delay >= 180) out += `<div class="navfine eh">Hay tráfico: ${hm(R.delay / 60)} más de lo normal</div>`;
+      if (X.better) out += `<button class="navgoon navbetter">Otro camino: ${hm(X.better.save / 60)} menos</button>`;
+      return out;
+    };
+    const trafMore = () => {
+      if (!TR()) return '';
+      const hs = hitsOf(R), st = TR().status(), src = [];
+      src.push(st.dgt.t ? `DGT a las ${hhmm(st.dgt.t)}` : 'la DGT no contesta ahora'); src.push(st.avila.rev ? `cortes de Ávila del ${new Date(st.avila.rev).toLocaleDateString('es-ES', { day: 'numeric', month: 'numeric' })}` : 'sin cortes de Ávila');
+      src.push(!st.tomtom.on ? 'atascos sin activar' : R && R.ttT ? `atascos a las ${hhmm(R.ttT)}` : st.tomtom.err || 'mirando atascos…');
+      return `<div class="navtoll"><b>Tráfico en tu ruta</b>${hs.length ? hs.slice(0, 12).map(h => `<div class="navtr l${h.lvl}">${esc(hitTxt(h))} <small>a ${fmtD(h.at)}${h.nota ? ' · ' + esc(h.nota) : ''}</small></div>`).join('') + (hs.length > 12 ? `<small>y ${hs.length - 12} más</small>` : '') : `<div>${st.dgt.t || (R && R.ttT) ? 'Nada que te afecte.' : 'No se ha podido mirar.'}</div>`}<small>${esc(src.join(' · '))}</small></div>`;
+    };
     const draw = () => {
+      min = minOf();
       const open = !!box.querySelector('details[open]'), toll = T && T.hasToll;
       const f1 = R ? fuelOf(R, X.up, c, fp).eur : km * c.fuel, f2 = X.alt ? fuelOf(X.alt, X.up2, c, fp).eur : 0;
       // el total, el tiempo y de qué sale el total: diésel (aproximado) y peaje (tarifa oficial guardada)
       const opt = (cls, tit, fuel, tl, sec) => { const d = Math.max(1, Math.round(fuel)); return `<button class="navopt ${cls}"><small>${tit}</small><b>${eur0(d + tl)}</b><span>${sec}</span>`
         + `<i><u>Diésel</u>${d} €</i><i><u>Peaje</u>${tl ? (T.missing ? 'más de ' : '') + fmtE(tl) : '0 €'}</i></button>`; };
       const main = toll
-        ? `<div class="navopts">${opt('on navgo', 'Con peaje', f1, T.eur, hmS(R.dur * 1.15))}`
-          + (altOk() ? opt('navnotoll', X.T2 && X.T2.eur ? 'Menos peaje' : 'Sin peaje', f2, X.T2 ? X.T2.eur : 0, hmS(X.alt.dur * 1.15)) : `<div class="navopt off"><small>Sin peaje</small><span>${X.alt === null ? 'Mirando…' : 'No hay otra ruta'}</span></div>`) + '</div>'
+        ? `<div class="navopts">${opt('on navgo', 'Con peaje', f1, T.eur, hmS(tDur(R)))}`
+          + (altOk() ? opt('navnotoll', X.T2 && X.T2.eur ? 'Menos peaje' : 'Sin peaje', f2, X.T2 ? X.T2.eur : 0, hmS(tDur(X.alt))) : `<div class="navopt off"><small>Sin peaje</small><span>${X.alt === null ? 'Mirando…' : 'No hay otra ruta'}</span></div>`) + '</div>'
         : `<div class="navone"><b>${eur0(f1)}<small> de diésel</small></b><span>${min != null ? hmS(min * 60) : '—'}</span></div>`;
       const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ En ${esc(zName(S.zone))} te multan</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
       const av = R && R.zbeAvoid ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
-      box.innerHTML = stopTop + (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + (S ? '' : av || fineHtml())
+      box.innerHTML = stopTop + (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + (S ? '' : av || fineHtml()) + trafTop()
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button><button class="navforce">Ir igualmente</button></div>' : '')
         + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
         + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
@@ -746,16 +856,23 @@
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
         // lo que pagas en el viaje (gasoil + peaje); aparte, lo que «toca» de los gastos fijos (seguro, taller, ITV…)
         + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
-        + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
+        + trafMore() + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
         box.querySelector('.navforce').onclick = () => preview(S.final, { force: true }); }
       box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P, false, force); };
+      const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => preview(to, { pre: X.better.R, force });
       const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true, force); };
       const wb = box.querySelector('.navwalkbtn'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
     };
     draw();
+    // los atascos llegan un poco después: la hoja se repinta sola (si ya has salido, se mira por el camino)
+    const again = () => { if (!sheet.hidden && box.isConnected) draw(); };
+    // si la lectura nueva de la DGT trae un corte en esta ruta, se vuelve a calcular
+    if (R && TR()) TR().more().then(ok => { if (!ok || sheet.hidden || !box.isConnected) return; if (!force && !pre && hitsOf(R).some(h => h.cut) && !R.cutAvoid) preview(to, opts); else draw(); });
+    if (R && TR() && TR().hasKey() && !(R.ttT && NOW() - R.ttT < 60000)) live(R, 0, g, to, false).then(b => { X.better = b; }, () => {}).finally(again);
     if (T && T.hasToll) (async () => {
       try { X.alt = await (force ? routeFrom : safeRoute)(g, to, true); X.T2 = PJ.forRoute(X.alt, NOW()); } catch { X.alt = false; }
+      if (X.alt && TR() && TR().hasKey()) live(X.alt, 0, g, to, true).catch(() => {}).finally(again);
       if (!sheet.hidden && box.isConnected) draw();
       if (X.alt) { [X.up, X.up2] = await Promise.all([climb(R), climb(X.alt)]); if (!sheet.hidden && box.isConnected) draw(); }
     })();
@@ -791,6 +908,29 @@
     const d = D(); if (!d) return;
     d.destinations = (d.destinations || []).filter(x => x.id !== id); d.deleted = [...(d.deleted || []), id].slice(-500); window.VoyagerDB.save();
   }
+  // Tráfico: de dónde salen los avisos, los cortes de Ávila apuntados y la clave de TomTom (se queda en este aparato)
+  function trafSheet() {
+    const st = TR().status(), L = TR().avila(), f = x => String(x).split('-').reverse().slice(0, 2).map(Number).join('/'), tt = st.tomtom;
+    const when = c => [c.desde && c.hasta ? (c.desde === c.hasta ? `el ${f(c.desde)}` : `del ${f(c.desde)} al ${f(c.hasta)}`) : c.hasta ? `hasta el ${f(c.hasta)}` : c.desde ? `desde el ${f(c.desde)}` : '', c.horas ? c.horas.map(h => `de ${h[0]} a ${h[1]}`).join(' y ') : ''].filter(Boolean).join(', ');
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Tráfico</h3>
+      <div class="navgrp">Cortes y obras en Ávila</div>
+      ${L.length ? L.map(c => `<div class="navzl ${c.tipo === 'corte' ? 'multa' : 'cuidado'}"><b>${esc(c.calle)}</b> · ${c.tipo === 'corte' ? 'cortada' : c.tipo === 'previsto' ? 'corte previsto, sin confirmar' : 'obras'}${when(c) ? ' · ' + when(c) : ''}<br><small>${esc(c.nota || '')}</small></div>`).join('') : '<p class="hint">Ahora no hay ninguno apuntado.</p>'}
+      <p class="hint">${st.avila.rev ? `Revisado el ${new Date(st.avila.rev).toLocaleString('es-ES', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}. ` : ''}Sale de la prensa local: alguno se puede escapar.</p>
+      <div class="navgrp">Carreteras (DGT)</div>
+      <p class="hint">${st.dgt.t ? `${st.dgt.n.toLocaleString('es-ES')} avisos, leídos a las ${hhmm(st.dgt.t)}.` : st.dgt.err ? 'Ahora no contesta.' : 'Se lee al elegir un destino.'} Cataluña y País Vasco no están.</p>
+      <div class="navgrp">Atascos (TomTom)</div>
+      ${tt.on ? `<p class="hint">Activado. ${tt.used.toLocaleString('es-ES')} consultas este mes; la app para sola en ${tt.max.toLocaleString('es-ES')}, antes de llegar al límite gratis.${tt.err ? ` <span class="bad">${esc(tt.err)}.</span>` : ''}</p><button class="navgoon navkeyx">Quitar la clave</button>`
+        : '<p class="hint">Pega aquí tu clave gratuita. Se queda solo en este aparato. Con ella, TomTom recibe por dónde va tu ruta para decirte cómo está.</p><form class="navq navkey"><input type="password" placeholder="Clave de TomTom" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary">Activar</button></form><p class="navkeyr"></p>'}</div>`;
+    sheet.hidden = false; sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    const x = sheet.querySelector('.navkeyx'), fm = sheet.querySelector('.navkey');
+    if (x) x.onclick = () => { TR().setKey(''); trafSheet(); };
+    if (fm) fm.onsubmit = async ev => {
+      ev.preventDefault(); const k = fm.querySelector('input').value.trim(), out = sheet.querySelector('.navkeyr'); if (!k) return;
+      out.className = 'navkeyr hint'; out.textContent = 'Probando…';
+      try { await TR().testKey(k); TR().setKey(k); if (out.isConnected) trafSheet(); }
+      catch (e) { out.className = 'navkeyr bad'; out.textContent = /clave/.test(e.message) ? 'TomTom no acepta esa clave. Cópiala entera, sin espacios.' : 'No he podido probarla: ' + e.message + '.'; }
+    };
+  }
   function openSheet(edit) {
     edit = edit === true;
     const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []), gc = geoCache(), g = gpsNow();
@@ -799,16 +939,18 @@
       .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
       .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
     const row = o => edit ? `<button class="navrow" data-x="${esc(o.x.id)}"><span class="navi">✕</span><span>Quitar ${esc(o.x.name)}</span></button>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><button class="navzbebtn">🚫 ZBE</button>
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${TR() ? '<button class="navzbebtn navtrbtn">🚦 Tráfico</button>' : ''}<button class="navzbebtn">🚫 ZBE</button></div>
       <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
       <div class="navres"></div>
       ${scored.length ? `<div class="navgrp">Tus destinos <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : scored).map(row).join('') : ''}
       ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
       ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Con «Guardar» se queda aquí para otra vez.</p>' : ''}</div>`;
     sheet.hidden = false;
+    if (TR()) TR().refresh(0);   // se va pidiendo el tráfico mientras eliges
     if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
     const res = sheet.querySelector('.navres');
-    sheet.querySelector('.navzbebtn').onclick = zbeListSheet;
+    sheet.querySelector('.navzbebtn:not(.navtrbtn)').onclick = zbeListSheet;
+    const tb = sheet.querySelector('.navtrbtn'); if (tb) tb.onclick = () => { trafSheet(); TR().refresh(8000).then(() => { if (!sheet.hidden && sheet.querySelector('h3') && sheet.querySelector('h3').textContent === 'Tráfico' && !(sheet.querySelector('.navkey input') || {}).value) trafSheet(); }); };
     const ed = sheet.querySelector('.navedit'); if (ed) ed.onclick = () => openSheet(!edit);
     sheet.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { dropDest(b.dataset.x); openSheet(true); });
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
@@ -847,5 +989,5 @@
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { preview, routeFrom, safeRoute, stopsFor, bestStop, review, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
