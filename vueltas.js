@@ -53,7 +53,7 @@
   async function calles(lat, lon) {
     const K = AZ() ? AZ().ciudades(lat, lon).map(x => x.k) : [], L = [];
     await Promise.all(K.map(async k => {
-      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=96`); if (r.ok) cache[k] = trozos(await r.json()); } catch {}
+      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=97`); if (r.ok) cache[k] = trozos(await r.json()); } catch {}
       if (cache[k]) L.push(...cache[k]);
     }));
     const cerca = L.filter(t => dist(lat, lon, t.lat, t.lon) < LEJOS + 300); if (cerca.length > 12) return cerca;

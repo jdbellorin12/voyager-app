@@ -379,7 +379,7 @@
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
     N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
-    N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false;
+    N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0;
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
     recentAdd((to.stop && to.stop.final) || to);
@@ -445,11 +445,11 @@
     return null;
   }
   // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
-  async function buscar(c, g, pre) {
+  async function buscar(c, g, pre, antes) {
     const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, N.zbeOk).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
     N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: {} } };
     N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = (hecho && hecho.R) || null; N.pre = null; guarda(); stat('buscar'); limpiaP();
-    N.note = { t: NOW(), txt: `Esta es la puerta. Si no hay sitio, sigue: ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
+    N.note = { t: NOW(), txt: `${antes ? 'Veo que buscas sitio' : 'Esta es la puerta. Si no hay sitio, sigue'}: ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
   const zonaTxt = z => z.esc ? `vamos cerca de ${z.esc}, y luego subes por ahí` : z.nose ? 'vamos por las calles de alrededor. Aquí no sé cuáles son de pago: mira la señal' : z.solo ? `vamos por las ${z.n} de alrededor${z.libre === 1 ? '. Las de pago ahora son gratis' : z.libre ? '. Las de pago suelen ser gratis a esta hora: míralo en la señal' : ''}` : `vamos a la ${z.n}`;
@@ -529,6 +529,15 @@
   }
   const offerOn = () => { const o = N.offer; return o && NOW() - o.t < 120000 && (N.along || 0) < o.fork - 120 ? o : null; };
   function takeOffer() { const o = offerOn(); if (!o) return; N.R = o.R; N.along = null; N.off = 0; N.offer = null; N.note = { t: NOW(), txt: 'Vas por el camino más rápido', ok: true }; try { window.VoyagerTurn.corridor(o.R.pts); } catch {} stat('cambio'); paint(); }
+  // v97 (Jesús 23/12): junto al destino, quien se sale dos veces del camino ya está buscando sitio. Antes las vueltas solo
+  // empezaban en la misma puerta, y si dabas la vuelta una calle antes la app insistía en llevarte a ella
+  function yaBusca(g) {
+    if (!N.busca || N.arrivedT || N.busy || N.err || NOW() - N.lastTry < 8000 || g.speed > 45 || distM(g.lat, g.lon, N.to.lat, N.to.lon) > 250) return false;
+    if (++N.desv < 2) return false;
+    const de = N.to, pre = N.pre && N.pre.then(x => ({ P: x.P, R: null }));   // la vuelta preparada salía de la puerta: se pide otra desde aquí
+    N.arrivedT = NOW(); buscar(metaVueltas(de), g, pre, true).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; N.arrivedT = 0; } });
+    return true;
+  }
   function onGps(g) {
     if (!N.to) return;
     if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
@@ -537,7 +546,7 @@
     if (L.d > tol && (g.speed == null || g.speed > 3)) {
       if (!N.off) N.offT = NOW(); N.off++;
       // fuera de la ruta de verdad: 3 veces seguidas y al menos 5 s (un salto del GPS no cuenta)
-      if (N.off >= 3 && NOW() - N.offT > 5000) { N.msg = 'Recalculando…'; reroute(false); }
+      if (N.off >= 3 && NOW() - N.offT > 5000) { if (yaBusca(g)) return; N.msg = 'Recalculando…'; reroute(false); }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
     if (N.to.vueltas) { vueltasTick(g); paint(); return; }
     // v83: por el camino se vuelve a mirar cada minuto (la hora de llegada cambia): si ahora te multarían, cambia la ruta sola
