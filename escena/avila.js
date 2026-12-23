@@ -2,13 +2,13 @@
 // y Calle de los Hornos Caleros. El suelo y el relieve van en ciudad/ (tools/ciudad/medidas.mjs); aquí se levantan las
 // fachadas y se colocan coches, árboles y muebles. Se hace poco a poco al acercarse, para que no dé tirones.
 import * as THREE from 'three';
-import { mergeG, bend } from './comun.js?v=100';
-import { materiales } from './escenarios.js?v=100';
-import { SENAL, tex } from './cosas.js?v=100';
-import { CASAS, SIERPE, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=100';
-import { muebles, suelos } from './muebles.js?v=100';
-import { HORNOS, XH, iglesia, casitas } from './hornos.js?v=100';
-import { HORNOS2, XJ, HG2, SENAL2 } from './hornos2.js?v=100';
+import { mergeG, bend } from './comun.js?v=101';
+import { materiales } from './escenarios.js?v=101';
+import { SENAL, tex } from './cosas.js?v=101';
+import { CASAS, SIERPE, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=101';
+import { muebles, suelos } from './muebles.js?v=101';
+import { HORNOS, XH, iglesia, casitas } from './hornos.js?v=101';
+import { HORNOS2, XJ, HG2, SENAL2 } from './hornos2.js?v=101';
 // suelos medidos: [altura, metros de la baldosa, color]
 export const SUELO = { cep: [.12, 6], cei: [.17, 5], apc: [0, 4], apr: [.13, 4, 0xd6d0c6], los: [.005, 4], roj: [.13, 4], rop: [.13, 4], gra: [.15, 2], ado: [.17, 3], pas: [.125, 5], are: [.11, 5], cau: [.115, 5], gri: [.14, 4], agu: [.36, 4], bla: [.012, 1, 0xe6e4dc], ver: [.012, 1, 0x4f9a55], azu: [.01, 1, 0x4d7fae] };
 export const suelosMedidos = (mat, M) => { const S = (o, n) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, envMapIntensity: .4, ...o }), '', false, n), r = mat.raya, s = suelos(S); return { ...s, bla: r, ver: r, azu: r, agu: M.agua, cei: mat.isl, apr: s.apc }; };

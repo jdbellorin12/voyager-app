@@ -1793,7 +1793,7 @@
     if (window.VoyagerItvLock) window.VoyagerItvLock.paint();
     if (window.VoyagerFreno) window.VoyagerFreno.render();
   }
-  render(); $('#appV').textContent = window.APP_V;
+  render(); $('#appV').textContent = window.APP_N;
   renderSync();
   syncNow('al abrir');
 
