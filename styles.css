@@ -772,7 +772,8 @@ html.nav-on #itvLockBar span { display: none; }
 .navsheet .navzl.cuidado { border-left-color: #f08c00; }
 .navsheet .navzl.pronto { border-left-color: #2f8bff; }
 .navsheet .navzbe .navzl { background: none; padding: 0 0 0 8px; }
-.navzbebtn { float: right; margin-top: -40px; margin-right: 44px; background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
+.navtools { display: flex; gap: 8px; margin: 4px 0 10px; clear: both; } .navtools button { flex: 1; min-height: 42px; }
+.navzbebtn { background: #3a1e22; color: #fff; border: 1px solid #e0262b; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
 .navzbew { background: #e0262b; color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin: 6px 10px 10px; position: relative; z-index: 1; font-size: 15px; }
 /* v73: preguntas sobre viajes (Menos coche) */
 .fq { background: rgba(255,207,112,.10); border: 1px solid rgba(255,207,112,.4); border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
@@ -894,3 +895,11 @@ h2.fold-h { margin-top: 8px; }
 .tabs button img { width: 32px; height: 32px; border-radius: 50%; margin: -7px 0 0; }
 .tabs button[aria-expanded="true"] { color: #fff; }
 .tabs button[aria-expanded="true"] img { box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* v93: tráfico en directo (trafico.js) */
+#dash .navtrbtn { background: #2a2d33; border-color: #5b6470; }
+.navtraf { color: #fff; font-weight: 700; border-radius: 10px; padding: 6px 10px; margin: 6px 10px 10px; position: relative; z-index: 1; font-size: 15px; line-height: 1.3; background: #4a4f57; }
+.navtraf.l2 { background: #8a5200; } .navtraf.l3 { background: #b3161c; }
+.navtraf.ok { background: #1c4a2d; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 17px; }
+#dash .navswap { min-height: 46px; padding: 0 18px; border-radius: 14px; border: none; background: #fff; color: #10301c; font-size: 17px; font-weight: 700; pointer-events: auto; }
+.navtr { padding: 5px 0 5px 10px; border-left: 4px solid #8a939c; margin: 6px 0; } .navtr.l2 { border-left-color: #f08c00; } .navtr.l3 { border-left-color: #e0262b; }
