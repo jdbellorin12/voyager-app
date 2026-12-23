@@ -92,12 +92,30 @@ function bajo(g, x, y, w, h, t, R) {   // y = arriba, hasta el suelo
   else { g.fillStyle = t === 'porton' ? '#33383b' : '#3a2e27'; g.fillRect(x, y, w, h); g.strokeStyle = '#0006'; g.lineWidth = 3; g.strokeRect(x + 4, y + 4, w - 8, h - 4); g.beginPath(); g.moveTo(x + w / 2, y); g.lineTo(x + w / 2, y + h); g.stroke(); if (t === 'puerta') { vidrio(g, x + w * .12, y + h * .12, w * .3, h * .5, R); vidrio(g, x + w * .58, y + h * .12, w * .3, h * .5, R); } }
 }
 const tela = (w, h, f) => { const c = document.createElement('canvas'); c.width = Math.max(4, Math.round(w * PX)); c.height = Math.max(4, Math.round(h * PX)); f(c.getContext('2d'), c.width, c.height); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+// Las fachadas grandes ocupan mucha memoria (4 bytes por punto, en el lienzo y en la gráfica): se pintan al acercarse,
+// el lienzo se suelta en cuanto la gráfica tiene la suya y al alejarse se quita. Hasta entonces, el color liso de la pared.
+const PEREZA = [], gotas = f => { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = f; g.fillRect(0, 0, 4, 4); return c; };
+// n: 0 = color liso, .5 = de lejos, 1 = de cerca
+const perezosa = (w, h, col, f) => { const t = new THREE.CanvasTexture(gotas(col)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const W = Math.max(4, Math.round(w * PX)), H = Math.max(4, Math.round(h * PX)), q = { t, o: null, p: null, n: 0,
+  pinta(r, n) { const c = document.createElement('canvas'); c.width = Math.ceil(W * n); c.height = Math.ceil(H * n); const g = c.getContext('2d'); g.scale(c.width / W, c.height / H); f(g, W, H); t.dispose(); t.image = c; t.needsUpdate = true; r.initTexture(t); c.width = c.height = 1; q.n = n; },
+  quita() { t.dispose(); t.image = gotas(col); t.needsUpdate = true; q.n = 0; } }; PEREZA.push(q); return q; };
+// apunta dónde está cada fachada dentro del grupo de casas; llamarla ANTES de juntar mallas, con las casas ya colocadas
+export const situa = () => { for (const q of PEREZA) if (q.o && !q.p) { let g = q.o; while (g.parent && !g.userData.casa) g = g.parent; g.updateMatrix(); const v = q.o.position.clone().applyMatrix4(g.matrix); q.p = [v.x, v.z, (q.o.geometry.parameters.width || 0) / 2]; } };
+// llamar en cada fotograma: r = renderer, (x, z) en metros del grupo de casas; ya = pintar de golpe las de alrededor.
+// Como mucho pinta una por fotograma, primero la que no tiene nada y está más cerca
+export function cercanas(r, x, z, ya, { lejos = 200, fuera = 250, nitida = 60, golpe = 100 } = {}) {
+  let m = null, md = 1e9; for (const q of PEREZA) { if (!q.p) continue;
+    const d = Math.max(0, Math.hypot(q.p[0] - x, q.p[1] - z) - q.p[2]); if (q.n && d > fuera) q.quita(); else if (q.n === 1 && d > nitida + 30 && !m) m = q;
+    const pide = d < nitida ? 1 : d < lejos ? .5 : 0; if (pide <= q.n) continue; if (ya && d < golpe) { q.pinta(r, pide); continue; } const k = d + (q.n ? 500 : 0); if (k < md) { md = k; m = q; } }
+  if (m) { const d = Math.max(0, Math.hypot(m.p[0] - x, m.p[1] - z) - m.p[2]); m.pinta(r, d < nitida ? 1 : .5); } }
+// si el aparato tira la memoria de la gráfica, se vuelven a pintar
+export const repinta = () => { for (const q of PEREZA) if (q.n) q.quita(); };
 const matT = (map, o = {}) => new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: .5, ...o }), mc = new Map(), liso = c => mc.get(c) || (mc.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: .85, envMapIntensity: .5 })), mc.get(c));
 const HIERRO = new THREE.MeshStandardMaterial({ color: 0x26292b, roughness: .6, metalness: .3 });
 // ------------------------------------------------ una casa: x → derecha, y ↑, z → la calle; estilo 'dibujo' o 'foto'
 export function casa(c, estilo, base) {
-  const G = new THREE.Group(), [x0, x1] = c.x, W = x1 - x0, L = c.s[1] - c.s[0], kx = L / W, R = rg(c.id.charCodeAt(1) * 977), X = x => (x - x0) * kx;
-  const caja = (a, b, z0, z1, d0, d1, m) => { const q = new THREE.Mesh(new THREE.BoxGeometry((b - a), z1 - z0, d1 - d0), m); q.position.set((a + b) / 2, (z0 + z1) / 2, (d0 + d1) / 2); q.castShadow = q.receiveShadow = true; G.add(q); return q; };
+  const G = new THREE.Group(), [x0, x1] = c.x, W = x1 - x0, L = c.s[1] - c.s[0], kx = L / W, sem = c.id.charCodeAt(1) * 977, X = x => (x - x0) * kx;
+  G.userData.casa = 1; const caja = (a, b, z0, z1, d0, d1, m) => { const q = new THREE.Mesh(new THREE.BoxGeometry((b - a), z1 - z0, d1 - d0), m); q.position.set((a + b) / 2, (z0 + z1) / 2, (d0 + d1) / 2); q.castShadow = q.receiveShadow = true; G.add(q); return q; };
   const plano = (a, b, z0, z1, d, m) => { const q = new THREE.Mesh(new THREE.PlaneGeometry(b - a, z1 - z0), m); q.position.set((a + b) / 2, (z0 + z1) / 2, d); q.receiveShadow = true; G.add(q); return q; };
   const T = c.trozos || [[x0, x1, c.h]], lado = liso(c.lado), HON = 11;
   for (const [a, b, h] of T) { caja(X(a) + .01, X(b) - .01, -2.5, 0, -HON, 0, liso('#8f8d88')); caja(X(a) + .01, X(b) - .01, 0, h, -HON, -.02 - (estilo === 'dibujo' && c.hondo || 0), lado);
@@ -105,7 +123,7 @@ export function casa(c, estilo, base) {
   if (estilo === 'foto') { const zf = FOTOH[c.id]; plano(0, L, 0, zf, .03, matT(FOTO(c.id), { alphaTest: .5, roughness: 1, envMapIntensity: .35 })); caja(0, L, -2.5, .02, -.5, .03, liso('#8b8983')); if (!c.teja) caja(0, L, zf - .02, zf + .25, -HON, c.alero ? Math.min(.7, c.alero[1]) : .1, liso(c.alero ? c.alero[0] : c.lado)); return G; }
   // --- dibujada
   const hm = c.h, y = z => (hm - z) * PX, sx = x => X(x) * PX, sw = w => w * kx * PX;
-  const tx = tela(L, hm, (g, w, h) => {
+  const ptx = perezosa(L, hm, c.pared, (g, w, h) => { const R = rg(sem);
     trama(g, c.mat, 0, 0, w, h, c.pared, R); const [bc, bh, bm] = c.bajo; trama(g, bm, 0, y(bh), w, bh * PX, bc, R); if (c.trozos) T.forEach(([a, b, hh]) => g.clearRect(sx(a), 0, sw(b - a), y(hh)));
     for (const [a, b, z0, z1, col, d] of c.B || []) if (d < .3) { trama(g, c.mat === 'ladrillo' && /^#[79]/.test(col) && col !== '#8c7e76' ? 'ladrillo' : '', sx(a), y(z1), sw(b - a), (z1 - z0) * PX, col, R); g.fillStyle = '#0003'; g.fillRect(sx(a), y(z0), sw(b - a), 3); }
     for (const [a, z, ww, hh, t] of c.W || []) ventana(g, sx(a), y(z + hh), sw(ww), hh * PX, t, R);
@@ -113,10 +131,10 @@ export function casa(c, estilo, base) {
     for (const [a, ww, t] of c.G || []) { const hh = Math.min(bh > 2 ? bh - .55 : 2.7, t === 'vent' ? 4.3 : 3); bajo(g, sx(a), y(hh), sw(ww), hh * PX, t, R); }
     for (const [a, b, z, hh, col, txt] of c.rot || []) { g.fillStyle = col; g.fillRect(sx(a), y(z + hh), sw(b - a), hh * PX); if (txt) { g.fillStyle = '#fffd'; g.font = `600 ${hh * PX * .66}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, sx((a + b) / 2), y(z + hh / 2)); } }
     const q = g.createLinearGradient(0, h - PX * .9, 0, h); q.addColorStop(0, '#0000'); q.addColorStop(1, '#0004'); g.fillStyle = q; g.fillRect(0, h - PX * .9, w, PX * .9);
-  }), mt = matT(tx, { alphaTest: c.trozos ? .5 : 0 });
-  const hz = c.hondo || 0; if (hz) { const zb = c.bajo[1]; const p1 = plano(0, L, zb, hm, .02 - hz, mt), p2 = plano(0, L, 0, zb, .02, mt), uv = (p, a, b) => { const u = p.geometry.attributes.uv; for (let i = 0; i < 4; i++) u.setY(i, u.getY(i) ? b : a); }; uv(p1, zb / hm, 1); uv(p2, 0, zb / hm); caja(0, L, -2.5, zb, -hz - 1, 0, lado); caja(0, .1, zb, hm, -hz, .02, lado); caja(L - .1, L, zb, hm, -hz, .02, lado); } else plano(0, L, 0, hm, .02, mt);
+  }), tx = ptx.t, mt = matT(tx, { alphaTest: c.trozos ? .5 : 0 });
+  const hz = c.hondo || 0; if (hz) { const zb = c.bajo[1]; const p1 = ptx.o = plano(0, L, zb, hm, .02 - hz, mt), p2 = plano(0, L, 0, zb, .02, mt), uv = (p, a, b) => { const u = p.geometry.attributes.uv; for (let i = 0; i < 4; i++) u.setY(i, u.getY(i) ? b : a); }; uv(p1, zb / hm, 1); uv(p2, 0, zb / hm); caja(0, L, -2.5, zb, -hz - 1, 0, lado); caja(0, .1, zb, hm, -hz, .02, lado); caja(L - .1, L, zb, hm, -hz, .02, lado); } else ptx.o = plano(0, L, 0, hm, .02, mt);
   for (const [a, b, z0, z1, col, d] of c.B || []) if (d >= .3) caja(X(a), X(b), z0, z1, hz ? -hz : 0, hz ? d - .55 : d, liso(col));
-  for (const [a, b, z0, z1, d, col, ws] of c.V || []) { const w = X(b) - X(a), t = tela(w, z1 - z0, (g, ww, h) => { trama(g, col === '#93694f' ? 'ladrillo' : '', 0, 0, ww, h, col, R); for (const [p, z, qw, qh, k] of ws) ventana(g, p * kx * PX, (z1 - z - qh) * PX, qw * kx * PX, qh * PX, k, R); }), l = liso(col), q = caja(X(a), X(b), z0, z1, 0, d, [l, l, l, l, matT(t), l]); q.castShadow = true; }
+  for (const [a, b, z0, z1, d, col, ws] of c.V || []) { const w = X(b) - X(a), pt = perezosa(w, z1 - z0, col, (g, ww, h) => { const R = rg(sem + 31 + a * 7 | 0); trama(g, col === '#93694f' ? 'ladrillo' : '', 0, 0, ww, h, col, R); for (const [p, z, qw, qh, k] of ws) ventana(g, p * kx * PX, (z1 - z - qh) * PX, qw * kx * PX, qh * PX, k, R); }), l = liso(col), q = caja(X(a), X(b), z0, z1, 0, d, [l, l, l, l, matT(pt.t), l]); pt.o = q; q.castShadow = true; }
   for (const [a, z, ww, d, t] of c.K || []) { const p = X(a), q = X(a + ww); caja(p, q, z - .14, z, 0, d, liso(t === 'gris' ? '#8d8c89' : t[0] === 'p' && t !== 'piedra' ? '#5e6462' : '#b9b2a4'));
     if (t === 'balc') { const w = liso('#ddd7ca'), m = liso('#33383b'); caja(p, q, z - .2, z + .42, d - .12, d, w); for (const e of [p, q - .1]) { caja(e, e + .1, z - .2, z + .42, 0, d, w); caja(e, e + .05, z + .42, z + 1.02, 0, d, m); } for (const k of [.52, .7, .88]) caja(p, q, z + k, z + k + .07, d - .08, d - .03, m); continue; }
     if (t === 'gris') { const m = liso('#4d5053'); caja(p, q, z, z + 1, d - .06, d, m); caja(p, p + .06, z, z + 1, 0, d, m); caja(q - .06, q, z, z + 1, 0, d, m); }

@@ -1,8 +1,8 @@
 // Piezas de la calle: coches aparcados, farolas, árboles de invierno, contenedores, bancos… Todas se hacen una vez y se repiten.
 import * as THREE from 'three';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=99';
-import { Obra, materiales } from './escenarios.js?v=99';
-import { COCHES, sencillo, materialesCoche } from './coches.js?v=99';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=100';
+import { Obra, materiales } from './escenarios.js?v=100';
+import { COCHES, sencillo, materialesCoche } from './coches.js?v=100';
 const PI = Math.PI, TAU = PI * 2, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const junta = f => { const o = new Obra({}); f(o); return mergeG(o.L.x); };   // una pieza de un solo material con sus colores
 const box = (o, x, y, z, w, h, d, c, r) => o.box('x', x, y, z, w, h, d, c, r), cyl = (o, x, y, z, r0, r1, h, c, n = 8) => o.cyl('x', x, y, z, r0, r1, h, c, n);
@@ -82,8 +82,8 @@ export function* muebles(K, alt, senal) {
   const G = new THREE.Group(), M = materiales(), S = (o, e) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7, envMapIntensity: .5, ...o })), T = texs();
   const mt = { tronco: S({ roughness: 1, envMapIntensity: .3, map: canvasTex(128, 256, (g, w, h) => { const R = rng(3); g.fillStyle = '#b9b2a0'; g.fillRect(0, 0, w, h); for (let i = 0; i < 200; i++) { g.fillStyle = ['#cdc8b8', '#a09a88', '#aba592', '#8f8a77', '#d8d3c5'][(R() * 5) | 0]; g.beginPath(); g.ellipse(R() * w, R() * h, 3 + R() * 7, 4 + R() * 10, R(), 0, 7); g.fill(); } }, { repeat: true }) }), cosa: S({ roughness: .55 }), negro: S({ roughness: .5, metalness: .3 }) };
   const carta = k => bend(new THREE.MeshStandardMaterial({ map: T[k], alphaTest: .38, side: THREE.DoubleSide, roughness: 1, envMapIntensity: .35 }), '', true), Cm = {};
-  const inst = (g, mat, L, cols, sombra = true) => {   // por zonas de 200 m: lo que queda fuera de la vista no se pinta
-    const Z = new Map(); L.forEach((m, i) => { const k = Math.floor(m.elements[12] / 200) + '_' + Math.floor(m.elements[14] / 200); Z.has(k) || Z.set(k, []); Z.get(k).push(i); }); for (const I of Z.values()) inst0(g, mat, I.map(i => L[i]), cols && I.map(i => cols[i]), sombra); };
+  const inst = (g, mat, L, cols, sombra = true) => {   // por zonas de 100 m: lo que queda fuera de la vista no se pinta
+    const Z = new Map(); L.forEach((m, i) => { const k = Math.floor(m.elements[12] / 100) + '_' + Math.floor(m.elements[14] / 100); Z.has(k) || Z.set(k, []); Z.get(k).push(i); }); for (const I of Z.values()) inst0(g, mat, I.map(i => L[i]), cols && I.map(i => cols[i]), sombra); };
   const inst0 = (g, mat, L, cols, sombra) => { if (!L.length) return; const im = new THREE.InstancedMesh(g, mat, L.length); L.forEach((m, i) => { im.setMatrixAt(i, m); if (cols) im.setColorAt(i, new THREE.Color(cols[i])); }); im.castShadow = sombra; im.receiveShadow = true; im.computeBoundingSphere(); im.frustumCulled = true; im.userData.comun = 1; G.add(im); return im; };
   const EY = V3(0, 1, 0), mat4 = (x, y, a, e = 1, dy = 0, ladea) => { const q = new THREE.Quaternion().setFromAxisAngle(EY, a); if (ladea) { const E = 1.3, n = V3(-(alt(x + E, y) - alt(x - E, y)) / 2 / E, 1, (alt(x, y + E) - alt(x, y - E)) / 2 / E).normalize(); q.premultiply(new THREE.Quaternion().setFromUnitVectors(EY, n)); } const s = Array.isArray(e) ? V3(...e) : V3(e, e, e); return new THREE.Matrix4().compose(V3(x, alt(x, y) + dy, -y), q, s); };
   // objetos largos: a lo largo del rumbo a, con X = adelante
@@ -92,8 +92,8 @@ export function* muebles(K, alt, senal) {
   // aparcados: cada tipo apuntado en la calle se reparte entre varios modelos parecidos de coches.js
   const chapa = bend(materialesCoche().chapa.clone());
   yield; { const P = {}; K.coches.forEach((c, i) => { const L = PARECIDOS[c[3]], k = L[Math.floor(rng(i * 7 + 3)() * L.length)]; (P[k] = P[k] || []).push(c); }); for (const k in P) { yield; const a = sencillo(k), L = P[k].map(c => mat4(c[0], c[1], c[2] - PI / 2, 1, 0, true)); inst(a.pintura, chapa, L, P[k].map(c => c[4])); inst(a.resto, chapa, L); } }
-  // coche de la Policía Nacional, siempre ante la subdelegación
-  yield; if (K.policia) for (const c of K.policia) { const g = COCHES.policia.hazlo({ interior: false }); g.applyMatrix4(mat4(c[0], c[1], c[2] - PI / 2, 1, 0, true)); g.traverse(o => { if (!o.isMesh) return; if (o.material.name === 'chapa') o.material = chapa; else if (o.name === 'rotulos') bend(o.material); }); G.add(g); }
+  // coche de la Policía Nacional, siempre ante la subdelegación, y el camión del gasóleo que salió en el vídeo
+  yield; for (const [k, L] of [['policia', K.policia], ['gasoil', K.camion]]) if (L && COCHES[k]) for (const c of L) { const g = COCHES[k].hazlo({ interior: false }); g.applyMatrix4(mat4(c[0], c[1], c[2] - PI / 2, 1, 0, true)); g.traverse(o => { if (!o.isMesh) return; if (o.material.name === 'chapa') o.material = chapa; else if (o.name === 'rotulos') bend(o.material); }); G.add(g); }
   yield; { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, -.5, 0); g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(72).fill(1), 3)); inst(g, mt.cosa, K.cajas.map(c => new THREE.Matrix4().compose(V3(c[0], c[3], -c[1]), new THREE.Quaternion().setFromAxisAngle(EY, c[2]), V3(c[4], c[6], c[5]))), K.cajas.map(c => c[7])); }
   yield; pon(moto(), K.motos, mt.cosa, .13, 1, -PI / 2);
   // árboles: cerca de la calle con detalle, dentro del parque más ligeros
