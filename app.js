@@ -1482,6 +1482,10 @@
     db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
     db.diary = byId(db.diary, data.diary).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 1500);
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
+    // 1.1: toques en tus sitios (qué destinos usas de verdad) y sitios que no quieres que se propongan
+    db.destGo = byId(db.destGo, data.destGo).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-300);
+    for (const [k, x] of Object.entries(data.destPin || {})) { const m = (db.destPin = db.destPin || {})[k]; if (!m || (x.t || 0) > (m.t || 0)) db.destPin[k] = x; }
+    db.destNo = [...new Set([...(db.destNo || []), ...(data.destNo || [])])].slice(-50);
     // cruces aprendidos: de cada sitio se queda la copia con más pasadas
     const tm = new Map((db.turns || []).map(x => [x.id, x]));
     (data.turns || []).forEach(x => { const m = tm.get(x.id); if (!m || (x.n || 0) > (m.n || 0)) tm.set(x.id, x); });

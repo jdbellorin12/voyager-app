@@ -1007,10 +1007,15 @@
   async function preview(to, opts = {}) {
     const { pre, force } = opts; if (!to.stop) to = habitPoint(to);
     sheet.hidden = false;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc((to.stop ? to.stop.final.name : to.name) || 'Destino')}</h3>${to.saved ? '' : '<button class="navsave">☆ Guardar</button>'}<div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
+    busN++; sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc((to.stop ? to.stop.final.name : to.name) || 'Destino')}</h3>${to.saved ? '' : '<button class="navsave">☆ Guardar</button>'}<div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     const sv = sheet.querySelector('.navsave');
-    if (sv) sv.onclick = () => { if (saveDest(to)) { sv.textContent = '★ Guardado'; sv.disabled = true; } };
+    if (sv) sv.onclick = () => {   // 1.1: se guarda con el nombre que tú le pongas
+      const f = document.createElement('form'); f.className = 'navq navname';
+      f.innerHTML = `<input type="text" maxlength="60" aria-label="Nombre del sitio" value="${esc(String((to.stop ? to.stop.final.name : to.name) || '').split(',')[0])}"><button class="primary">Guardar</button>`;
+      sv.replaceWith(f); f.querySelector('input').select();
+      f.onsubmit = ev => { ev.preventDefault(); const t = (to.stop && to.stop.final) || to; if (saveDest(Object.assign({}, t, { name: f.querySelector('input').value.trim() || t.name }))) { sv.textContent = '★ Guardado'; sv.disabled = true; f.replaceWith(sv); } };
+    };
     const box = sheet.querySelector('.navprev'), g = gpsNow();
     if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
     let R = pre || null; if (!R) try { R = await (force ? routeFrom : safeRoute)(g, to); } catch {}
@@ -1024,6 +1029,8 @@
         if (b) { preview(stopDest(b.p, to, hz.z), { pre: b.R }); return; }
       }
     }
+    const LG = window.VoyagerLugares;
+    const enMapa = () => ({ g, to, R, alt: X.alt || null, sitios: sitiosMapa(), ir: p => preview(p) });
     const P = { last: lastPark(to), list: [] };
     const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
     const minOf = () => R ? Math.max(1, Math.round(tDur(R) / 60)) : null; let min = minOf();
@@ -1126,6 +1133,7 @@
       const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
     };
     draw();
+    if (LG) LG.miniMapa(box, enMapa);
     // los atascos llegan un poco después: la hoja se repinta sola (si ya has salido, se mira por el camino)
     const again = () => { if (!sheet.hidden && box.isConnected) draw(); };
     // si la lectura nueva de la DGT trae un corte en esta ruta, se vuelve a calcular
@@ -1163,7 +1171,7 @@
   function saveDest(to) {
     const d = D(); if (!d) return false;
     d.destinations = d.destinations || []; const query = `${to.lat.toFixed(5)}, ${to.lon.toFixed(5)}`;
-    if (!d.destinations.some(x => x.query === query)) d.destinations.push({ id: 'd' + NOW(), name: String(to.name || 'Destino').split(',')[0], query });
+    if (!d.destinations.some(x => x.query === query)) d.destinations.push({ id: 'd' + NOW(), name: String(to.name || 'Destino').split(',')[0].slice(0, 60), query });
     lsSet(RECENT, lsGet(RECENT, []).filter(x => Math.abs(x.lat - to.lat) > 1e-4 || Math.abs(x.lon - to.lon) > 1e-4));
     window.VoyagerDB.save(); return true;
   }
@@ -1171,20 +1179,37 @@
     const d = D(); if (!d) return;
     d.destinations = (d.destinations || []).filter(x => x.id !== id); d.deleted = [...(d.deleted || []), id].slice(-500); window.VoyagerDB.save();
   }
+  // Un sitio que caía mal en el mapa: el mismo nombre con otro punto. Va con otro id para que el cambio llegue a los demás aparatos
+  function moveDest(x, p) {
+    const d = D(); if (!d) return; const id = 'd' + NOW();
+    d.destinations = d.destinations.map(y => y.id === x.id ? { id, name: x.name, query: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : y);
+    const LG = window.VoyagerLugares, v = LG ? LG.fijado(x.id) : 0; if (v) LG.fija(id, v);
+    d.deleted = [...(d.deleted || []), x.id].slice(-500); d.destGo = (d.destGo || []).map(g => g.d === x.id ? { id: g.id + 'm', d: id, t: g.t } : g); window.VoyagerDB.save();
+  }
   // Tráfico: de dónde salen los avisos, los cortes de Ávila apuntados y la clave de TomTom (se queda en este aparato)
   function trafSheet() {
-    const st = TR().status(), L = TR().avila(), f = x => String(x).split('-').reverse().slice(0, 2).map(Number).join('/'), tt = st.tomtom;
+    busN++; const avisos = () => {
+    const st = TR().status(), L = TR().avila(), f = x => String(x).split('-').reverse().slice(0, 2).map(Number).join('/');
     const when = c => [c.desde && c.hasta ? (c.desde === c.hasta ? `el ${f(c.desde)}` : `del ${f(c.desde)} al ${f(c.hasta)}`) : c.hasta ? `hasta el ${f(c.hasta)}` : c.desde ? `desde el ${f(c.desde)}` : '', c.horas ? c.horas.map(h => `de ${h[0]} a ${h[1]}`).join(' y ') : ''].filter(Boolean).join(', ');
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Tráfico</h3>
-      <div class="navgrp">Cortes y obras en Ávila</div>
+    return `<div class="navgrp">Cortes y obras en Ávila</div>
       ${L.length ? L.map(c => `<div class="navzl ${c.tipo === 'corte' ? 'multa' : 'cuidado'}"><b>${esc(c.calle)}</b> · ${c.tipo === 'corte' ? 'cortada' : c.tipo === 'previsto' ? 'corte previsto, sin confirmar' : 'obras'}${when(c) ? ' · ' + when(c) : ''}<br><small>${esc(c.nota || '')}</small></div>`).join('') : '<p class="hint">Ahora no hay ninguno apuntado.</p>'}
       <p class="hint">${st.avila.rev ? `Revisado el ${new Date(st.avila.rev).toLocaleString('es-ES', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}. ` : ''}Sale de la prensa local: alguno se puede escapar.</p>
       <div class="navgrp">Carreteras (DGT)</div>
-      <p class="hint">${st.dgt.t ? `${st.dgt.n.toLocaleString('es-ES')} avisos, leídos a las ${hhmm(st.dgt.t)}.` : st.dgt.err ? 'Ahora no contesta.' : 'Se lee al elegir un destino.'} Cataluña y País Vasco no están.</p>
+      <p class="hint">${st.dgt.t ? `${st.dgt.n.toLocaleString('es-ES')} avisos, leídos a las ${hhmm(st.dgt.t)}.` : st.dgt.err ? 'Ahora no contesta.' : 'Se lee al elegir un destino.'} Cataluña y País Vasco no están.</p>`;
+    };
+    const tt = TR().status().tomtom;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Tráfico</h3><div class="navtrx">${avisos()}</div>
       <div class="navgrp">Atascos (TomTom)</div>
       ${tt.on ? `<p class="hint">Activado. ${tt.used.toLocaleString('es-ES')} consultas este mes; la app para sola en ${tt.max.toLocaleString('es-ES')}, antes de llegar al límite gratis.${tt.err ? ` <span class="bad">${esc(tt.err)}.</span>` : ''}</p><button class="navgoon navkeyx">Quitar la clave</button>`
-        : '<p class="hint">Pega aquí tu clave gratuita. Se queda solo en este aparato. Con ella, TomTom recibe por dónde va tu ruta para decirte cómo está.</p><form class="navq navkey"><input type="password" placeholder="Clave de TomTom" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary">Activar</button></form><p class="navkeyr"></p>'}</div>`;
+        : '<p class="hint">Pega aquí tu clave gratuita. Se queda solo en este aparato. Con ella, TomTom recibe por dónde va tu ruta para decirte cómo está.</p><form class="navq navkey"><input type="text" placeholder="Clave de TomTom" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary">Activar</button></form>' + (navigator.clipboard && navigator.clipboard.readText ? '<button class="navgoon navpega">Pegar la clave copiada</button>' : '') + '<p class="navkeyr"></p>'}</div>`;
     sheet.hidden = false; sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    // al llegar los avisos solo cambia su parte: el recuadro de la clave no se toca, o el iPhone cierra el teclado
+    const parte = sheet.querySelector('.navtrx'); TR().refresh(8000).then(() => { if (parte.isConnected) parte.innerHTML = avisos(); }, () => {});
+    const pg = sheet.querySelector('.navpega'); if (pg) pg.onclick = async () => {
+      const out = sheet.querySelector('.navkeyr'), c = sheet.querySelector('.navkey input');
+      try { const t = (await navigator.clipboard.readText()).trim(); if (!t) throw 0; c.value = t; out.className = 'navkeyr hint'; out.textContent = 'Pegada. Toca «Activar».'; }
+      catch { out.className = 'navkeyr hint'; out.textContent = 'No he podido leerla. Mantén el dedo en el recuadro y toca «Pegar».'; }
+    };
     const x = sheet.querySelector('.navkeyx'), fm = sheet.querySelector('.navkey');
     if (x) x.onclick = () => { TR().setKey(''); trafSheet(); };
     if (fm) fm.onsubmit = async ev => {
@@ -1194,55 +1219,107 @@
       catch (e) { out.className = 'navkeyr bad'; out.textContent = /clave/.test(e.message) ? 'TomTom no acepta esa clave. Cópiala entera, sin espacios.' : 'No he podido probarla: ' + e.message + '.'; }
     };
   }
+  // 1.1 (Jesús 24/12): tus sitios guardados que ya se sabe dónde caen, para el mapa grande y para contar cuáles usas
+  function dondeCaen(dests) { const gc = geoCache(), o = {}; for (const x of dests) { const m = String(x.query).match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/), p = m ? { lat: +m[1], lon: +m[2] } : gc[x.query]; if (p) o[x.id] = habitPoint({ name: x.name, lat: p.lat, lon: p.lon, saved: true }); } return o; }
+  function sitiosMapa() { const ds = ((D() || {}).destinations || []), w = dondeCaen(ds); return ds.filter(x => w[x.id]).map(x => ({ id: x.id, name: x.name, lat: w[x.id].lat, lon: w[x.id].lon, saved: true })); }
+  const geoTry = new Set(); let verTodos = false, busN = 0;
   function openSheet(edit) {
-    edit = edit === true;
-    const d = D() || {}, dests = d.destinations || [], rec = lsGet(RECENT, []), gc = geoCache(), g = gpsNow();
-    // puntuación por costumbre: los habituales a esta hora, arriba
-    const scored = dests.map((x, i) => { const ll = gc[x.query]; const h = habitScore(ll); const near = ll && g ? distM(g.lat, g.lon, ll.lat, ll.lon) : null; return { x, i, h, near }; })
+    edit = edit === true; busN++;
+    const LG = window.VoyagerLugares, d = D() || {}, dests = d.destinations || [], gc = geoCache(), g = gpsNow(), w = dondeCaen(dests);
+    const us = LG ? LG.uso(dests, w) : {};
+    const rec = lsGet(RECENT, []).filter(x => !dests.some(y => w[y.id] && distM(w[y.id].lat, w[y.id].lon, x.lat, x.lon) < 60));
+    // arriba, los habituales a esta hora; después, los que más usas (toques y viajes, pesan más los recientes)
+    const scored = dests.map((x, i) => { const ll = w[x.id], h = habitScore(ll), near = ll && g ? distM(g.lat, g.lon, ll.lat, ll.lon) : null; return { x, i, h, near, u: us[x.id] || { peso: 0 } }; })
       .filter(o => !(o.near != null && o.near < 150))   // no te propone ir a donde ya estás
-      .sort((a, b) => b.h.s - a.h.s || b.h.n - a.h.n);
-    const row = o => edit ? `<button class="navrow" data-x="${esc(o.x.id)}"><span class="navi">✕</span><span>Quitar ${esc(o.x.name)}</span></button>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${TR() ? '<button class="navzbebtn navtrbtn">🚦 Tráfico</button>' : ''}<button class="navzbebtn">🚫 ZBE</button></div>
-      <form class="navq"><input type="search" placeholder="Buscar una dirección o un sitio" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
-      <div class="navres"></div>
-      ${scored.length ? `<div class="navgrp">Tus destinos <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : scored).map(row).join('') : ''}
-      ${rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
-      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Con «Guardar» se queda aquí para otra vez.</p>' : ''}</div>`;
+      .sort((a, b) => (b.h.s >= 2 ? b.h.s : 0) - (a.h.s >= 2 ? a.h.s : 0) || b.u.peso - a.u.peso || b.h.n - a.h.n);
+    const usados = scored.filter(o => !o.u.sin), sin = scored.filter(o => o.u.sin);
+    const veces = u => { const n = u.viajes || 0, t = u.toques || 0; return n || t ? [n ? `${n} ${n === 1 ? 'viaje' : 'viajes'}` : '', t ? `${t} ${t === 1 ? 'toque' : 'toques'}` : ''].filter(Boolean).join(' y ') + ' en 60 días' : 'Sin usar en 60 días'; };
+    const row = o => edit ? `<div class="naved"><b>${esc(o.x.name)}</b><small>${w[o.x.id] ? veces(us[o.x.id] || {}) : 'Aún no sé dónde cae en el mapa'}</small><div><button data-fj="${esc(o.x.id)}">${(us[o.x.id] || {}).sin ? 'Mostrar' : 'Plegar'}</button><button data-mv="${esc(o.x.id)}">Mover</button><button data-x="${esc(o.x.id)}">Quitar</button></div></div>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa$/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
+    const hab = LG && !edit ? LG.habituales(dests, w).filter(p => !(g && distM(g.lat, g.lon, p.lat, p.lon) < 150)) : [];
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${LG ? '<button class="navzbebtn navtrbtn navmapbtn">Mapa</button>' : ''}${TR() ? '<button class="navzbebtn navtrbtn navtraf1">Tráfico</button>' : ''}<button class="navzbebtn navzbe1">ZBE</button></div>
+      <form class="navq"><input type="search" placeholder="Sitio, dirección o cita" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
+      <div class="navres"></div><div class="navcita"></div><div class="navlistas">
+      ${dests.length ? `<div class="navgrp">Tus sitios <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : usados).map(row).join('') : ''}
+      ${!edit && sin.length ? `<button class="navmas" aria-expanded="${verTodos}">${verTodos ? 'Esconder los que no usas' : `Los que no usas (${sin.length})`}</button>` + (verTodos ? sin.map(row).join('') : '') : ''}
+      ${hab.length ? '<div class="navgrp">Vas mucho y no lo tienes guardado</div>' + hab.map((p, i) => `<div class="navhr"><button class="navrow" data-h="${i}"><span class="navi">＋</span><span><span class="navhn">Mirando qué sitio es…</span><br><small>${p.n} viajes en 60 días</small></span></button><button class="navno" data-hn="${i}" aria-label="No proponer este sitio">✕</button></div>`).join('') : ''}
+      ${!edit && rec.length ? '<div class="navgrp">Últimos</div>' + rec.map((x, i) => `<button class="navrow" data-r="${i}"><span class="navi">↺</span><span>${esc(x.name)}</span></button>`).join('') : ''}
+      ${!dests.length && !rec.length ? '<p class="hint">Busca una dirección. Con «Guardar» se queda aquí para otra vez.</p>' : ''}</div></div>`;
     sheet.hidden = false;
     if (TR()) TR().refresh(0);   // se va pidiendo el tráfico mientras eliges
-    if (dests.some(x => !gc[x.query])) geoAll(dests).then(() => { if (!sheet.hidden && sheet.querySelector('.navq') && !sheet.querySelector('.navq input').value) openSheet(); });
-    const res = sheet.querySelector('.navres');
-    sheet.querySelector('.navzbebtn:not(.navtrbtn)').onclick = zbeListSheet;
-    const tb = sheet.querySelector('.navtrbtn'); if (tb) tb.onclick = () => { trafSheet(); TR().refresh(8000).then(() => { if (!sheet.hidden && sheet.querySelector('h3') && sheet.querySelector('h3').textContent === 'Tráfico' && !(sheet.querySelector('.navkey input') || {}).value) trafSheet(); }); };
+    const res = sheet.querySelector('.navres'), inp = sheet.querySelector('.navq input'), mio = busN;
+    const quieta = () => mio === busN && !sheet.hidden && res.isConnected && !inp.value && document.activeElement !== inp;   // nadie ha escrito ni ha cambiado de pantalla
+    // Cada sitio se busca una sola vez por sesión: antes se repetía sin parar, la hoja se volvía a pintar cada pocos segundos y
+    // el iPhone cerraba el teclado (y el dictado, que tarda en escribir). Con el cursor dentro no se repinta nunca.
+    const faltan = dests.filter(x => !w[x.id] && !geoTry.has(x.query)); faltan.forEach(x => geoTry.add(x.query));
+    if (faltan.length) geoAll(faltan).then(() => { if (quieta()) openSheet(edit); });
+    sheet.querySelector('.navzbe1').onclick = zbeListSheet;
+    const tb = sheet.querySelector('.navtraf1'); if (tb) tb.onclick = trafSheet;
+    const mb = sheet.querySelector('.navmapbtn'); if (mb) mb.onclick = () => { if (!LG.abrir({ g, sitios: sitiosMapa(), ir: p => irA(p) })) res.innerHTML = '<p class="bad">Sin conexión: no se puede dibujar el mapa.</p>'; };
     const ed = sheet.querySelector('.navedit'); if (ed) ed.onclick = () => openSheet(!edit);
+    const ms = sheet.querySelector('.navmas'); if (ms) ms.onclick = () => { verTodos = !verTodos; openSheet(); };
+    sheet.querySelectorAll('[data-fj]').forEach(b => b.onclick = () => { LG.fija(b.dataset.fj, us[b.dataset.fj].sin ? 1 : -1); const y = sheet.firstChild.scrollTop; openSheet(true); sheet.firstChild.scrollTop = y; });
     sheet.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { dropDest(b.dataset.x); openSheet(true); });
+    sheet.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
+      const x = dests.find(y => y.id === b.dataset.mv), p = w[x.id]; if (!LG) return;
+      LG.abrir({ g, to: p ? { name: x.name, lat: p.lat, lon: p.lon } : null, sitios: [], boton: 'Ponerlo aquí', ir: q => { moveDest(x, q); openSheet(true); } });
+    });
+    inp.oninput = () => { if (!inp.value && res.innerHTML) { busN++; res.innerHTML = ''; sheet.querySelector('.navlistas').hidden = false; } };   // al borrar lo escrito vuelven tus sitios
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
+    const irA = p => { if (p.id && LG) LG.toque(p.id); preview(p); };
+    // la próxima cita con lugar (hoy, en las próximas 12 h), si no es uno de tus sitios
+    if (LG && !edit) LG.agenda().then(async () => {
+      const c = LG.proximas(12 * 3600000).find(c => !LG.mios(c.l.split(',')[0], dests).length); if (!c || !quieta()) return;
+      const p = await LG.cita(c, g).catch(() => null), box = sheet.querySelector('.navcita'); if (!p || !quieta() || !box || (g && distM(g.lat, g.lon, p.lat, p.lon) < 150)) return;
+      box.innerHTML = `<div class="navgrp">Tu próxima cita</div><button class="navrow"><span class="navi">◷</span><span>${esc(p.name)}<br><small>${esc(p.porque)}</small></span></button>`;
+      box.querySelector('button').onclick = () => preview(p);
+    }).catch(() => {});
+    hab.forEach((p, i) => {
+      const b = sheet.querySelector(`[data-h="${i}"]`); b.onclick = () => preview({ name: p.name || 'Sitio habitual', lat: p.lat, lon: p.lon });
+      sheet.querySelector(`[data-hn="${i}"]`).onclick = () => { LG.noProponer(p.key); openSheet(); };
+      setTimeout(() => LG.nombra(p).catch(() => 'Sitio habitual').then(n => { p.name = n; if (b.isConnected) b.querySelector('.navhn').textContent = n; }), i * 1100);
+    });
     sheet.querySelector('.navq').onsubmit = async ev => {
       ev.preventDefault();
-      const q = sheet.querySelector('.navq input').value.trim(); if (!q) return;
-      res.innerHTML = '<p class="hint">Buscando…</p>';
-      try {
-        const vb = g ? `&viewbox=${(g.lon - .6).toFixed(3)},${(g.lat + .45).toFixed(3)},${(g.lon + .6).toFixed(3)},${(g.lat - .45).toFixed(3)}` : '';
-        const j = await fetchJ('https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=es,pt,fr&accept-language=es' + vb + '&q=' + encodeURIComponent(q));
-        if (!j.length) { res.innerHTML = '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo.</p>'; return; }
-        // si escribiste un número y el mapa no lo tiene, el sitio es la calle entera: se avisa en la lista y al llegar
-        const num = /\d/.test(q.replace(/\b\d{5}\b/g, ''));
-        const list = j.map(x => ({ name: String(x.display_name).split(',').slice(0, 2).join(','), lat: +x.lat, lon: +x.lon,
-          approx: num && !(x.address && x.address.house_number) && /highway|road|street/.test((x.class || '') + ' ' + (x.addresstype || '')) }));
-        if (g) list.sort((a, b) => distM(g.lat, g.lon, a.lat, a.lon) - distM(g.lat, g.lon, b.lat, b.lon));
-        res.innerHTML = list.map((x, i) => `<button class="navrow" data-s="${i}"><span class="navi">📍</span><span>${esc(x.name)}${g ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}${x.approx ? '<br><small>Sin ese número en el mapa: te llevo a la calle</small>' : ''}</span></button>`).join('');
-        res.querySelectorAll('[data-s]').forEach(b => b.onclick = () => preview(list[+b.dataset.s]));
-      } catch { res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
+      const q = inp.value.trim(); if (!q || !LG) return; const n = ++busN, vale = () => n === busN && !sheet.hidden && res.isConnected;
+      inp.blur(); const cb = sheet.querySelector('.navcita'); cb.innerHTML = ''; sheet.querySelector('.navlistas').hidden = true;
+      const suyos = LG.mios(q, dests), S = { cit: null, jul: null, map: null };   // null: aún buscando
+      // si has escrito uno de tus sitios o una calle con número, no hace falta molestar a JuLIÁn
+      const pregunta = LG.julianListo() && !suyos.length && !/\d/.test(q);
+      const filas = [];
+      const fila = (x, ic, sub) => { const i = filas.push(x) - 1; return `<button class="navrow" data-s="${i}"><span class="navi">${ic}</span><span>${esc(x.name)}${g && x.lat != null ? ` <small>${fmtD(distM(g.lat, g.lon, x.lat, x.lon))}</small>` : ''}${sub ? `<br><small>${sub}</small>` : ''}${x.approx ? '<br><small>Sin ese número en el mapa: te llevo a la calle</small>' : ''}</span></button>`; };
+      const pinta = () => {
+        if (!vale()) return; filas.length = 0; const ya = [], nuevo = x => { if (ya.some(y => distM(y.lat, y.lon, x.lat, x.lon) < 120)) return false; ya.push(x); return true; };
+        let h = suyos.map(x => { const p = x.lat != null ? x : w[x.id] ? Object.assign({}, w[x.id], { id: x.id }) : { id: x.id, name: x.name, query: x.query }; if (p.lat != null) ya.push(p); return fila(p, '★', 'Uno de tus sitios'); }).join('');
+        h += (S.cit || []).filter(nuevo).map(x => fila(x, '◷', 'Tu calendario: ' + esc(x.porque))).join('');
+        const js = S.jul && S.jul.sitios ? S.jul.sitios.filter(nuevo) : [];
+        if (S.jul && S.jul.porque) h += `<div class="navjul"><img src="${window.JulianChat.FOTOS.julian}" alt="JuLIÁn"><span>${esc(S.jul.porque)}</span></div>`;
+        h += js.map(x => fila(x, '✦', esc(x.donde || ''))).join('');
+        if (pregunta && !S.jul) h += `<div class="navjul"><img src="${window.JulianChat.FOTOS.julian}" alt="JuLIÁn"><span>JuLIÁn lo está mirando…</span></div>`;
+        if (S.map === null) h += '<p class="hint">Buscando en el mapa…</p>';
+        else if (S.map === false) h += '<p class="bad">Sin conexión para buscar en el mapa.</p>';
+        else { const ls = S.map.filter(nuevo); h += ls.map(x => fila(x, '⌖', [LG.etiqueta(x), x.donde].filter(Boolean).map(esc).join(' · '))).join('');
+          if (!filas.length && (!pregunta || S.jul)) h += '<p class="hint">No lo encuentro. Prueba con la calle y el pueblo, o elígelo en el mapa.</p>';
+          if (ls.length > 1) h += '<button class="navmas navvermapa">Ver estos en el mapa</button>'; }
+        res.innerHTML = h;
+        res.querySelectorAll('[data-s]').forEach(b => { const x = filas[+b.dataset.s]; b.onclick = () => x.lat != null ? irA(x) : irGuardado(x, b); });
+        const vm = res.querySelector('.navvermapa'); if (vm) vm.onclick = () => { const l = filas.filter(x => x.lat != null).map(x => Object.assign({}, x)), cerca = g ? l.filter(x => distM(g.lat, g.lon, x.lat, x.lon) < 150000) : l; LG.abrir({ g, sitios: l, encuadra: cerca.length ? cerca : l, ir: irA }); };
+      };
+      pinta();
+      // de uno en uno contra el buscador gratuito: primero el mapa, luego la cita
+      let entero = false; const mapa = LG.busca(q, g, l => { if (!entero && !S.map) { S.map = l; pinta(); } }).then(l => { entero = true; S.map = l; }, () => { S.map = false; }).then(pinta);
+      LG.agenda().then(() => mapa).then(() => LG.citas(q, g)).then(l => { S.cit = l; pinta(); }, () => {});
+      if (pregunta) LG.agenda().then(() => LG.julian(q, g, dests)).then(r => { S.jul = r; }, e => { S.jul = { porque: /PC/.test(e.message) ? 'JuLIÁn no contesta: el PC estará dormido.' : 'JuLIÁn no ha podido: ' + e.message, sitios: [] }; }).then(pinta);
     };
-    sheet.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => {
-      const x = dests[+b.dataset.d]; b.disabled = true;
+    const irGuardado = async (x, b) => {
+      b.disabled = true;
       try {
         const p = window.VoyagerTurn && await window.VoyagerTurn.geocode(x.query);
         if (!p) { b.disabled = false; res.innerHTML = '<p class="bad">No encuentro esa dirección.</p>'; return; }
-        preview({ name: x.name, lat: p.lat, lon: p.lon, saved: true });
+        irA({ id: x.id, name: x.name, lat: p.lat, lon: p.lon, saved: true });
       } catch { b.disabled = false; res.innerHTML = '<p class="bad">Sin conexión para buscar.</p>'; }
-    });
+    };
+    sheet.querySelectorAll('[data-d]').forEach(b => b.onclick = () => irGuardado(dests[+b.dataset.d], b));
     sheet.querySelectorAll('[data-r]').forEach(b => b.onclick = () => preview(rec[+b.dataset.r]));
   }
   $('#navGo').addEventListener('click', openSheet);
