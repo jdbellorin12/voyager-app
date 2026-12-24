@@ -8,7 +8,7 @@
 (() => {
   const PRUEBA = [{ id: 'paseo-de-don-carmelo', nombre: 'Paseo de Don Carmelo', sentidos: 2, p: [[40.65696, -4.68823], [40.65708, -4.68767], [40.65723, -4.68699], [40.65749, -4.68613], [40.65779, -4.68519], [40.658, -4.68452], [40.65799, -4.68441]] }];
   const CACHE = 'voyager.dashcamCalles';
-  const PARADO_S = 60, LEJOS_M = 150, MAX = 3, DIAS = 14, CERCA_M = 25, CUBRE = 0.6, SOL = 8, HUECO_S = 25;
+  const PARADO_S = 60, LEJOS_M = 150, MAX = 3, DIAS = 14, CERCA_M = 25, CUBRE = 0.6, SOL = 6, HUECO_S = 25;
   const dash = document.getElementById('dash'), D = () => window.VoyagerDB && window.VoyagerDB.db();
 
   // ---------------------------------------------------------------- Qué vídeos hacen falta
@@ -141,7 +141,7 @@
     el.hidden = !ver; abrir(false);
     if (F.length) {
       ultimo = null; q('.rt').textContent = 'Hoy no hace falta sacar vídeos de la dashcam';
-      filas('Si te pilla de camino, me falta ' + F.slice(0, MAX).map(c => c.nombre.replace(/ \(.*\)$/, '')).join(', ').replace(/, ([^,]*)$/, ' y $1') + '. Al terminar el viaje te digo qué vídeo sacar.');
+      filas('Si te pilla de camino, me falta ' + [...new Set(F.map(c => c.nombre.replace(/ \(.*\)$/, '')))].slice(0, MAX).join(', ').replace(/, ([^,]*)$/, ' y $1') + '. Al terminar el viaje te digo qué vídeo sacar.');
       q('.rmas').hidden = false; q('#recVer').hidden = true;
     } else if (ver) q('.rt').textContent = fin ? 'Antes de irte: saca los vídeos de la dashcam' : 'Saca los vídeos de la dashcam';
   }
