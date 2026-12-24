@@ -3,6 +3,7 @@
 // vídeos sacar por Wi-Fi. Si uno ya está borrado, propone otro; cuando los guardas, pasa a las calles siguientes.
 //  · Las calles, por orden, salen de dashcam_calles.json del repositorio privado; sin él, solo la calle de prueba.
 //  · Lo contestado queda en db.dashcam.h y se sincroniza: [{ id, r: 'guardado' | 'borrado', calle, s, de, a, t }]
+// v1.2: al subir de día, si no hay ninguno que sacar pero faltan calles, dice cuáles por si pillan de camino (Jesús, 24/12/2026).
 // Sale con el coche parado y en el teléfono, al empezar y al terminar cada viaje. «Luego» lo esconde hasta el siguiente.
 (() => {
   const PRUEBA = [{ id: 'paseo-de-don-carmelo', nombre: 'Paseo de Don Carmelo', sentidos: 2, p: [[40.65696, -4.68823], [40.65708, -4.68767], [40.65723, -4.68699], [40.65749, -4.68613], [40.65779, -4.68519], [40.658, -4.68452], [40.65799, -4.68441]] }];
@@ -70,12 +71,17 @@
     }
     return out;
   }
+  // Calles que aún no tienen vídeo en todos los sentidos y a las que ahora mismo les da la luz
+  function faltan() {
+    const H = hist(), n = Date.now();
+    return calles.filter(c => new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s)).size < (c.sentidos || 1) && deDia(n, c));
+  }
   function apunta(v, r) {
     const H = hist().filter(x => x.id !== v.id);
     H.push({ id: v.id, r, calle: v.calle, s: v.s, de: v.de, a: v.a, t: Date.now() });
     D().dashcam.h = H.slice(-400); window.VoyagerDB.save();
   }
-  window.VoyagerDashcam = { pide, pasadas, calles: () => calles, carga };
+  window.VoyagerDashcam = { pide, faltan, pasadas, calles: () => calles, carga };
   carga(); window.addEventListener('voyager-trip-start', carga);
 
   // ---------------------------------------------------------------- La tarjeta de «Conducir» (solo en el teléfono)
@@ -130,9 +136,14 @@
     const s = (Date.now() - quieto) / 1000;
     let ver = !luego && !dash.hidden && quieto > 0 && (fin || (anduvo ? s >= PARADO_S : Date.now() - abierto > 4000)) && (!el.hidden || junto());
     if (el.hidden === !ver) return;
-    if (ver) { lista = pide(); if (!lista.length) { luego = true; return; } }   // nada que pedir: hasta el siguiente momento
+    let F = [];
+    if (ver) { lista = pide(); if (!lista.length) { F = fin || anduvo ? [] : faltan(); if (!F.length) { luego = true; return; } } }   // nada que pedir: hasta el siguiente momento
     el.hidden = !ver; abrir(false);
-    if (ver) q('.rt').textContent = fin ? 'Antes de irte: saca los vídeos de la dashcam' : 'Saca los vídeos de la dashcam';
+    if (F.length) {
+      ultimo = null; q('.rt').textContent = 'Hoy no hace falta sacar vídeos de la dashcam';
+      filas('Si te pilla de camino, me falta ' + F.slice(0, MAX).map(c => c.nombre.replace(/ \(.*\)$/, '')).join(', ').replace(/, ([^,]*)$/, ' y $1') + '. Al terminar el viaje te digo qué vídeo sacar.');
+      q('.rmas').hidden = false; q('#recVer').hidden = true;
+    } else if (ver) q('.rt').textContent = fin ? 'Antes de irte: saca los vídeos de la dashcam' : 'Saca los vídeos de la dashcam';
   }
   const empieza = () => { luego = false; fin = false; anduvo = false; quieto = quieto || Date.now(); abierto = Date.now(); };
   const termina = () => { if (!anduvo || fin) return; luego = false; fin = true; quieto = quieto || Date.now(); el.hidden = true; pinta(); };
