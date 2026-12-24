@@ -23,8 +23,8 @@
   const memo = new Map();   // viaje|calle → pasadas
 
   // Pasadas de un viaje por una calle: { de, a, s } con s = 1 en el sentido en que está dibujada y -1 al revés
-  function pasadas(t, c) {
-    const k = t.id + '|' + c.id; if (memo.has(k)) return memo.get(k);
+  function pasadas(t, c, viva) {   // viva: un viaje sin acabar o una ruta, no se guarda el resultado
+    const k = t.id + '|' + c.id; if (!viva && memo.has(k)) return memo.get(k);
     const out = [], P = t.pts || [], la0 = c.p[0][0], lo0 = c.p[0][1], KX = 111320 * Math.cos(la0 * Math.PI / 180), KY = 110540;
     const L = c.p.map(q => [(q[1] - lo0) * KX, (q[0] - la0) * KY]), ac = [0];
     for (let i = 1; i < L.length; i++) ac.push(ac[i - 1] + Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]));
@@ -43,21 +43,23 @@
       for (let j = 0; j <= n; j++) {
         const s = donde(ax + (bx - ax) * j / n, ay + (by - ay) * j / n); if (s == null) continue;
         const h = a[2] + (b[2] - a[2]) * j / n;
-        // media vuelta: se cierra la pasada y empieza otra en el otro sentido
-        if (r && (h - r.a > HUECO_S * 1000 || (Math.abs(r.s1 - r.s0) > 40 && Math.abs(s - r.s0) < Math.abs(r.s1 - r.s0) - 40))) cierra();
-        if (!r) r = { de: h, a: h, s0: s, s1: s }; else { r.a = h; r.s1 = s; }
+        if (r && h - r.v > HUECO_S * 1000) cierra();
+        // media vuelta (s1 es lo más lejos que has llegado): la pasada se cierra ahí y empieza otra en el otro sentido. Hasta la 1.2 se
+        // comparaba con el punto anterior y, si dabas la vuelta en la misma rotonda, se perdían las dos pasadas
+        if (r && Math.abs(s - r.s1) > 40 && Math.abs(s - r.s0) < Math.abs(r.s1 - r.s0) + 1) { const q = { de: r.a, a: h, v: h, s0: r.s1, s1: s }; cierra(); r = q; }
+        else if (!r) r = { de: h, a: h, v: h, s0: s, s1: s }; else { r.v = h; if (Math.abs(s - r.s0) > Math.abs(r.s1 - r.s0)) { r.a = h; r.s1 = s; } }
       }
     }
-    cierra(); memo.set(k, out); return out;
+    cierra(); if (!viva) memo.set(k, out); return out;
   }
   const hist = () => { const d = D(); if (!d) return []; d.dashcam = d.dashcam || { h: [] }; return d.dashcam.h = d.dashcam.h || []; };
   const deDia = (t, c) => { try { return window.VoyagerSun.sunAlt(c.p[0][0], c.p[0][1], t) >= SOL; } catch { const h = new Date(t).getHours(); return h >= 9 && h < 18; } };
 
+  // La cámara borra lo más antiguo primero: si falta uno, tampoco están los anteriores
+  const desdeCuando = H => Math.max(Date.now() - DIAS * 864e5, ...H.filter(x => x.r === 'borrado').map(x => x.de + 1));
   function pide() {
     const d = D(); if (!d) return [];
-    const H = hist(), out = [];
-    // La cámara borra lo más antiguo primero: si falta uno, tampoco están los anteriores
-    const desde = Math.max(Date.now() - DIAS * 864e5, ...H.filter(x => x.r === 'borrado').map(x => x.de + 1));
+    const H = hist(), out = [], desde = desdeCuando(H);
     for (const c of calles) {
       const hay = new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s));
       if (hay.size >= (c.sentidos || 1)) continue;
@@ -76,12 +78,25 @@
     const H = hist(), n = Date.now();
     return calles.filter(c => new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s)).size < (c.sentidos || 1) && deDia(n, c));
   }
+  // v1.3, para proponer un desvío (desvio.js): las que faltan de verdad, por orden, con los sentidos que valen (s: 1 como está
+  // dibujada, -1 al revés). Fuera las que ya tienen vídeo y las que acabas de recorrer de día, aunque no lo hayas sacado aún
+  function pendientes() {
+    const d = D(); if (!d) return [];
+    const H = hist(), desde = desdeCuando(H), A = window.VoyagerApp, viva = A && A.trip && A.trip(), luego = Date.now() + 5 * 60e3, out = [];
+    for (const c of calles) {
+      if (!deDia(luego, c)) continue;
+      const hay = new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s));
+      for (const p of [...(d.trips || []).flatMap(t => pasadas(t, c)), ...(viva ? pasadas(viva, c, true) : [])]) if (p.de >= desde && deDia(p.de, c)) hay.add(p.s);
+      if (hay.size < (c.sentidos || 1)) out.push({ id: c.id, nombre: c.nombre, p: c.p, s: [1, -1].filter(s => !hay.has(s)) });
+    }
+    return out;
+  }
   function apunta(v, r) {
     const H = hist().filter(x => x.id !== v.id);
     H.push({ id: v.id, r, calle: v.calle, s: v.s, de: v.de, a: v.a, t: Date.now() });
     D().dashcam.h = H.slice(-400); window.VoyagerDB.save();
   }
-  window.VoyagerDashcam = { pide, faltan, pasadas, calles: () => calles, carga };
+  window.VoyagerDashcam = { pide, faltan, pendientes, pasadas, calles: () => calles, carga };
   carga(); window.addEventListener('voyager-trip-start', carga);
 
   // ---------------------------------------------------------------- La tarjeta de «Conducir» (solo en el teléfono)

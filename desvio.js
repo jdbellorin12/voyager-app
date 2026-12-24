@@ -1,0 +1,221 @@
+// v1.3 (Jesús, 24/12/2026: «que me dé la opción de desviarme hasta 5 min si paso cerca de una calle que quieres modelar, tanto en
+// free roam como con ruta activada»): DESVÍO PARA GRABAR UNA CALLE con la dashcam.
+// · Las calles y su orden son las de recordar.js (dashcam_calles.json, datos privados). Solo de día, y nunca una que ya tenga vídeo
+//   o por la que hayas pasado hace poco.
+// · Un aviso por viaje como mucho: «Grabar Calle X · +3 min», Sí o No. Si no contestas, se quita solo y no vuelve en ese viaje.
+// · Los 5 minutos son lo que añade el desvío entero. Con ruta, la ruta nueva menos la que llevabas. Sin ruta no se sabe a dónde vas:
+//   cuenta ir, recorrerla y volver a donde estabas, y al acabar la calle la guía se quita.
+// · Si te sales, se vuelve a calcular descontando lo ya gastado; en cuanto pasa de 5 minutos, se deja y sigues a tu destino.
+// Los cálculos los hace nav.js (Valhalla); con la app sin conexión, no hay propuesta.
+(() => {
+  const NAV = window.VoyagerNav && window.VoyagerNav._t, dash = document.getElementById('dash'); if (!NAV || !NAV.N || !dash) return;
+  const N = NAV.N, NOW = () => Date.now(), A = () => window.VoyagerApp, DC = () => window.VoyagerDashcam;
+  const MAX_S = 300, CERCA = 1500, VER_MS = 40000, CADA_MS = 15000, PETICIONES = 36;
+  // Los tiempos de Valhalla se usan tal cual: por Ávila cuenta unos 22 km/h y la Voyager hace 24 de media, paradas incluidas (81 viajes)
+  const VEZ = 'voyager.desvio', UNICAS = 'voyager.desvioUnicas';   // aviso de este viaje ya gastado · sentidos en que una calle no se puede recorrer
+  const dist = (a, b, c, d) => Math.hypot((a - c) * 110540, (b - d) * 111320 * Math.cos(a * Math.PI / 180));
+  const rumbo = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI + 360) % 360;
+  const giro = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const tf = () => Math.max(1, (N.R && N.R.tf) || 1);
+
+  // ---------------------------------------------------------------- Las calles
+  const largo = p => { let l = 0; for (let i = 1; i < p.length; i++) l += dist(...p[i - 1], ...p[i]); return l; };
+  const tramo = (c, s) => { const p = s > 0 ? c.p : [...c.p].reverse(); return { id: c.id, nombre: c.nombre.replace(/ \(.*\)$/, ''), s, p, l: largo(p) }; };
+  // Puntos por los que obligar a pasar, cada uno con su sentido: cerca del principio, cada 120 m y cerca del final (las puntas no: a veces
+  // son ya otra calle o van en sentido contrario, y con el 60 % la pasada vale)
+  function puntos(t) {
+    const n = Math.max(2, Math.ceil(t.l * .7 / 120) + 1), out = [];
+    for (let k = 0; k < n; k++) {
+      let m = t.l * (.15 + .7 * k / (n - 1)), i = 1; while (i < t.p.length - 1 && m > dist(...t.p[i - 1], ...t.p[i])) { m -= dist(...t.p[i - 1], ...t.p[i]); i++; }
+      const a = t.p[i - 1], b = t.p[i], u = Math.min(1, m / (dist(...a, ...b) || 1));
+      out.push({ lat: +(a[0] + u * (b[0] - a[0])).toFixed(6), lon: +(a[1] + u * (b[1] - a[1])).toFixed(6), type: 'through', heading: Math.round(rumbo(a, b)) % 360, heading_tolerance: 60 });
+    }
+    return out;
+  }
+  // Si otra calle que falta empieza donde acaba esta (o al revés), se hacen seguidas: hasta tres
+  function cadena(t, todos) {
+    const L = [t], pega = (a, b) => dist(...a.p[a.p.length - 1], ...b.p[0]) < 45 && giro(rumbo(a.p[a.p.length - 2], a.p[a.p.length - 1]), rumbo(b.p[0], b.p[1])) < 130;
+    for (let k = 0; k < 2; k++) {
+      const libres = todos.filter(x => !L.some(y => y.id === x.id)), d = libres.find(x => pega(L[L.length - 1], x)), a = !d && libres.find(x => pega(x, L[0]));
+      if (d) L.push(d); else if (a) L.unshift(a); else break;
+    }
+    return L;
+  }
+  // Dónde empieza y acaba cada tramo dentro de una ruta: [{ a, b }] en metros, o null si alguno no se recorre en su sentido
+  function situa(R, tr) {
+    const v = { pts: R.pts.map((p, i) => [p[0], p[1], R.cum[i] * 1000]) }, out = []; let de = 0;
+    for (const t of tr) {
+      const q = DC().pasadas(v, { id: t.id, p: t.p }, true).find(x => x.s === 1 && x.a / 1000 > de); if (!q) return null;
+      out.push({ a: q.de / 1000, b: q.a / 1000 }); de = q.a / 1000;
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- La ruta que pasa por ellas
+  // `fin`: a dónde se va después. { no: true } si no se recorre en ese sentido; null si hoy no se puede (ZBE, corte, prohibida); si falla la conexión, lanza el error
+  async function ruta(g, tr, fin) {
+    let R; try { R = await NAV.routeFrom(g, fin, N.noToll, [...(N.block || []), ...NAV.evita(g, fin)], tr.flatMap(puntos)); } catch (e) { if (/ruta 4|sin ruta/.test(e.message)) return null; throw e; }
+    const S = situa(R, tr); if (!S) return { no: true };
+    const Z = window.VoyagerZBE, T = window.VoyagerTrafico;
+    if (!N.zbeOk && NAV.zbites(R).some(h => !Z.inside(h.z, g.lat, g.lon))) return null;
+    if ((T && T.forRoute(R).some(h => h.cut)) || NAV.noPasa(R)) return null;
+    return { R, S };
+  }
+  // La misma ruta, solo hasta el metro `al`
+  function corta(R, al) {
+    let i = R.cum.findIndex(x => x >= al); if (i < 1) i = R.pts.length - 1; al = Math.min(al, R.total);
+    const u = (al - R.cum[i - 1]) / (R.cum[i] - R.cum[i - 1] || 1), a = R.pts[i - 1], b = R.pts[i], f = [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])];
+    const dur = R.dur - NAV.remainSec(R, al), steps = R.steps.filter(s => s.at < al && s.type !== 'arrive').map(s => ({ ...s, _ro: undefined })), z = steps[steps.length - 1];
+    if (z) { z.dur = Math.max(0, dur - z.t); z.dist = al - z.at; }
+    steps.push({ at: al, t: dur, type: 'arrive', mod: '', lat: f[0], lon: f[1], name: '', ref: '', dest: '', rotary: '', exits: '', cls: [], lanes: null, dist: 0, dur: 0 });
+    return { ...R, pts: [...R.pts.slice(0, i), f], cum: [...R.cum.slice(0, i), al], total: al, dur, steps };
+  }
+
+  // ---------------------------------------------------------------- Buscar una que pille cerca
+  const E = { busy: false, t: 0, n: 0, viaje: null, no: {}, of: null, fin: null };
+  const viaje = () => { const t = A() && A().trip(); return t ? t.start : null; };
+  const gastado = v => { try { return localStorage.getItem(VEZ) === String(v); } catch { return false; } };
+  const gasta = v => { try { localStorage.setItem(VEZ, String(v)); } catch {} };
+  function unicas(k) {   // sin k: las que se saben; con k: apunta una
+    let L = {}; try { L = JSON.parse(localStorage.getItem(UNICAS)) || {}; } catch {}
+    for (const x in L) if (NOW() - L[x] > 30 * 864e5) delete L[x];
+    if (k) { L[k] = NOW(); try { localStorage.setItem(UNICAS, JSON.stringify(L)); } catch {} }
+    return Object.fromEntries(Object.keys(L).map(x => [x, { nunca: true }]));
+  }
+  const ocupado = () => ['#dSheet', '#frenoBar', '#azCard', '#recuerda'].some(q => { const e = document.querySelector(q); return e && !e.hidden && e.offsetParent !== null; });
+  const guiando = () => !!(N.to && N.R && N.along != null && !N.to.vueltas && !N.to.parking && !N.arrivedT);
+  const queda = () => N.R.total - N.along;
+
+  async function busca(g) {
+    const to = N.to, R0 = N.R, P = DC().pendientes(); if (!P.length) return;
+    const todos = P.flatMap(c => c.s.map(s => tramo(c, s))), fin = to || { lat: g.lat, lon: g.lon };
+    let pedidas = 0;
+    // Una calle que ha salido muy larga no se vuelve a mirar hasta haber andado lo bastante para que pueda caber: así las primeras de
+    // la lista no gastan todas las consultas y también se miran las siguientes
+    const espera = (id, sobra) => { E.no[id] = { lat: g.lat, lon: g.lon, m: Math.max(250, sobra * 3) }; };
+    for (const c of P) {
+      if (pedidas >= 3 || E.n >= PETICIONES) return;
+      if (to && situa(R0, [tramo(c, 1)]) || to && situa(R0, [tramo(c, -1)])) continue;   // la ruta ya pasa por ella
+      const T = c.s.map(s => tramo(c, s)).map(t => ({ t, d: dist(g.lat, g.lon, ...t.p[0]) })).filter(({ t, d }) => {
+        const ya = E.no[t.id + t.s]; if (ya && (ya.nunca || dist(ya.lat, ya.lon, g.lat, g.lon) < ya.m)) return false;
+        if (d > CERCA || t.p.some((q, i) => i && cercaDe(g, t.p[i - 1], q) < 25)) return false;   // lejos, o ya vas por ella
+        const recto = d + t.l + dist(...t.p[t.p.length - 1], fin.lat, fin.lon) - (to ? dist(g.lat, g.lon, fin.lat, fin.lon) : 0);
+        return recto / 6 < MAX_S;   // en ciudad, con sus vueltas, se avanza menos de 6 m por segundo: ni pedirla
+      }).sort((a, b) => a.d - b.d);
+      for (const { t } of T) {
+        const largas = cadena(t, todos.filter(x => !(E.no[x.id + x.s] || {}).nunca)); let sobra = 1e9, pasa = false;
+        for (const tr of largas.length > 1 ? [largas, [t]] : [[t]]) {
+          if (pedidas >= 3 || E.n >= PETICIONES) return; pedidas++; E.n++;
+          const q = await ruta(g, tr, fin); if (N.to !== to || N.R !== R0) return;   // mientras tanto ha cambiado la ruta
+          if (!q || !q.no) pasa = true; if (!q || q.no) continue;
+          const extra = to ? Math.max(0, q.R.dur - NAV.remainSec(R0, N.along)) * tf() : q.R.dur;
+          if (extra > MAX_S) { sobra = Math.min(sobra, extra - MAX_S); if (extra > MAX_S * 1.6) break; continue; }
+          let sep = null;
+          if (to) {   // hasta dónde vale: donde se separan los dos caminos
+            sep = 0; for (const p of q.R.pts) { const L = NAV.locate(R0, { lat: p[0], lon: p[1] }, null); if (!L || L.d > 25) break; sep = Math.max(sep, L.along); }
+            if (sep < N.along + 200) { sobra = 0; continue; }
+          }
+          E.of = { tr, R: q.R, S: q.S, extra, t: 0, hasta: NOW() + 90000, sep, to, viaje: E.viaje }; return;
+        }
+        if (pasa) espera(t.id + t.s, Math.min(sobra, 600)); else { E.no[t.id + t.s] = { nunca: true }; unicas(t.id + t.s); }   // en ese sentido no se puede (dirección única): no se vuelve a pedir en un mes
+      }
+    }
+  }
+  function cercaDe(g, a, b) {
+    const kx = 111320 * Math.cos(g.lat * Math.PI / 180), ax = (a[1] - g.lon) * kx, ay = (a[0] - g.lat) * 110540, dx = (b[1] - a[1]) * kx, dy = (b[0] - a[0]) * 110540;
+    const u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + u * dx, ay + u * dy);
+  }
+
+  // ---------------------------------------------------------------- El aviso
+  const titulo = tr => { const n = [...new Set(tr.map(t => t.nombre))]; return n[0] + (n.length > 1 ? ` y ${n.length - 1} más` : ''); };
+  // ¿Se enseña ahora? Una vez a la vista se queda hasta que contestas, pasan 40 s o dejas atrás el cruce
+  function oferta() {
+    const o = E.of; if (!o) return null;
+    if (o.viaje !== viaje() || o.to !== N.to || N.dv || N.arrivedT || (o.to && (N.off || N.along == null || N.along > o.sep - 60)) || NOW() > o.hasta) { E.of = null; pinta(); return null; }
+    if (!o.t) {
+      const g = A().gps(); if (ocupado() || dash.hidden) return null;
+      if (o.to) { const s = NAV.nextSteps(N.R, N.along)[0]; if (s && s.at - N.along < 200 && g && g.speed > 5) return null; }   // con un giro encima no se pregunta
+      o.t = NOW(); o.hasta = NOW() + VER_MS; gasta(o.viaje);
+    }
+    return o;
+  }
+  const html = o => `<div class="navdv"><span><b>${esc(titulo(o.tr))}</b><small>Grabarla: +${Math.max(1, Math.ceil(o.extra / 60 - .1))} min</small></span><button type="button" class="si" data-dv="si">Sí</button><button type="button" data-dv="no">No</button></div>`;
+  // Lo que pone en el cartel del navegador (nav.js): la pregunta o, ya aceptado, a qué vas y el botón para dejarlo
+  function tira() {
+    if (N.dv) return `<div class="navdv"><span><b>${esc(titulo(N.dv.tr))}</b><small>Desvío para grabarla</small></span><button type="button" data-dv="deja">Dejarlo</button></div>`;
+    const o = N.to && oferta(); return o ? html(o) : '';
+  }
+  // Sin ruta no hay cartel: tarjeta propia
+  dash.insertAdjacentHTML('beforeend', '<div id="dvCard" hidden></div>');
+  const card = document.getElementById('dvCard'); let visto = '';
+  function pinta() {
+    const o = !N.to && !N.dv && oferta(), h = o ? html(o) : !N.to && E.fin && NOW() - E.fin.t < 7000 ? `<div class="navdv"><span><b>${esc(E.fin.txt)}</b></span></div>` : '';
+    if (h !== visto) { card.innerHTML = h; visto = h; } if (card.hidden === !!h) card.hidden = !h;
+  }
+  const toca = e => {
+    const b = e.target.closest && e.target.closest('[data-dv]'); if (!b) return; e.preventDefault(); const k = b.dataset.dv;
+    if (k === 'si') acepta().catch(() => {}); else if (k === 'no') { E.of = null; NAV.paint(); pinta(); } else if (k === 'deja') deja();
+  };
+  card.addEventListener('pointerdown', toca); const ban = document.getElementById('navBan'); if (ban) ban.addEventListener('pointerdown', toca);
+
+  // ---------------------------------------------------------------- Aceptado
+  const marca = (tr, S) => tr.map((t, i) => ({ ...t, ...S[i] }));
+  const mapa = R => { try { window.VoyagerTurn.corridor(R.pts); } catch {} };
+  async function acepta() {
+    const o = E.of; E.of = null; if (!o || o.to !== N.to || N.busy) return;
+    if (o.to) {
+      const R0 = N.R; if (!R0) return; o.R.tf = R0.tf; o.R.ttT = R0.ttT;
+      N.dv = { tr: marca(o.tr, o.S), extra: o.extra }; N.R = o.R; N.along = null; N.off = 0; N.offer = null; mapa(o.R); NAV.guarda();
+    } else {
+      const g = A().gps(); let { R, S, extra } = o; if (!g) return;
+      const L = NAV.locate(R, g, null);
+      if (!L || L.d > 25) {   // has seguido por otro lado mientras contestabas
+        const q = await ruta(g, o.tr, { lat: g.lat, lon: g.lon }).catch(() => null); if (N.to) return;
+        if (!q || q.no || q.R.dur > MAX_S) { E.fin = { t: NOW(), txt: q && !q.no ? 'Ya son más de 5 min' : 'Ahora no puedo llevarte' }; pinta(); return; }
+        ({ R, S } = q); extra = R.dur;
+      }
+      const C = corta(R, S[S.length - 1].b + 5), f = C.pts[C.pts.length - 1];
+      await NAV.start({ name: titulo(o.tr), lat: f[0], lon: f[1], saved: true, sitio: 1, grabar: 1 }, C, { last: null, list: [] });
+      N.dv = { tr: marca(o.tr, S), extra }; NAV.guarda(); mapa(C);
+    }
+    NAV.stat('desvio'); pinta(); NAV.paint();
+  }
+  function acaba(txt) {
+    const libre = N.to && N.to.grabar; N.dv = null;
+    if (libre) { E.fin = { t: NOW(), txt }; NAV.stop(); pinta(); } else { N.note = { t: NOW(), txt, ok: true }; NAV.guarda(); NAV.paint(); }
+    return !libre;
+  }
+  function deja(txt = 'Dejo la calle') { if (N.busy) { N.dvDeja = txt; return; } if (acaba(txt)) { N.lastTry = 0; NAV.reroute(false); } }
+  const hecho = t => N.along != null && N.along >= t.a + .6 * (t.b - t.a);   // lo mismo que pide recordar.js para dar por buena una pasada
+  // Te has salido (o la app se ha recargado): otra ruta por lo que falte, si aún cabe en los 5 minutos
+  async function recalcula(g) {
+    const D = N.dv, to = N.to, R0 = N.R, faltan = R0 ? D.tr.filter(t => !hecho(t)) : D.tr;
+    if (!faltan.length) { deja('Calle hecha'); return; }
+    N.busy = true; N.lastTry = NOW(); N.msg = 'Recalculando…'; NAV.paint(); let q = null, red = false;
+    try { q = await ruta(g, faltan, to); } catch { red = true; } finally { N.busy = false; }
+    if (N.to !== to || N.dv !== D) return;
+    const txt = N.dvDeja; N.dvDeja = null; if (txt) { deja(txt); return; }
+    if (red) { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; NAV.paint(); return; }
+    if (q && q.no) q = null;
+    const mas = q && R0 ? Math.max(0, q.R.dur - NAV.remainSec(R0, N.along || 0)) * tf() : 0;
+    if (!q || D.extra + mas > MAX_S) { deja(q ? 'Dejo la calle: más de 5 min' : 'Dejo la calle'); return; }
+    if (R0) q.R.tf = R0.tf;
+    N.dv = { tr: marca(faltan, q.S), extra: D.extra + mas }; N.R = q.R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; NAV.stat('recalc'); mapa(q.R); NAV.guarda(); NAV.paint();
+  }
+  // Lo llama nav.js en cada posición, ya situado en la ruta
+  function sigue() { const z = N.dv.tr[N.dv.tr.length - 1]; if (z.b != null && N.along != null && !N.off && N.along >= z.b - 15) acaba(N.to.grabar ? 'Calle hecha. Sigue a lo tuyo' : 'Calle hecha'); }
+
+  window.addEventListener('voyager-gps', e => {
+    try {
+      const g = e.detail, v = viaje(); if (!g || g.lat == null) return; pinta();
+      if (E.viaje !== v) Object.assign(E, { viaje: v, n: 0, no: unicas(), of: null, t: NOW() });
+      if (!v || E.busy || E.of || N.dv || gastado(v) || dash.hidden || !DC() || !DC().pendientes || NOW() - E.t < CADA_MS) return;
+      if (!(g.speed > 8) || g.heading == null || (g.acc || 99) > 40 || ocupado()) return;
+      if (N.to && (!guiando() || N.off || N.busy || N.offer || N.R.src !== 'valhalla' || queda() < 500)) return;
+      E.busy = true; E.t = NOW(); busca(g).catch(() => {}).finally(() => { E.busy = false; E.t = NOW(); if (E.of) { NAV.paint(); pinta(); } });
+    } catch {}
+  });
+  setInterval(pinta, 1000);
+  window.VoyagerDesvio = { tira, recalcula, sigue, _t: { E, tramo, puntos, cadena, situa, ruta, corta, busca, acepta, deja, oferta } };
+})();
