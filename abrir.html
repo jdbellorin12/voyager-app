@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Abrir Voyager en Bluefy</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
+<!-- Puente para el widget «Ávila en 3D»: los widgets solo abren enlaces https, y esta página salta a la app Voyager dentro de Bluefy. No lee ni guarda nada. -->
+<style>:root{color-scheme:light dark}*{box-sizing:border-box;margin:0}body{min-height:100dvh;display:grid;place-content:center;gap:16px;padding:24px;text-align:center;background:#17408f;color:#fff;font:500 17px/1.4 -apple-system,system-ui,sans-serif}h1{font-size:28px;line-height:1.15}a{color:inherit}.b{display:block;padding:18px 28px;border-radius:16px;background:#fff;color:#17408f;font-size:20px;font-weight:650;text-decoration:none}.b:active{opacity:.8}.o{font-size:15px;opacity:.85}</style></head>
+<body><h1>Voyager</h1><a class="b" id="b" href="bluefy://open?url=https%3A%2F%2Fjdbellorin12.github.io%2Fvoyager-app%2F">Abrir en Bluefy</a><a class="o" href="./">Abrir aquí, sin Bluetooth</a>
+<script>
+// Se intenta solo una vez: al volver a esta pestaña no debe saltar otra vez.
+if (!document.hidden && performance.getEntriesByType('navigation')[0]?.type === 'navigate') location.href = document.getElementById('b').href;
+</script></body></html>
