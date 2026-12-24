@@ -1,16 +1,16 @@
 // v1.3 (Jesús, 24/12/2026: «que me dé la opción de desviarme hasta 5 min si paso cerca de una calle que quieres modelar, tanto en
-// free roam como con ruta activada»): DESVÍO PARA GRABAR UNA CALLE con la dashcam.
+// free roam como con ruta activada»; y luego: «pues hasta 10 min»): DESVÍO PARA GRABAR UNA CALLE con la dashcam.
 // · Las calles y su orden son las de recordar.js (dashcam_calles.json, datos privados). Solo de día, y nunca una que ya tenga vídeo
 //   o por la que hayas pasado hace poco.
 // · Un aviso por viaje como mucho: «Grabar Calle X · +3 min», Sí o No. Si no contestas, se quita solo y no vuelve en ese viaje.
-// · Los 5 minutos son lo que añade el desvío entero. Con ruta, la ruta nueva menos la que llevabas. Sin ruta no se sabe a dónde vas:
+// · Los 10 minutos (MAX_S) son lo que añade el desvío entero. Con ruta, la ruta nueva menos la que llevabas. Sin ruta no se sabe a dónde vas:
 //   cuenta ir, recorrerla y volver a donde estabas, y al acabar la calle la guía se quita.
-// · Si te sales, se vuelve a calcular descontando lo ya gastado; en cuanto pasa de 5 minutos, se deja y sigues a tu destino.
+// · Si te sales, se vuelve a calcular descontando lo ya gastado; en cuanto pasa del límite, se deja y sigues a tu destino.
 // Los cálculos los hace nav.js (Valhalla); con la app sin conexión, no hay propuesta.
 (() => {
   const NAV = window.VoyagerNav && window.VoyagerNav._t, dash = document.getElementById('dash'); if (!NAV || !NAV.N || !dash) return;
   const N = NAV.N, NOW = () => Date.now(), A = () => window.VoyagerApp, DC = () => window.VoyagerDashcam;
-  const MAX_S = 300, CERCA = 1500, VER_MS = 40000, CADA_MS = 15000, PETICIONES = 36;
+  const MAX_S = 600, CERCA = 2500, VER_MS = 40000, CADA_MS = 15000, PETICIONES = 36;
   // Los tiempos de Valhalla se usan tal cual: por Ávila cuenta unos 22 km/h y la Voyager hace 24 de media, paradas incluidas (81 viajes)
   const VEZ = 'voyager.desvio', UNICAS = 'voyager.desvioUnicas';   // aviso de este viaje ya gastado · sentidos en que una calle no se puede recorrer
   const dist = (a, b, c, d) => Math.hypot((a - c) * 110540, (b - d) * 111320 * Math.cos(a * Math.PI / 180));
@@ -160,7 +160,7 @@
   card.addEventListener('pointerdown', toca); const ban = document.getElementById('navBan'); if (ban) ban.addEventListener('pointerdown', toca);
 
   // ---------------------------------------------------------------- Aceptado
-  const marca = (tr, S) => tr.map((t, i) => ({ ...t, ...S[i] }));
+  const marca = (tr, S) => tr.map((t, i) => ({ ...t, ...S[i], m: 0 }))   // m: metros recorridos de verdad dentro de la calle;
   const mapa = R => { try { window.VoyagerTurn.corridor(R.pts); } catch {} };
   async function acepta() {
     const o = E.of; E.of = null; if (!o || o.to !== N.to || N.busy) return;
@@ -172,7 +172,7 @@
       const L = NAV.locate(R, g, null);
       if (!L || L.d > 25) {   // has seguido por otro lado mientras contestabas
         const q = await ruta(g, o.tr, { lat: g.lat, lon: g.lon }).catch(() => null); if (N.to) return;
-        if (!q || q.no || q.R.dur > MAX_S) { E.fin = { t: NOW(), txt: q && !q.no ? 'Ya son más de 5 min' : 'Ahora no puedo llevarte' }; pinta(); return; }
+        if (!q || q.no || q.R.dur > MAX_S) { E.fin = { t: NOW(), txt: q && !q.no ? `Ya son más de ${MAX_S / 60} min` : 'Ahora no puedo llevarte' }; pinta(); return; }
         ({ R, S } = q); extra = R.dur;
       }
       const C = corta(R, S[S.length - 1].b + 5), f = C.pts[C.pts.length - 1];
@@ -187,8 +187,8 @@
     return !libre;
   }
   function deja(txt = 'Dejo la calle') { if (N.busy) { N.dvDeja = txt; return; } if (acaba(txt)) { N.lastTry = 0; NAV.reroute(false); } }
-  const hecho = t => N.along != null && N.along >= t.a + .6 * (t.b - t.a);   // lo mismo que pide recordar.js para dar por buena una pasada
-  // Te has salido (o la app se ha recargado): otra ruta por lo que falte, si aún cabe en los 5 minutos
+  const hecho = t => t.m >= .6 * (t.b - t.a);   // lo mismo que pide recordar.js para dar por buena una pasada
+  // Te has salido (o la app se ha recargado): otra ruta por lo que falte, si aún cabe en el límite
   async function recalcula(g) {
     const D = N.dv, to = N.to, R0 = N.R, faltan = R0 ? D.tr.filter(t => !hecho(t)) : D.tr;
     if (!faltan.length) { deja('Calle hecha'); return; }
@@ -199,12 +199,18 @@
     if (red) { N.err = 'Sin conexión para calcular la ruta. Lo vuelvo a intentar…'; NAV.paint(); return; }
     if (q && q.no) q = null;
     const mas = q && R0 ? Math.max(0, q.R.dur - NAV.remainSec(R0, N.along || 0)) * tf() : 0;
-    if (!q || D.extra + mas > MAX_S) { deja(q ? 'Dejo la calle: más de 5 min' : 'Dejo la calle'); return; }
+    if (!q || D.extra + mas > MAX_S) { deja(q ? `Dejo la calle: más de ${MAX_S / 60} min` : 'Dejo la calle'); return; }
     if (R0) q.R.tf = R0.tf;
     N.dv = { tr: marca(faltan, q.S), extra: D.extra + mas }; N.R = q.R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; NAV.stat('recalc'); mapa(q.R); NAV.guarda(); NAV.paint();
   }
   // Lo llama nav.js en cada posición, ya situado en la ruta
-  function sigue() { const z = N.dv.tr[N.dv.tr.length - 1]; if (z.b != null && N.along != null && !N.off && N.along >= z.b - 15) acaba(N.to.grabar ? 'Calle hecha. Sigue a lo tuyo' : 'Calle hecha'); }
+  function sigue() {
+    const D = N.dv, z = D.tr[D.tr.length - 1], al = N.along; if (z.b == null || al == null || N.off) return;
+    // solo cuenta lo avanzado seguido: si te saltas la calle y sales a la ruta más adelante, el salto no vale como pasada
+    if (D.R === N.R.got && al > D.u && al - D.u < 80) for (const t of D.tr) t.m += Math.max(0, Math.min(al, t.b) - Math.max(D.u, t.a));
+    D.R = N.R.got; D.u = al;
+    if (al >= z.b - 15) acaba(!D.tr.some(hecho) ? 'Dejo la calle' : N.to.grabar ? 'Calle hecha. Sigue a lo tuyo' : 'Calle hecha');
+  }
 
   window.addEventListener('voyager-gps', e => {
     try {
