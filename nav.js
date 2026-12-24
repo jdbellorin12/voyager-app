@@ -379,7 +379,7 @@
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
     N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
-    N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0; N.sig = null; N.no = [];
+    N.dv = null; N.dvDeja = null; N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0; N.sig = null; N.no = [];
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
     recentAdd((to.stop && to.stop.final) || to);
@@ -387,12 +387,14 @@
     if (R) { N.R = R; map(R); N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
   }
-  function stop() { N.pre = null; N.sig = null; N.no = []; N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
+  function stop() { N.dv = null; N.dvDeja = null; N.pre = null; N.sig = null; N.no = []; N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
+  const DV = () => window.VoyagerDesvio;   // v1.3: desvío para grabar una calle (desvio.js); N.dv = el que está en marcha
   function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
   async function reroute(first) {
     const g = gpsNow(); if (!N.to || N.busy) return;
     if (!g) { N.err = 'Esperando al GPS…'; paint(); return; }
     if (NOW() - N.lastTry < (first ? 0 : N.err ? 8000 : 3000)) return;   // v98: antes esperaba 8 s entre un cálculo y otro
+    if (N.dv && DV()) { await DV().recalcula(g); return; }
     if (N.to.vueltas) { if (!first && await sigueVuelta(g)) return; await otraVuelta(g, false, !!N.R); return; }
     N.busy = true; N.lastTry = NOW(); if (!first) N.msg = 'Recalculando…'; paint();
     try {
@@ -411,7 +413,7 @@
   // ---------------------------------------------------------------- v95: dar vueltas para aparcar (qué calles y en qué orden: vueltas.js)
   // N.to.vueltas = { c: el destino de verdad, Z: zonas, i: en cuál estás, t0: cuándo empezaste, tz: cuándo llegaste a esta zona, n, visto }
   const VT = () => window.VoyagerVueltas;
-  const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
+  const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk, ...(N.dv ? { dv: N.dv } : {}) });
   async function rutaVuelta(g, z, visto, c) {
     const V = await VT().vuelta(g, z, visto, N.zbeOk); let P = V.P; if (!P.length) return null;
     const EV = evita(g, c || z); P = P.filter(p => !EV.some(x => distM(p.lat, p.lon, x.lat, x.lon) < 30)); if (!P.length) return null;
@@ -537,7 +539,7 @@
 
   // Conduciendo, cada minuto: si hay algo cortado por delante se cambia de camino solo; si hay otro más rápido, se propone
   async function trafficTick(g) {
-    const R = N.R; if (N.to.vueltas || !TR() || !R || N.along == null || N.arrivedT || N.busy || N.tbusy || N.off || NOW() - (N.tchk || 0) < 60000) return;
+    const R = N.R; if (N.dv || N.to.vueltas || !TR() || !R || N.along == null || N.arrivedT || N.busy || N.tbusy || N.off || NOW() - (N.tchk || 0) < 60000) return;
     N.tchk = NOW(); N.tbusy = true;
     try {
       await TR().refresh(20000); if (N.R !== R || N.busy) return;
@@ -560,7 +562,7 @@
   // v97 (Jesús 23/12): junto al destino, quien se sale dos veces del camino ya está buscando sitio. Antes las vueltas solo
   // empezaban en la misma puerta, y si dabas la vuelta una calle antes la app insistía en llevarte a ella
   function yaBusca(g) {
-    if (!N.busca || N.to.vueltas || N.arrivedT || N.busy || N.err || NOW() - N.lastTry < 3000 || g.speed > 45 || distM(g.lat, g.lon, N.to.lat, N.to.lon) > 250) return false;
+    if (!N.busca || N.dv || N.to.vueltas || N.arrivedT || N.busy || N.err || NOW() - N.lastTry < 3000 || g.speed > 45 || distM(g.lat, g.lon, N.to.lat, N.to.lon) > 250) return false;
     if (++N.desv < 2) return false;
     const de = N.to, pre = N.pre && N.pre.then(x => ({ P: x.P, R: null }));   // la vuelta preparada salía de la puerta: se pide otra desde aquí
     N.arrivedT = NOW(); buscar(metaVueltas(de), g, pre, true).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; N.arrivedT = 0; } });
@@ -621,6 +623,7 @@
         if (yaBusca(g)) return; N.msg = 'Recalculando…'; reroute(false);
       }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
+    if (N.dv && DV()) { DV().sigue(); if (!N.to) return; }
     if (N.to.vueltas) { vueltasTick(g); paint(); return; }
     // v83: por el camino se vuelve a mirar cada minuto (la hora de llegada cambia): si ahora te multarían, cambia la ruta sola
     if (!N.zbeOk && !N.arrivedT && !N.busy && N.along != null && NOW() - (N.zchk || 0) > 60000 && ZB()) {
@@ -637,7 +640,7 @@
     }
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
-    if (!N.arrivedT && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); if (N.busca) { const de = N.to; buscar(metaVueltas(de), g, N.pre).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; } }); } else if (N.to.stop) setTimeout(() => review(N.to), 1500); }
+    if (!N.arrivedT && !N.dv && N.along != null && (dTo < 35 || (left < 30 && (dTo < 70 || (g.speed != null && g.speed < 3))))) { N.arrivedT = NOW(); stat('llegada'); if (N.busca) { const de = N.to; buscar(metaVueltas(de), g, N.pre).then(ok => { if (!ok && N.to === de) { N.busca = false; N.sinV = true; } }); } else if (N.to.stop) setTimeout(() => review(N.to), 1500); }
     // v79: «Has llegado» ya no corta la guía si sigues andando: si te alejas más de 80 m, vuelve a guiarte
     // (antes, en la calle Bécquer, dejó de dar indicaciones antes de llegar). Se termina sola solo con la Voyager parada.
     // si aun así te alejas buscando sitio, empiezan las vueltas (salvo que las hayas quitado para este destino)
@@ -707,7 +710,7 @@
       else {
         const d = s.at - along, ro = roOf(R, s),
           // v83 (Jesús 22/12): en las rotondas, el dibujo y solo el número de salida
-          tx = ro ? { t: s.exit ? `${ord(s.exit)} salida` : ro.w, n: '' } : s.type === 'arrive' && N.to.vueltas ? { t: 'Enseguida, otra vuelta', n: '' } : stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
+          tx = ro ? { t: s.exit ? `${ord(s.exit)} salida` : ro.w, n: '' } : s.type === 'arrive' && N.to.vueltas ? { t: 'Enseguida, otra vuelta', n: '' } : s.type === 'arrive' && N.to.grabar ? { t: 'Fin del desvío', n: '' } : stepText(s), lanes = d < 800 ? lanesHtml(s) : '';
         kind = N.msg ? 'gray' : signKind(R, s);
         const refs = ro ? '' : plates(s.ref), ex = s.exits && /ramp|fork/.test(s.type) ? `<span class="navexit">SALIDA ${esc(String(s.exits).split(';')[0])}</span>` : '';
         html = `<div class="navmain${ro ? ' ro' : ''}"><div class="navico">${arrowSvg(s, R)}</div><div class="navtx"><div class="navd">${N.msg ? esc(N.msg) : fmtD(d)}${ex}</div>`
@@ -738,6 +741,8 @@
       if (o) av = `<div class="navtraf ok"><span><b>${hm(o.save / 60)} menos</b></span><button class="navswap">Cambiar</button></div>`;
       else if (h && h.cut) av = ht; else av = nota || ht || '';
     }
+    // v1.3: la calle para grabar, solo si no hay nada más importante que decir (una ZBE, un corte, otro camino)
+    if (R && DV() && !N.arrivedT && !/navzbew|navswap|navtraf l[23]/.test(av)) av = DV().tira() || av;
     html += av || nota;
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
@@ -1325,9 +1330,9 @@
   $('#navGo').addEventListener('click', openSheet);
 
   // Si la app se recarga a mitad de camino, sigue guiando
-  const s0 = saved(); if (s0) { N.to = s0.to; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = !!s0.zbeOk; paint(); }
+  const s0 = saved(); if (s0) { N.to = s0.to; N.dv = s0.dv || null; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = !!s0.zbeOk; paint(); }
   setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
