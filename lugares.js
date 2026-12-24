@@ -29,6 +29,10 @@
     if (u && u.d === id && NOW() - u.t < 600000) return;   // tocar dos veces seguidas es un toque
     l.push({ id: 'g' + NOW(), d: id, t: NOW() }); d.destGo = l.slice(-300); DB().save();
   }
+  // Lo que decides tú manda sobre la cuenta: 1 = siempre a la vista, -1 = plegado. PIN0: lo que dijo Jesús el 24/12/2026.
+  const PIN0 = { d7: 1, d5: -1 };
+  const pin1 = id => { const x = ((D() || {}).destPin || {})[id]; return x ? x.v : PIN0[id] || 0; };
+  function fija(id, v) { const d = D(); if (!d) return; (d.destPin = d.destPin || {})[id] = { v, t: NOW() }; DB().save(); }
   const VENTANA = 60 * DIA;
   const finales = () => ((D() || {}).diary || []).filter(x => x.line && x.line.length > 1 && x.start).map(x => { const b = x.line[x.line.length - 1]; return { lat: b[0], lon: b[1], t: x.start }; });
   // donde: {id: {lat, lon}} de los que ya se sabe dónde caen. Cada final de viaje cuenta solo para el sitio más cercano (≤ 300 m).
@@ -45,6 +49,7 @@
       const o = u[x.id], alta = /^d\d{12,}$/.test(x.id) ? +x.id.slice(1) : 0;
       // sin usar: ni un toque ni un viaje en 60 días. Casa, lo recién guardado y lo que aún no se sabe dónde cae no se esconden
       o.sin = !o.toques && !o.viajes && !!donde[x.id] && !/casa$/i.test(x.name.trim()) && t - alta > 21 * DIA;
+      const v = pin1(x.id); if (v) o.sin = v < 0;
     }
     return u;
   }
@@ -265,5 +270,5 @@
     const pts = R ? R.pts : [[to.lat, to.lon]]; if (pts.length > 1) mm.fitBounds(pts, { padding: [18, 18], maxZoom: 16, animate: false }); else mm.setView(pts[0], 16, { animate: false });
   }
 
-  window.VoyagerLugares = { toque, uso, habituales, noProponer, busca, mios, agenda, proximas, cuando, citas, cita, nombra, etiqueta, julian, julianListo, abrir, cerrar, miniMapa, _t: { ordena, deNominatim, dePhoton, situa, llano, S: () => S, map: () => map } };
+  window.VoyagerLugares = { toque, uso, fija, fijado: pin1, habituales, noProponer, busca, mios, agenda, proximas, cuando, citas, cita, nombra, etiqueta, julian, julianListo, abrir, cerrar, miniMapa, _t: { ordena, deNominatim, dePhoton, situa, llano, S: () => S, map: () => map } };
 })();

@@ -1484,6 +1484,7 @@
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     // 1.1: toques en tus sitios (qué destinos usas de verdad) y sitios que no quieres que se propongan
     db.destGo = byId(db.destGo, data.destGo).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-300);
+    for (const [k, x] of Object.entries(data.destPin || {})) { const m = (db.destPin = db.destPin || {})[k]; if (!m || (x.t || 0) > (m.t || 0)) db.destPin[k] = x; }
     db.destNo = [...new Set([...(db.destNo || []), ...(data.destNo || [])])].slice(-50);
     // cruces aprendidos: de cada sitio se queda la copia con más pasadas
     const tm = new Map((db.turns || []).map(x => [x.id, x]));

@@ -1183,22 +1183,33 @@
   function moveDest(x, p) {
     const d = D(); if (!d) return; const id = 'd' + NOW();
     d.destinations = d.destinations.map(y => y.id === x.id ? { id, name: x.name, query: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` } : y);
+    const LG = window.VoyagerLugares, v = LG ? LG.fijado(x.id) : 0; if (v) LG.fija(id, v);
     d.deleted = [...(d.deleted || []), x.id].slice(-500); d.destGo = (d.destGo || []).map(g => g.d === x.id ? { id: g.id + 'm', d: id, t: g.t } : g); window.VoyagerDB.save();
   }
   // Tráfico: de dónde salen los avisos, los cortes de Ávila apuntados y la clave de TomTom (se queda en este aparato)
   function trafSheet() {
-    const st = TR().status(), L = TR().avila(), f = x => String(x).split('-').reverse().slice(0, 2).map(Number).join('/'), tt = st.tomtom;
+    busN++; const avisos = () => {
+    const st = TR().status(), L = TR().avila(), f = x => String(x).split('-').reverse().slice(0, 2).map(Number).join('/');
     const when = c => [c.desde && c.hasta ? (c.desde === c.hasta ? `el ${f(c.desde)}` : `del ${f(c.desde)} al ${f(c.hasta)}`) : c.hasta ? `hasta el ${f(c.hasta)}` : c.desde ? `desde el ${f(c.desde)}` : '', c.horas ? c.horas.map(h => `de ${h[0]} a ${h[1]}`).join(' y ') : ''].filter(Boolean).join(', ');
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Tráfico</h3>
-      <div class="navgrp">Cortes y obras en Ávila</div>
+    return `<div class="navgrp">Cortes y obras en Ávila</div>
       ${L.length ? L.map(c => `<div class="navzl ${c.tipo === 'corte' ? 'multa' : 'cuidado'}"><b>${esc(c.calle)}</b> · ${c.tipo === 'corte' ? 'cortada' : c.tipo === 'previsto' ? 'corte previsto, sin confirmar' : 'obras'}${when(c) ? ' · ' + when(c) : ''}<br><small>${esc(c.nota || '')}</small></div>`).join('') : '<p class="hint">Ahora no hay ninguno apuntado.</p>'}
       <p class="hint">${st.avila.rev ? `Revisado el ${new Date(st.avila.rev).toLocaleString('es-ES', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}. ` : ''}Sale de la prensa local: alguno se puede escapar.</p>
       <div class="navgrp">Carreteras (DGT)</div>
-      <p class="hint">${st.dgt.t ? `${st.dgt.n.toLocaleString('es-ES')} avisos, leídos a las ${hhmm(st.dgt.t)}.` : st.dgt.err ? 'Ahora no contesta.' : 'Se lee al elegir un destino.'} Cataluña y País Vasco no están.</p>
+      <p class="hint">${st.dgt.t ? `${st.dgt.n.toLocaleString('es-ES')} avisos, leídos a las ${hhmm(st.dgt.t)}.` : st.dgt.err ? 'Ahora no contesta.' : 'Se lee al elegir un destino.'} Cataluña y País Vasco no están.</p>`;
+    };
+    const tt = TR().status().tomtom;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Tráfico</h3><div class="navtrx">${avisos()}</div>
       <div class="navgrp">Atascos (TomTom)</div>
       ${tt.on ? `<p class="hint">Activado. ${tt.used.toLocaleString('es-ES')} consultas este mes; la app para sola en ${tt.max.toLocaleString('es-ES')}, antes de llegar al límite gratis.${tt.err ? ` <span class="bad">${esc(tt.err)}.</span>` : ''}</p><button class="navgoon navkeyx">Quitar la clave</button>`
-        : '<p class="hint">Pega aquí tu clave gratuita. Se queda solo en este aparato. Con ella, TomTom recibe por dónde va tu ruta para decirte cómo está.</p><form class="navq navkey"><input type="password" placeholder="Clave de TomTom" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary">Activar</button></form><p class="navkeyr"></p>'}</div>`;
+        : '<p class="hint">Pega aquí tu clave gratuita. Se queda solo en este aparato. Con ella, TomTom recibe por dónde va tu ruta para decirte cómo está.</p><form class="navq navkey"><input type="text" placeholder="Clave de TomTom" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary">Activar</button></form>' + (navigator.clipboard && navigator.clipboard.readText ? '<button class="navgoon navpega">Pegar la clave copiada</button>' : '') + '<p class="navkeyr"></p>'}</div>`;
     sheet.hidden = false; sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    // al llegar los avisos solo cambia su parte: el recuadro de la clave no se toca, o el iPhone cierra el teclado
+    const parte = sheet.querySelector('.navtrx'); TR().refresh(8000).then(() => { if (parte.isConnected) parte.innerHTML = avisos(); }, () => {});
+    const pg = sheet.querySelector('.navpega'); if (pg) pg.onclick = async () => {
+      const out = sheet.querySelector('.navkeyr'), c = sheet.querySelector('.navkey input');
+      try { const t = (await navigator.clipboard.readText()).trim(); if (!t) throw 0; c.value = t; out.className = 'navkeyr hint'; out.textContent = 'Pegada. Toca «Activar».'; }
+      catch { out.className = 'navkeyr hint'; out.textContent = 'No he podido leerla. Mantén el dedo en el recuadro y toca «Pegar».'; }
+    };
     const x = sheet.querySelector('.navkeyx'), fm = sheet.querySelector('.navkey');
     if (x) x.onclick = () => { TR().setKey(''); trafSheet(); };
     if (fm) fm.onsubmit = async ev => {
@@ -1211,7 +1222,7 @@
   // 1.1 (Jesús 24/12): tus sitios guardados que ya se sabe dónde caen, para el mapa grande y para contar cuáles usas
   function dondeCaen(dests) { const gc = geoCache(), o = {}; for (const x of dests) { const m = String(x.query).match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/), p = m ? { lat: +m[1], lon: +m[2] } : gc[x.query]; if (p) o[x.id] = habitPoint({ name: x.name, lat: p.lat, lon: p.lon, saved: true }); } return o; }
   function sitiosMapa() { const ds = ((D() || {}).destinations || []), w = dondeCaen(ds); return ds.filter(x => w[x.id]).map(x => ({ id: x.id, name: x.name, lat: w[x.id].lat, lon: w[x.id].lon, saved: true })); }
-  let verTodos = false, busN = 0;
+  const geoTry = new Set(); let verTodos = false, busN = 0;
   function openSheet(edit) {
     edit = edit === true; busN++;
     const LG = window.VoyagerLugares, d = D() || {}, dests = d.destinations || [], gc = geoCache(), g = gpsNow(), w = dondeCaen(dests);
@@ -1223,7 +1234,7 @@
       .sort((a, b) => (b.h.s >= 2 ? b.h.s : 0) - (a.h.s >= 2 ? a.h.s : 0) || b.u.peso - a.u.peso || b.h.n - a.h.n);
     const usados = scored.filter(o => !o.u.sin), sin = scored.filter(o => o.u.sin);
     const veces = u => { const n = u.viajes || 0, t = u.toques || 0; return n || t ? [n ? `${n} ${n === 1 ? 'viaje' : 'viajes'}` : '', t ? `${t} ${t === 1 ? 'toque' : 'toques'}` : ''].filter(Boolean).join(' y ') + ' en 60 días' : 'Sin usar en 60 días'; };
-    const row = o => edit ? `<div class="navhr"><button class="navrow" data-x="${esc(o.x.id)}"><span class="navi">✕</span><span>Quitar ${esc(o.x.name)}<br><small>${w[o.x.id] ? veces(us[o.x.id] || {}) : 'Aún no sé dónde cae en el mapa'}</small></span></button><button class="navno navmv" data-mv="${esc(o.x.id)}" aria-label="Mover ${esc(o.x.name)} en el mapa">Mover</button></div>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa$/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
+    const row = o => edit ? `<div class="naved"><b>${esc(o.x.name)}</b><small>${w[o.x.id] ? veces(us[o.x.id] || {}) : 'Aún no sé dónde cae en el mapa'}</small><div><button data-fj="${esc(o.x.id)}">${(us[o.x.id] || {}).sin ? 'Mostrar' : 'Plegar'}</button><button data-mv="${esc(o.x.id)}">Mover</button><button data-x="${esc(o.x.id)}">Quitar</button></div></div>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa$/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
     const hab = LG && !edit ? LG.habituales(dests, w).filter(p => !(g && distM(g.lat, g.lon, p.lat, p.lon) < 150)) : [];
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${LG ? '<button class="navzbebtn navtrbtn navmapbtn">Mapa</button>' : ''}${TR() ? '<button class="navzbebtn navtrbtn navtraf1">Tráfico</button>' : ''}<button class="navzbebtn navzbe1">ZBE</button></div>
       <form class="navq"><input type="search" placeholder="Sitio, dirección o cita" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
@@ -1236,19 +1247,23 @@
     sheet.hidden = false;
     if (TR()) TR().refresh(0);   // se va pidiendo el tráfico mientras eliges
     const res = sheet.querySelector('.navres'), inp = sheet.querySelector('.navq input'), mio = busN;
-    const quieta = () => mio === busN && !sheet.hidden && res.isConnected && !inp.value;   // nadie ha escrito ni ha cambiado de pantalla
-    if (dests.some(x => !w[x.id] && !gc[x.query])) geoAll(dests).then(() => { if (quieta()) openSheet(edit); });
+    const quieta = () => mio === busN && !sheet.hidden && res.isConnected && !inp.value && document.activeElement !== inp;   // nadie ha escrito ni ha cambiado de pantalla
+    // Cada sitio se busca una sola vez por sesión: antes se repetía sin parar, la hoja se volvía a pintar cada pocos segundos y
+    // el iPhone cerraba el teclado (y el dictado, que tarda en escribir). Con el cursor dentro no se repinta nunca.
+    const faltan = dests.filter(x => !w[x.id] && !geoTry.has(x.query)); faltan.forEach(x => geoTry.add(x.query));
+    if (faltan.length) geoAll(faltan).then(() => { if (quieta()) openSheet(edit); });
     sheet.querySelector('.navzbe1').onclick = zbeListSheet;
-    const tb = sheet.querySelector('.navtraf1'); if (tb) tb.onclick = () => { trafSheet(); TR().refresh(8000).then(() => { if (!sheet.hidden && sheet.querySelector('h3') && sheet.querySelector('h3').textContent === 'Tráfico' && !(sheet.querySelector('.navkey input') || {}).value) trafSheet(); }); };
+    const tb = sheet.querySelector('.navtraf1'); if (tb) tb.onclick = trafSheet;
     const mb = sheet.querySelector('.navmapbtn'); if (mb) mb.onclick = () => { if (!LG.abrir({ g, sitios: sitiosMapa(), ir: p => irA(p) })) res.innerHTML = '<p class="bad">Sin conexión: no se puede dibujar el mapa.</p>'; };
     const ed = sheet.querySelector('.navedit'); if (ed) ed.onclick = () => openSheet(!edit);
     const ms = sheet.querySelector('.navmas'); if (ms) ms.onclick = () => { verTodos = !verTodos; openSheet(); };
+    sheet.querySelectorAll('[data-fj]').forEach(b => b.onclick = () => { LG.fija(b.dataset.fj, us[b.dataset.fj].sin ? 1 : -1); const y = sheet.firstChild.scrollTop; openSheet(true); sheet.firstChild.scrollTop = y; });
     sheet.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { dropDest(b.dataset.x); openSheet(true); });
     sheet.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
       const x = dests.find(y => y.id === b.dataset.mv), p = w[x.id]; if (!LG) return;
       LG.abrir({ g, to: p ? { name: x.name, lat: p.lat, lon: p.lon } : null, sitios: [], boton: 'Ponerlo aquí', ir: q => { moveDest(x, q); openSheet(true); } });
     });
-    inp.oninput = () => { if (!inp.value && res.innerHTML) { openSheet(edit); sheet.querySelector('.navq input').focus(); } };   // al borrar lo escrito vuelven tus sitios
+    inp.oninput = () => { if (!inp.value && res.innerHTML) { busN++; res.innerHTML = ''; sheet.querySelector('.navlistas').hidden = false; } };   // al borrar lo escrito vuelven tus sitios
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
     sheet.onclick = ev => { if (ev.target === sheet) sheet.hidden = true; };
     const irA = p => { if (p.id && LG) LG.toque(p.id); preview(p); };
