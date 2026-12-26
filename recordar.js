@@ -4,9 +4,12 @@
 //  · Las calles, por orden, salen de dashcam_calles.json del repositorio privado; sin él, solo la calle de prueba.
 //  · Lo contestado queda en db.dashcam.h y se sincroniza: [{ id, r: 'guardado' | 'borrado', calle, s, de, a, t }]
 // v1.2: al subir de día, si no hay ninguno que sacar pero faltan calles, dice cuáles por si pillan de camino (Jesús, 24/12/2026).
+// v1.4: en la misma tarjeta salen los RECADOS, cosas sueltas que hay que grabar y que no son de una calle (Jesús, 26/12/2026). Cada uno
+// sale en todos los viajes, también de noche, hasta que se marca como mandado; queda en db.dashcam.h con id 'recado|…' y r: 'hecho'.
 // Sale con el coche parado y en el teléfono, al empezar y al terminar cada viaje. «Luego» lo esconde hasta el siguiente.
 (() => {
   const PRUEBA = [{ id: 'paseo-de-don-carmelo', nombre: 'Paseo de Don Carmelo', sentidos: 2, p: [[40.65696, -4.68823], [40.65708, -4.68767], [40.65723, -4.68699], [40.65749, -4.68613], [40.65779, -4.68519], [40.658, -4.68452], [40.65799, -4.68441]] }];
+  const RECADOS = [{ id: 'recado|intermitentes', t: 'Graba los intermitentes de la Voyager', d: 'Con el móvil y el coche parado: izquierda, derecha y emergencia, con sonido. Luego manda el vídeo al chat de Juego Ávila.' }];
   const CACHE = 'voyager.dashcamCalles';
   const PARADO_S = 60, LEJOS_M = 150, MAX = 3, DIAS = 14, CERCA_M = 25, CUBRE = 0.6, SOL = 6, HUECO_S = 25;
   const dash = document.getElementById('dash'), D = () => window.VoyagerDB && window.VoyagerDB.db();
@@ -91,12 +94,13 @@
     }
     return out;
   }
+  const recado = () => D() && RECADOS.find(x => !hist().some(y => y.id === x.id && y.r === 'hecho')) || null;
   function apunta(v, r) {
     const H = hist().filter(x => x.id !== v.id);
     H.push({ id: v.id, r, calle: v.calle, s: v.s, de: v.de, a: v.a, t: Date.now() });
     D().dashcam.h = H.slice(-400); window.VoyagerDB.save();
   }
-  window.VoyagerDashcam = { pide, faltan, pendientes, pasadas, calles: () => calles, carga };
+  window.VoyagerDashcam = { recado, pide, faltan, pendientes, pasadas, calles: () => calles, carga };
   carga(); window.addEventListener('voyager-trip-start', carga);
 
   // ---------------------------------------------------------------- La tarjeta de «Conducir» (solo en el teléfono)
@@ -116,18 +120,26 @@
         <li>Ya en casa, guárdalos en Archivos › iCloud Drive › <b>VIDEOS</b>.</li></ol></details>
       <button type="button" id="recYa">Ya están guardados</button>
     </div>
+    <div class="rrec" hidden><b></b><p></p><button type="button" id="recHecho"></button></div>
     <div class="rbt"><button type="button" id="recVer">Ver cuáles</button><button type="button" id="recLuego">Luego</button></div>`;
   dash.appendChild(el);
   const q = s => el.querySelector(s);
-  let luego = false, quieto = Date.now(), anduvo = false, g = null, abierto = Date.now(), fin = false, motor = false, lista = [], ultimo = null;
+  let luego = false, quieto = Date.now(), anduvo = false, g = null, abierto = Date.now(), fin = false, motor = false, lista = [], ultimo = null, rec = null;
   const abrir = si => { q('.rmas').hidden = !si; q('#recVer').hidden = si; el.classList.toggle('grande', si); };
   function filas(nota) {
     q('.rnota').hidden = !nota; q('.rnota').textContent = nota || ''; q('#recDes').hidden = !ultimo;
     q('.rlista').innerHTML = lista.map((v, i) => `<div class="rv"><span><b>${dia(v.de)}, de ${hm(v.de - 60e3)} a ${hm(v.a + 60e3)}</b><small>${esc(v.nombre)}</small></span><button type="button" data-borrado="${i}">Está borrado</button></div>`).join('');
     q('#recYa').hidden = !lista.length; q('details').hidden = !lista.length;
     q('#recYa').textContent = lista.length === 1 ? 'Ya está guardado' : 'Ya están guardados';
-    q('#recLuego').textContent = lista.length ? 'Luego' : 'Vale';
+    q('#recLuego').textContent = lista.length || recado() ? 'Luego' : 'Vale';
   }
+  function pintaRec(solo) {   // `solo`: no hay nada más que pedir y su título es ya el de la tarjeta
+    const x = q('.rrec'), hecho = rec && recado() !== rec; x.hidden = !rec; if (!rec) return;
+    x.classList.toggle('solo', solo); q('.rrec b').textContent = rec.t; q('.rrec b').hidden = solo;
+    q('.rrec p').textContent = hecho ? 'Apuntado, gracias.' : rec.d; q('#recHecho').textContent = hecho ? 'Me he equivocado, falta' : 'Ya lo he mandado';
+    q('#recLuego').textContent = lista.length || !hecho ? 'Luego' : 'Vale';
+  }
+  q('#recHecho').onclick = () => { apunta(rec, recado() === rec ? 'hecho' : 'anulado'); pintaRec(q('.rrec').classList.contains('solo')); };
   q('#recVer').onclick = () => { ultimo = null; filas(); abrir(true); };
   q('#recLuego').onclick = () => { luego = true; pinta(); };
   q('#recYa').onclick = () => { lista.forEach(v => apunta(v, 'guardado')); lista = []; ultimo = null; q('.rt').textContent = 'Apuntado, gracias'; filas('Cuando hagan falta más, te los pido en otro viaje.'); };
@@ -152,13 +164,15 @@
     let ver = !luego && !dash.hidden && quieto > 0 && (fin || (anduvo ? s >= PARADO_S : Date.now() - abierto > 4000)) && (!el.hidden || junto());
     if (el.hidden === !ver) return;
     let F = [];
-    if (ver) { lista = pide(); if (!lista.length) { F = fin || anduvo ? [] : faltan(); if (!F.length) { luego = true; return; } } }   // nada que pedir: hasta el siguiente momento
+    if (ver) { rec = recado(); lista = pide(); if (!lista.length) { F = fin || anduvo ? [] : faltan(); if (!F.length && !recado()) { luego = true; return; } } }   // nada que pedir: hasta el siguiente momento
     el.hidden = !ver; abrir(false);
     if (F.length) {
       ultimo = null; q('.rt').textContent = 'Hoy no hace falta sacar vídeos de la dashcam';
       filas('Si te pilla de camino, me falta ' + [...new Set(F.map(c => c.nombre.replace(/ \(.*\)$/, '')))].slice(0, MAX).join(', ').replace(/, ([^,]*)$/, ' y $1') + '. Al terminar el viaje te digo qué vídeo sacar.');
       q('.rmas').hidden = false; q('#recVer').hidden = true;
-    } else if (ver) q('.rt').textContent = fin ? 'Antes de irte: saca los vídeos de la dashcam' : 'Saca los vídeos de la dashcam';
+    } else if (ver && !lista.length) { ultimo = null; q('.rt').textContent = fin ? 'Antes de irte: ' + rec.t[0].toLowerCase() + rec.t.slice(1) : rec.t; q('#recVer').hidden = true; }
+    else if (ver) q('.rt').textContent = fin ? 'Antes de irte: saca los vídeos de la dashcam' : 'Saca los vídeos de la dashcam';
+    if (ver) { pintaRec(!lista.length && !F.length); if (rec && F.length) el.classList.add('grande'); }   // con las dos cosas no cabe a media pantalla
   }
   const empieza = () => { luego = false; fin = false; anduvo = false; quieto = quieto || Date.now(); abierto = Date.now(); };
   const termina = () => { if (!anduvo || fin) return; luego = false; fin = true; quieto = quieto || Date.now(); el.hidden = true; pinta(); };
