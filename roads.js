@@ -21,6 +21,17 @@ function distToWay(lat, lon, geom) {
   return best;
 }
 
+// ¿Vas por carretera abierta, aunque haya casas cerca? Lo dice el límite de la vía y, si no lo tiene puesto o no cuadra,
+// tu velocidad; antes = lo que se decidió en la posición anterior (así no cambia por ir un poco más rápido o más lento)
+export function abierta(tags, kmh, antes) {
+  const t = tags || {}, lim = +(String(t.maxspeed || '').match(/^\d+/) || [0])[0];
+  if (/^motorway/.test(t.highway || '') || lim >= 70) return true;
+  if (kmh == null) return !!antes && !(lim && lim <= 50);
+  if (lim && lim <= 50) return kmh > (antes ? 62 : 72);
+  return kmh > (antes ? 50 : 65);
+}
+// Calles por las que no se va deprisa: si el mapa dice que vas a 80 por una, es que la tuya es la de al lado
+export const LENTAS = /^(residential|living_street|pedestrian|service|track|path)$/;
 // Decide el escenario a partir de las etiquetas de OSM (función pura, para poder probarla)
 export function classify(ways, buildings, parking, fuel = false) {
   if (!ways.length) return fuel ? 'gasolinera' : parking ? 'parking' : null;
@@ -32,7 +43,9 @@ export function classify(ways, buildings, parking, fuel = false) {
   if (fuel && /^(service|unclassified|residential)$/.test(hw)) return 'gasolinera';
   if (hw === 'service' && (w.service === 'parking_aisle' || parking)) return 'parking';
   if (/^(motorway|motorway_link)$/.test(hw)) return 'autovia';
-  if (/^(trunk|trunk_link)$/.test(hw)) return urban ? 'avenida' : 'autovia';   // dentro de la ciudad, una vía rápida se ve como avenida
+  if (hw === 'trunk_link') return urban ? 'avenida' : 'carretera';
+  // dentro de la ciudad, una vía rápida se ve como avenida; fuera, es autovía solo si lleva dos carriles para cada lado (la N-110 no)
+  if (hw === 'trunk') return urban ? 'avenida' : /^(yes|true)$/.test(w.oneway || '') && +(w.lanes || 2) >= 2 ? 'autovia' : 'carretera';
   if (hw === 'track' || UNPAVED.test(w.surface || '') || hw === 'path') return 'tierra';
   if (/^(primary|secondary|tertiary)(_link)?$/.test(hw)) {
     if (!urban) return 'carretera';
@@ -137,7 +150,8 @@ export function interpret(els, lat, lon, extra = {}) {
     if (t.highway === 'construction') f.add('obras');
   });
   if (f.has('semaforo')) f.delete('paso');
-  let kind = classify(ways, Math.max(counts[0] || 0, setting === 'campo' ? 0 : 6), (counts[1] || 0) > 0, (counts[2] || 0) > 0);
+  const abre = abierta(ways[0] && ways[0].tags, extra.ms == null ? null : extra.ms * 3.6);
+  let kind = classify(ways, abre ? 0 : Math.max(counts[0] || 0, setting === 'campo' ? 0 : 6), (counts[1] || 0) > 0, (counts[2] || 0) > 0);
   const w0 = (ways[0] && ways[0].tags) || {};
   const svc = !w0.highway || /^(service|rest_area|services|unclassified)$/.test(w0.highway);
   // Dentro de un parking, despacio y sin una calle de verdad pegada: escenario de parking

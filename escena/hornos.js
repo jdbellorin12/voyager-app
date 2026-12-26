@@ -1,7 +1,7 @@
 // Calle de los Hornos Caleros: casas, iglesia y casitas de piedra, medidas en el vídeo y en la foto aérea. Metros de la calle: t a lo largo, u hacia la acera de la iglesia
 import * as THREE from 'three';
-import { canvasTex, rng } from './comun.js?v=101';
-import { Obra, materiales } from './escenarios.js?v=101';
+import { canvasTex, rng } from './comun.js?v=105';
+import { Obra, materiales } from './escenarios.js?v=105';
 const rep = (n, a, d) => Array.from({ length: n }, (_, i) => a + i * d), LAD = '#93685a', CR = '#e3d6b6', PIE = '#a59b86';
 const largo = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const pon = (id, a, b, c) => { const L = +largo(a, b).toFixed(2); return { a, b, c: { id, s: [0, L], x: [0, L], ...c(L) } }; };
