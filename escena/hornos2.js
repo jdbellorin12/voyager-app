@@ -1,7 +1,7 @@
 // Segunda mitad de la Calle de los Hornos Caleros, de la glorieta de la espiral hacia abajo: casas, edificio escalonado, jardín y rocas, medidos en el vídeo y en la foto aérea. Metros de la calle: s a lo largo de la mediana, d a la izquierda bajando
 import * as THREE from 'three';
-import { rng } from './comun.js?v=101';
-import { Obra, materiales } from './escenarios.js?v=101';
+import { rng } from './comun.js?v=105';
+import { Obra, materiales } from './escenarios.js?v=105';
 const rep = (n, a, d) => Array.from({ length: n }, (_, i) => a + i * d);
 // eje de la mediana, un punto cada 10 m desde s = −40
 const EJE = [[415.52, -311.46], [423.78, -317.09], [432.04, -322.73], [440.30, -328.37], [448.55, -334.02], [456.79, -339.69], [465.02, -345.37], [473.25, -351.05], [481.48, -356.73], [489.72, -362.39], [497.98, -368.02], [506.26, -373.64], [514.54, -379.25], [522.82, -384.86], [531.10, -390.46], [539.38, -396.07], [547.66, -401.68], [555.94, -407.28], [564.22, -412.89], [572.50, -418.49], [580.78, -424.10], [589.07, -429.70], [597.35, -435.30], [605.63, -440.90], [613.92, -446.50], [622.20, -452.10], [630.49, -457.70], [638.78, -463.30], [647.08, -468.87], [655.40, -474.42], [663.73, -479.95], [672.08, -485.46], [680.44, -490.93], [688.88, -496.30], [697.46, -501.44], [706.18, -506.34], [715.05, -510.95], [724.10, -515.20], [733.26, -519.21], [742.47, -523.12], [751.72, -526.91]], S0 = -40;

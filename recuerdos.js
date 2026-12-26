@@ -185,7 +185,7 @@
     if (cur) sel.value = cur;
   }
   async function replay(id) {
-    try { const m = await import('./replay.js?v=101'); m.play(id); }
+    try { const m = await import('./replay.js?v=105'); m.play(id); }
     catch (e) { console.warn(e); alert('No se pudo abrir la repetición en 3D en este aparato.'); }
   }
 

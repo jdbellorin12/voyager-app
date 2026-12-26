@@ -12,7 +12,7 @@
 //   barrio y solo se va si no hay otra cosa. Y a la misma altura: tanto da aparcar arriba que abajo, luego hay que volver al coche.
 // · Cuestas: 10 m de desnivel cuentan como andar 60 de más. Si hay escaleras mecánicas o un ascensor que salve la cuesta (escaleras.js),
 //   se busca sitio abajo, junto a ellas.
-// · v1.4 (Jesús 26/12): primero se miran TODAS las calles pegadas al destino, en todas direcciones, y solo después las de más allá.
+// · v1.5 (Jesús 26/12): primero se miran TODAS las calles pegadas al destino, en todas direcciones, y solo después las de más allá.
 //   Y se aprende de tus viajes: en cada calle, cuántas veces has aparcado y cuántas has pasado buscando sin encontrar hueco.
 //   Las buenas van las primeras; donde nunca hay sitio, no se entra salvo que no quede otra.
 (() => {
@@ -64,7 +64,7 @@
   async function calles(lat, lon) {
     const K = AZ() ? AZ().ciudades(lat, lon).map(x => x.k) : [], L = [];
     await Promise.all(K.map(async k => {
-      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=105`); if (r.ok) { const j = await r.json(); muros[k] = lineas(j.b); cache[k] = trozos(j.c); } } catch {}
+      if (!cache[k]) try { const r = await fetch(`vueltas/${k}.json?v=106`); if (r.ok) { const j = await r.json(); muros[k] = lineas(j.b); cache[k] = trozos(j.c); } } catch {}
       if (cache[k]) L.push(...cache[k]);
     }));
     const cerca = L.filter(t => dist(lat, lon, t.lat, t.lon) < LEJOS + 300); if (cerca.length > 12) return cerca;

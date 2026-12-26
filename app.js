@@ -872,7 +872,7 @@
 
   // ---------- Diario de viajes ----------
   // De cada recorrido se guarda un resumen pequeño para siempre (aunque el recorrido completo se borre al pasar de 30)
-  // 1.4: además, el final del viaje con todo detalle (los últimos 600 m a la redonda de donde aparcaste): de ahí aprende
+  // 1.5: además, el final del viaje con todo detalle (los últimos 600 m a la redonda de donde aparcaste): de ahí aprende
   // vueltas.js en qué calles sueles encontrar sitio. Enteros en cienmilésimas de grado: el primer punto y luego diferencias
   function finDe(P) {
     const n = P.length; if (n < 2) return; const e = P[n - 1], lejos = p => Math.hypot((p[0] - e[0]) * 110540, (p[1] - e[1]) * 111320 * Math.cos(e[0] * Math.PI / 180));

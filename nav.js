@@ -786,7 +786,7 @@
     if (wasHidden) { wasHidden = false; map.invalidateSize(false); map._lastPan = 0; }
     if (!line || line._r !== N.R) {
       if (line) line.remove(); if (borde) { borde.remove(); borde = null; }
-      // 1.4 (Jesús 26/12): buscando sitio, la ruta va siempre del mismo color, sea cual sea la zona: magenta con borde oscuro, que no
+      // 1.5 (Jesús 26/12): buscando sitio, la ruta va siempre del mismo color, sea cual sea la zona: magenta con borde oscuro, que no
       // se parece a nada de lo que pinta el mapa. Si la calle es de pago lo dice el letrero
       const bus = !!N.to.vueltas; if (bus) borde = L.polyline(N.R.pts, { color: '#2a0020', weight: 11, opacity: .9, interactive: false }).addTo(map);
       line = L.polyline(N.R.pts, { color: bus ? '#ff1fa8' : '#2f8bff', weight: 7, opacity: bus ? 1 : .9 }).addTo(map); line._r = N.R;
