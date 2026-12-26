@@ -603,17 +603,28 @@
     const a = Map.nodes[w.w.n[w.i]], b = Map.nodes[w.w.n[w.i + 1]], br = a && b ? bearing(a[0], a[1], b[0], b[1]) : null;
     return { name: w.w.name, hw: w.w.hw, ro: w.w.ro, tags: w.w.t || {}, d: w.d, bear: br == null ? null : w.dir === -1 ? (br + 180) % 360 : br };
   }
+  // Puntos del mapa a los que se llega siguiendo tu vía hasta maxD metros. Una rotonda que pasa por encima o por debajo de
+  // la autovía está cerca, pero no se llega a ella: no cuenta.
+  function alcanza(m, g, maxD) {
+    const D = {}, Q = [], va = (id, d) => { if (d <= maxD && !(D[id] <= d)) { D[id] = d; Q.push(id); } };
+    const id0 = m.w.n[m.dir === 1 ? m.i + 1 : m.i], p0 = Map.nodes[id0]; va(id0, distM(g.lat, g.lon, p0[0], p0[1])); if (m.w.ro) va(m.w.n[m.i], 0);
+    while (Q.length) { const id = Q.shift(), a = Map.nodes[id], d = D[id];
+      for (const [w, i] of Map.adj[id] || []) for (const s of [1, -1]) { if (w.one === -s || (id === id0 && w === m.w && s !== m.dir)) continue; const q = w.n[i + s], b = Map.nodes[q]; if (b) va(q, d + distM(a[0], a[1], b[0], b[1])); } }
+    return D;
+  }
   // v40: lo que tienes delante en el mapa (pasos, semáforos, rotondas) a menos de maxD metros, en tu dirección
   function pointsAhead(g, maxD = 90) {
     if (g.heading == null || !Map.nodes) return [];
+    const here = mapWhere(g), llega = here && here.d < 20 ? alcanza(here, g, maxD * 1.4 + 20) : null;
     const out = [], cone = (lat, lon) => { const d = distM(g.lat, g.lon, lat, lon); if (d > maxD || d < 4) return null;
       const off = Math.abs(angDiff(g.heading, bearing(g.lat, g.lon, lat, lon))); return off < 28 && d * Math.sin(rad(off)) < 14 ? d : null; };
-    for (const p of Map.pts || []) { const d = cone(p.lat, p.lon); if (d != null) out.push({ id: p.id, k: p.k, d }); }
+    // los pasos y semáforos no siempre están pegados a la calle: solo yendo deprisa se exige que sean de la tuya
+    for (const p of Map.pts || []) { const d = cone(p.lat, p.lon); if (d != null && !(llega && (p.k === 'rotonda' || g.speed > 60) && llega[p.id] == null)) out.push({ id: p.id, k: p.k, d }); }
     let ro = null;
-    for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true, lat: n[0], lon: n[1] }; }
+    for (const w of Map.ways || []) if (w.ro) for (const id of w.n) { if (llega && llega[id] == null) continue; const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && (!ro || d < ro.d)) ro = { id: 'ro' + w.id, k: 'rotonda', d, way: true, lat: n[0], lon: n[1] }; }
     if (ro) out.push(ro);
     // v42: cruces (un nudo donde se juntan dos calles o más), para anticipar frenadas
-    const here = mapWhere(g), mine = here && here.w;
+    const mine = here && here.w;
     let cr = null;
     if (mine) for (const id of mine.n) { const ws = Map.adj[id]; if (!ws || new Set(ws.map(x => x[0].id)).size < 2) continue;
       const n = Map.nodes[id]; const d = n && cone(n[0], n[1]); if (d != null && d > 8 && (!cr || d < cr.d)) cr = { id: 'x' + id, k: 'cruce', d }; }
