@@ -430,6 +430,8 @@
       if (np) { if (!skip.length) skip.push(np.p); else P = P.filter(p => p !== forz); if (P.length) continue; return null; }
       const mal = [...(N.zbeOk ? [] : zbites(R).filter(h => !ZB().inside(h.z, g.lat, g.lon))), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
       if (mal) { const d = P.map(p => (locate(R, p, null) || {}).along ?? 1e9), j = d.findIndex(x => x > mal.at); P = P.filter((_, i) => i !== (j < 0 ? P.length - 1 : j)); if (!P.length) return null; continue; }
+      // un callejón que obliga a dar media vuelta, tampoco
+      const mv = R.steps.find(x => x.mod === 'uturn' && x.at > 30); if (mv && k < 7 && P.length > 3) { const d = P.map(p => Math.abs(((locate(R, p, null) || {}).along ?? 1e9) - mv.at)), j = d.indexOf(Math.min(...d)); if (!P[j].lote) { P = P.filter((_, i) => i !== j); continue; } }
       // una calle que obliga a un rodeo grande no compensa: se quita y se vuelve a pedir
       const al = [0, ...P.map(p => (locate(R, p, null) || {}).along || 0)]; let peor = -1, ex = R.total > 3000 ? 250 : 500;
       for (let i = 1; i < al.length; i++) { const q = i > 1 ? P[i - 2] : g, e = al[i] - al[i - 1] - 1.6 * distM(q.lat, q.lon, P[i - 1].lat, P[i - 1].lon); if (e > ex && !P[i - 1].lote && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { ex = e; peor = i - 1; } }
@@ -474,7 +476,7 @@
   // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
   async function buscar(c, g, pre, antes) {
     const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, N.zbeOk).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
-    N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: {} } };
+    N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: (hecho && hecho.visto) || {} } };
     N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = (hecho && hecho.R) || null; N.pre = null; guarda(); stat('buscar'); limpiaP();
     N.note = { t: NOW(), txt: `${antes ? 'Buscando sitio' : 'Es aquí'} · ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
@@ -636,7 +638,9 @@
     // v95: la primera vuelta se va preparando medio kilómetro antes, para enlazar sin parar
     if (N.busca && !N.pre && left < 600 && !N.busy) {
       const c = metaVueltas(N.to), p = N.R.pts, n = p.length, fin = { lat: p[n - 1][0], lon: p[n - 1][1], heading: bearing(...p[Math.max(0, n - 3)], ...p[n - 1]), speed: 20 };
-      N.pre = VT().plan(c, N.zbeOk).then(async P => ({ P, R: P && P.Z[0] ? await rutaVuelta(fin, P.Z[0], {}, c) : null })); N.pre.catch(() => {});
+      // las calles de la llegada, ya junto al destino, cuentan como miradas: la primera vuelta empieza por las otras
+      const cola = { pts: p.filter(q => distM(q[0], q[1], c.lat, c.lon) < 300) }, V = VT();
+      N.pre = V.plan(c, N.zbeOk).then(async P => { const visto = {}; if (P && P.Z[0]) V.vistos(V.pasa(cola, await V.calles(c.lat, c.lon)), visto); return { P, visto, R: P && P.Z[0] ? await rutaVuelta(fin, P.Z[0], visto, c) : null }; }); N.pre.catch(() => {});
     }
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
@@ -667,7 +671,7 @@
     + '<path d="M6 12 Q13 8 20 12 L19 17 Q13 15 7 17Z" fill="#9fc4ec"/><rect x="7" y="18" width="12" height="17" rx="2" fill="#2a2e34"/>'
     + '<path d="M7 37 Q13 39 19 37 L19 35 L7 35Z" fill="#9fc4ec"/><circle cx="6.5" cy="4.5" r="1.4" fill="#ffe9a8"/><circle cx="19.5" cy="4.5" r="1.4" fill="#ffe9a8"/></svg>';
   let lastHead = null, parkLayer = null, zbeLayer = null, rot = 0, mapW = 0, mapH = 0, zoom = 16, wasHidden = true;
-  let lastHtml = '', map = null, line = null, me = null, mapOn = lsGet('voyager.navMap', true);
+  let lastHtml = '', map = null, line = null, borde = null, me = null, mapOn = lsGet('voyager.navMap', true);
   const limpiaP = () => { N.park = null; if (parkLayer) { parkLayer.remove(); parkLayer = null; } };
   const vu = $('#navVu');
   // Mientras buscas: qué calle es (si se paga y cuánto), cuánto llevas y los dos botones
@@ -781,17 +785,19 @@
     }
     if (wasHidden) { wasHidden = false; map.invalidateSize(false); map._lastPan = 0; }
     if (!line || line._r !== N.R) {
-      if (line) line.remove(); line = L.polyline(N.R.pts, { color: '#2f8bff', weight: 7, opacity: .9 }).addTo(map); line._r = N.R;
+      if (line) line.remove(); if (borde) { borde.remove(); borde = null; }
+      // 1.4 (Jesús 26/12): buscando sitio, la ruta va siempre del mismo color, sea cual sea la zona: magenta con borde oscuro, que no
+      // se parece a nada de lo que pinta el mapa. Si la calle es de pago lo dice el letrero
+      const bus = !!N.to.vueltas; if (bus) borde = L.polyline(N.R.pts, { color: '#2a0020', weight: 11, opacity: .9, interactive: false }).addTo(map);
+      line = L.polyline(N.R.pts, { color: bus ? '#ff1fa8' : '#2f8bff', weight: 7, opacity: bus ? 1 : .9 }).addTo(map); line._r = N.R;
       // las ZBE que cruza la ruta: rojo si multa, naranja con cuidado, gris si no multa
       if (zbeLayer) zbeLayer.remove(); zbeLayer = L.layerGroup().addTo(map);
       if (ZB()) for (const h of ZB().forRoute(N.R, NOW())) {
         const col = h.st === 'multa' ? '#e0262b' : h.st === 'cuidado' ? '#f08c00' : '#8a939c';
         L.polygon(h.z.poly, { color: col, weight: 2, opacity: .9, fillColor: col, fillOpacity: .12, dashArray: h.z.aprox ? '6 5' : null, interactive: false }).addTo(zbeLayer);
       }
-      // calles por las que pasa la vuelta y en las que se puede aparcar: del color de la zona, o blancas si no consta que se pague
-      for (const x of N.R.busca || []) L.polyline(x.pts, { color: x.z ? x.z.z.col === 'verde' ? '#1f9d55' : x.z.z.col === 'gris' ? '#7b8794' : '#1b3f9c' : '#fff', weight: 5, opacity: 1, interactive: false }).addTo(zbeLayer);
       if (N.to.vueltas) { const c = N.to.vueltas.c; L.circleMarker([c.lat, c.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#d81e1e', fillOpacity: 1, interactive: false }).addTo(zbeLayer); }
-      if (!N.R.busca) line.bringToFront();
+      if (borde) borde.bringToFront(); line.bringToFront();
     }
     if (N.park && !parkLayer) {
       parkLayer = L.layerGroup().addTo(map);
