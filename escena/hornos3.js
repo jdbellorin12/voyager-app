@@ -1,8 +1,8 @@
 // HECHO POR tools/ciudad/al_dia.py: no tocar a mano. Viene del modelo 3D de Ávila.
 import * as THREE from 'three';
-import { rng } from './comun.js?v=109';
-import { Obra, materiales } from './escenarios.js?v=109';
-import { XJ } from './hornos2.js?v=109';
+import { rng } from './comun.js?v=110';
+import { Obra, materiales } from './escenarios.js?v=110';
+import { XJ } from './hornos2.js?v=110';
 const rep = (n, a, d) => Array.from({ length: n }, (_, i) => a + i * d), largo = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const pon = (id, a, b, c) => { const L = +largo(a, b).toFixed(2); return { a, b, c: { id, s: [0, L], x: [0, L], ...c(L) } }; };
 const col = (L, n, w, m = 1) => n < 2 ? [(L - w) / 2] : rep(n, m, (L - w - 2 * m) / (n - 1)), cruz = (X, Z, f) => X.flatMap(x => Z.map(z => f(x, z)));

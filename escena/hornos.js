@@ -1,13 +1,13 @@
 // HECHO POR tools/ciudad/al_dia.py: no tocar a mano. Viene del modelo 3D de Ávila.
 import * as THREE from 'three';
-import { canvasTex, rng } from './comun.js?v=109';
-import { Obra, materiales } from './escenarios.js?v=109';
+import { canvasTex, rng } from './comun.js?v=110';
+import { Obra, materiales } from './escenarios.js?v=110';
 const rep = (n, a, d) => Array.from({ length: n }, (_, i) => a + i * d), LAD = '#93685a', CR = '#e3d6b6', PIE = '#a59b86';
 const largo = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const pon = (id, a, b, c) => { const L = +largo(a, b).toFixed(2); return { a, b, c: { id, s: [0, L], x: [0, L], ...c(L) } }; };
 const col = (L, n, w, m = 1) => n < 2 ? [(L - w) / 2] : rep(n, m, (L - w - 2 * m) / (n - 1));
 const cruz = (X, Z, f) => X.flatMap(x => Z.map(z => f(x, z)));
-const gris = (n, puerta) => L => ({ h: 12.6, pared: LAD, mat: 'ladrillo', lado: '#a9aaa8', bajo: ['#a9abaa', 4.7], alero: ['#77797a', .8, .35], B: [[0, L, 4.6, 4.85, '#c9c7c0', .14], [0, L, 1.1, 1.3, '#8f908d', .08], [0, L, 8.2, 8.4, '#c9b9a4', .08]], W: cruz(col(L, n, 1.3, 1.1), [5.4, 9.1], (x, z) => [x, z, 1.3, 2, 'marco']).concat(col(L, n, 1.1, 1.2).map((x, i) => [x, 2.1, i % 3 ? 1.4 : .8, i % 3 ? 1.4 : .9, 'reja'])), G: puerta ? [[L / 2 - .8, 1.6, 'puerta']] : [] });
+const gris = (n, puerta) => L => ({ h: 15.4, pared: '#8f5a45', mat: 'ladrillo', lado: '#a9aaa8', bajo: ['#a9abaa', 4.5], alero: ['#77797a', .8, .35], B: [[0, L, 4.4, 4.75, '#7d5140', .16], [0, L, 3.9, 4.05, '#8f908d', .08], [0, L, 1.1, 1.3, '#8f908d', .08], [0, L, 8.4, 15.4, '#abadab', .06], [0, L, 8.9, 9.1, '#8b8d8c', .12]], W: col(L, n, 1.5, 1.1).map(x => [x, 5.2, 1.6, 2.7, 'nave']).concat(cruz(col(L, n, 1.1, 1.3), [9.6, 12.6], (x, z) => [x, z, 1.1, 1.7, 'nave']), col(L, n, 1.1, 1.2).map((x, i) => [x, 2.1, i % 3 ? 1.4 : .8, i % 3 ? 1.4 : .9, 'reja'])), G: puerta ? [[L / 2 - .8, 1.6, 'puerta']] : [] });
 const oficial = (n, puerta) => L => { const X = col(L, n, 1.25, 1.3), m = L / 2; return { h: 14.8, pared: '#a56c5d', mat: 'ladrillo', lado: '#a56c5d', ladoMat: 'ladrillo', bajo: ['#ddd3bb', 6.5, 'losa'], alero: ['#d8d0bd', .9, .5], teja: 1, B: [[0, L, 6.4, 6.75, '#e6dfca', .2], [0, L, 1.5, 1.7, '#c3baa5', .08], [0, L, 14.2, 14.8, '#d8d0bd', .12], [0, .8, 0, 14.8, '#ddd3bb', .1], [L - .8, L, 0, 14.8, '#ddd3bb', .1], ...(puerta ? [[m - 3.6, m + 3.6, 0, 10.4, '#d6ccb4', .12]] : [])], W: X.flatMap(x => [[x, 2.6, 1.25, 2.5, 'alum'], [x + .1, .4, 1.05, .7, 'reja'], [x, 7.4, 1.25, 2.1, 'marco'], [x, 11.1, 1.25, 1.9, 'marco']]).filter(w => !puerta || Math.abs(w[0] + .6 - m) > 1.6 || w[1] > 6.5), K: puerta ? [[m - 2.6, 6.8, 5.2, 1.2, 'hierro']] : [], G: puerta ? [[m - 1.1, 2.2, 'puerta']] : [] }; };
 const PAT = rep(5, 5.1, 3.05), NARA = '#c3a797';
 const patria = (vol, W, rot, G) => L => ({ h: 20.6, pared: '#86685c', mat: 'ladrillo', lado: '#c4b3a4', bajo: [NARA, 7.4], alero: ['#cfc3b2', .8, .4], B: [[0, L, 3.75, 4.5, '#e4e4e0', .28]], V: vol.map(([a, w]) => [a, a + w, 4.9, 20.2, 1, '#51626c', PAT.flatMap(z => rep(Math.round(w / 1.15), .1, w / Math.round(w / 1.15)).flatMap(x => [[x, z, 1, 1.25, 'alum'], [x, z + 1.35, 1, 1.35, 'alum']]))]), W: W.flatMap(x => PAT.map((z, i) => [x, z, i ? 1.5 : 2.4, 1.35, i ? 'blanca' : 'blanca3'])), G, rot });
