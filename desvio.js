@@ -6,7 +6,7 @@
 // · Los 10 minutos (MAX_S) son lo que añade el desvío entero. Con ruta, la ruta nueva menos la que llevabas. Sin ruta no se sabe a dónde vas:
 //   cuenta ir, recorrerla y volver a donde estabas, y al acabar la calle la guía se quita.
 // · Si te sales, se vuelve a calcular descontando lo ya gastado; en cuanto pasa del límite, se deja y sigues a tu destino.
-// · v1.4: también los parkings que faltan (Jesús, 26/12/2026: «puedo entrar, dar una vuelta por todas las plantas y salir con coste 0»). La guía
+// · v1.6: también los parkings que faltan (Jesús, 26/12/2026: «puedo entrar, dar una vuelta por todas las plantas y salir con coste 0»). La guía
 //   va a la entrada con el destino de antes guardado en N.to.pk; al salir, sigue hacia él. La vuelta dentro cuenta como VUELTA_S en el límite.
 // Los cálculos los hace nav.js (Valhalla); con la app sin conexión, no hay propuesta.
 (() => {

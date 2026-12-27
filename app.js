@@ -715,7 +715,7 @@
       marks: trip.marks && trip.marks.length ? trip.marks : undefined, snd: trip.snd || undefined, sndHeard: trip.sndHeard || undefined, vlog: trip.vl && trip.vl.length > 5 ? trip.vl.length : undefined, obdEv: trip.obdEv && trip.obdEv.length ? trip.obdEv : undefined, obdTo: OBD.timeouts() || undefined, cam: trip.cam || undefined, pred: trip.pred || undefined, map: trip.map || undefined, nav: trip.nav || undefined, ear: trip.ear || undefined, rough: trip.rough || undefined,
     });
     if (trip.vl && trip.vl.length > 5 && window.VoyagerVlog) VoyagerVlog.save('t' + trip.start, { id: 't' + trip.start, start: trip.start, pts: trip.vl, marks: trip.marks || [], obdEv: trip.obdEv || [], map: trip.map || null, nav: trip.nav || null });
-    diaryAdd(db.trips[0]);
+    diaryAdd(db.trips[0], trip.pts);
     db.trips = db.trips.slice(0, 30);
     save(); trip = null; persistTrip(); stopGps(); render();
     window.dispatchEvent(new Event('voyager-trip-end'));
@@ -872,17 +872,27 @@
 
   // ---------- Diario de viajes ----------
   // De cada recorrido se guarda un resumen pequeño para siempre (aunque el recorrido completo se borre al pasar de 30)
-  function diaryAdd(t) {
-    if (!t || !t.id || db.diary.some(x => x.id === t.id)) return;
+  // 1.5: además, el final del viaje con todo detalle (los últimos 600 m a la redonda de donde aparcaste): de ahí aprende
+  // vueltas.js en qué calles sueles encontrar sitio. Enteros en cienmilésimas de grado: el primer punto y luego diferencias
+  function finDe(P) {
+    const n = P.length; if (n < 2) return; const e = P[n - 1], lejos = p => Math.hypot((p[0] - e[0]) * 110540, (p[1] - e[1]) * 111320 * Math.cos(e[0] * Math.PI / 180));
+    let i = n - 1; while (i > 0 && lejos(P[i - 1]) < 600) i--;
+    const L = P.slice(i), q = [L[0]]; for (let k = 1; k < L.length; k++) { const a = q[q.length - 1]; if (k === L.length - 1 || Math.hypot((L[k][0] - a[0]) * 110540, (L[k][1] - a[1]) * 84000) >= 12) q.push(L[k]); }
+    const z = q.slice(-250).map(p => [Math.round(p[0] * 1e5), Math.round(p[1] * 1e5)]);
+    return [...z[0], ...z.slice(1).flatMap((p, k) => [p[0] - z[k][0], p[1] - z[k][1]])];
+  }
+  function diaryAdd(t, todos) {
+    if (!t || !t.id) return; const ya = db.diary.find(x => x.id === t.id); if (ya && (ya.fin || !(t.pts || []).length)) return;
+    const fin = finDe((Array.isArray(todos) ? todos : t.pts || []).filter(p => p[0] != null && p[1] != null)); if (ya) { if (fin) ya.fin = fin; return !!fin; }
     const pts = (t.pts || []).filter(p => p[0] != null && p[1] != null);
     const n = Math.min(40, pts.length);
     const line = n > 1 ? Array.from({ length: n }, (_, i) => pts[Math.round(i * (pts.length - 1) / (n - 1))]).map(p => [p[0], p[1]]) : [];
     const cells = [...new Set(pts.map(p => Math.round(p[0] * 100) + ':' + Math.round(p[1] * 100)))];
-    db.diary.push({ id: t.id, start: t.start, date: t.date, km: t.km, mins: t.mins, eur: t.totalEur ?? null, fuelEur: t.fuelEur ?? null, line, cells });
+    db.diary.push({ id: t.id, start: t.start, date: t.date, km: t.km, mins: t.mins, eur: t.totalEur ?? null, fuelEur: t.fuelEur ?? null, line, cells, ...(fin ? { fin } : {}) });
     db.diary.sort((x, y) => (y.start || 0) - (x.start || 0));
     if (db.diary.length > 1500) db.diary.length = 1500;
   }
-  { const n0 = db.diary.length; let ch = 0; db.trips.forEach(diaryAdd);
+  { const n0 = db.diary.length; let ch = 0; for (const t of db.trips) if (diaryAdd(t)) ch++;
     // v83: se corrigen los viajes guardados que siguieron contando con el coche aparcado
     for (const t of db.trips) if (!t.mf) { t.mf = 1; ch++; const m = realMins(t); if (m < t.mins - 10) { t.mins = m; const x = db.diary.find(y => y.id === t.id); if (x) x.mins = m; } }
     if (db.diary.length !== n0 || ch) save({ keepTime: true }); }
@@ -1480,7 +1490,9 @@
     const gone = new Set(db.deleted);
     db.log = byId(db.log, data.log).filter(x => !gone.has(x.id));
     db.trips = byId(db.trips, data.trips).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 30);
+    const fin = {}; for (const x of [...(data.diary || []), ...(db.diary || [])]) if (x.fin) fin[x.id] = x.fin;   // un aparato con la app anterior no lo trae: no se pierde
     db.diary = byId(db.diary, data.diary).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 1500);
+    for (const x of db.diary) if (!x.fin && fin[x.id]) x.fin = fin[x.id];
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
     // 1.1: toques en tus sitios (qué destinos usas de verdad) y sitios que no quieres que se propongan
     db.destGo = byId(db.destGo, data.destGo).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-300);

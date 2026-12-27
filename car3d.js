@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Ciudad } from './escena/ciudad.js?v=101';
-import { TXT, aparcada } from './escena/escenarios.js?v=101';
-import { visto, funde, quita } from './escena/cosas.js?v=101';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap } from './roads.js?v=101';
+import { Ciudad } from './escena/ciudad.js?v=105';
+import { TXT, aparcada } from './escena/escenarios.js?v=105';
+import { visto, funde, quita } from './escena/cosas.js?v=105';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap, abierta, LENTAS } from './roads.js?v=105';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';
@@ -282,7 +282,7 @@ const keyOf = (kind, env) => kind + '|' + (env.setting || '') + '|' + (env.land 
 // cultivos, tamaño de la rotonda, si la muralla va al lado y cómo está el asfalto.
 const Sitio = { muro: false, mc: 0, ro: null, firme: 0, fc: 0, fn: 0, clave: 'carretera' };
 function claveEscena() {
-  const k = Road.kind, set = Road.env.setting || 'campo', land = Road.env.land;
+  const k = Road.kind, set = Fast.abre ? 'campo' : Road.env.setting || 'campo', land = Road.env.land;
   if (k === 'rotonda') { if (Sitio.roD == null) { Sitio.roD = Date.now() - (MapPts.mini || 0) < 8000 ? 0 : roSize(); Sitio.ro = roundaboutScene(set, Sitio.roD); } return Sitio.ro; }
   Sitio.ro = null; Sitio.roD = null;
   if (Sitio.muro && /^(casco|calle|avenida)$/.test(k)) return (k === 'casco' ? 'muralla' : 'muralla_as') + (Sitio.muro === 'der' ? '_der' : '');
@@ -299,8 +299,8 @@ const FUERA = /^(tunel|garaje|parking|gasolinera|descanso)/;
 function escenaAhora() {
   if (Ap.on) return;   // aparcada: no cambia nada hasta que se mueva de verdad
   let k = claveEscena(); const now = Date.now(), v0 = views[0];
-  // v86: en Ávila, la calle de verdad; en túneles, garajes y sitios de aparcar siguen los paisajes de siempre
-  if (v0 && v0.ruta && !FUERA.test(Road.kind) && (Sitio.clave === 'ciudad' && v0.viva.size ? v0.ruta.vale() : v0.ciudadLista())) k = 'ciudad';
+  // v86: en Ávila, la calle de verdad; en túneles, garajes, sitios de aparcar y la circunvalación siguen los paisajes de siempre
+  if (v0 && v0.ruta && !FUERA.test(Road.kind) && Road.kind !== 'autovia' && (Sitio.clave === 'ciudad' && v0.viva.size ? v0.ruta.vale() : v0.ciudadLista())) k = 'ciudad';
   if (k === Sitio.clave) return;
   // sin parpadeos: un escenario dura al menos 4 s, salvo que llegues a una rotonda o a un túnel
   if (now - (Sitio.t || 0) < 4000 && !/^(rotonda|tunel)/.test(k)) return;
@@ -358,7 +358,7 @@ function showStreet() {
 // se mira en el propio aparato: la calle que lleva tu dirección (nombre al momento), si estás dentro del
 // dibujo de un aparcamiento y si hay una gasolinera pegada. Así se ENTRA y se SALE del parking, la
 // gasolinera y el casco histórico en 1-2 segundos, sin esperar a otra consulta (antes se quedaban pegados).
-const Fast = { cand: null, n: 0, nameCand: '', nameN: 0, label: '', t: 0 };
+const Fast = { abre: false, cand: null, n: 0, nameCand: '', nameN: 0, label: '', t: 0 };
 const COBBLE = /^(sett|cobblestone|unhewn_cobblestone|paving_stones)$/;
 // v84: adoquín según lo que tú digas, el mapa o lo que la app ha aprendido por la vibración (calles.js)
 const cobbled = (st, g) => window.VoyagerRoads && VoyagerRoads.cobble ? VoyagerRoads.cobble(st, g.lat, g.lon) : COBBLE.test((st.tags || {}).surface || '');
@@ -371,14 +371,17 @@ function fastKind(g) {
   if (fuel && kmh < 20 && !(realRoad && kmh > 8)) { kind = 'gasolinera'; label = fuel.name; }
   else if (lot && kmh < 25 && !realRoad) { kind = /underground|multi-storey/.test(lot.parking || '') ? 'garaje' : 'parking'; label = lot.name || (st && st.d < 10 ? st.name : '') || 'Parking'; }
   else if (st) {
-    const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0;
+    // a 80 no se va por una calle de barrio ni se da una rotonda: el GPS ha caído en la vía de al lado, sigue lo que había
+    if (kmh > 65 && (st.ro || LENTAS.test(st.hw))) return { kind: null, label: Fast.label, road: null };
+    Fast.abre = abierta(st.tags, kmh, Fast.abre);
+    const urban = !Fast.abre && Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0;
     kind = classify([{ tags: st.tags }], urban, false, false);
     if (kind === 'calle' && cobbled(st, g)) kind = 'casco';
     road = kind;
     // lo que solo sabe la consulta grande (área de descanso, puerto de montaña) se respeta en carretera
     if (/^(descanso|puerto)$/.test(Road.heavy || '') && /^(carretera|autovia|tierra)$/.test(kind || '') && Date.now() - Road.heavyT < 60000) kind = Road.heavy;
   }
-  if (!road && st) { const urban = Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0; road = classify([{ tags: st.tags }], urban, false, false); }
+  if (!road && st) { const urban = !Fast.abre && Road.env && Road.env.setting && Road.env.setting !== 'campo' ? 6 : 0; road = classify([{ tags: st.tags }], urban, false, false); }
   return { kind, label, road };
 }
 // «Manda la cámara» (camera.js): túnel, garaje y parking los decide la imagen si contradice al mapa;
@@ -417,12 +420,12 @@ function fastFromGps(g, fromCam) {
   } else Fast.nameN = 0;
   if (!r.kind) return;
   if (r.kind === 'rotonda') MapPts.roT = Date.now();
-  if (Date.now() - MapPts.roT < 2500 && r.kind !== 'rotonda' && !/^(parking|garaje|tunel)$/.test(r.kind)) r.kind = 'rotonda';
+  if (Date.now() - MapPts.roT < 2500 && g.speed < 60 && r.kind !== 'rotonda' && !/^(parking|garaje|tunel)$/.test(r.kind)) r.kind = 'rotonda';
   if (r.kind === Fast.cand) Fast.n++; else { Fast.cand = r.kind; Fast.n = 1; }
   const need = r.kind === 'rotonda' ? 1 : /^(parking|garaje|gasolinera)$/.test(r.kind) || /^(parking|garaje|gasolinera|casco|rotonda)$/.test(Road.kind) ? 2 : 3;
   if (Fast.n >= need && (r.kind !== Road.kind || (r.env && r.env.setting !== Road.env.setting))) setRoad(r.kind, Fast.label, r.env || Road.env, Road.town);
 }
-window.addEventListener('voyager-trip-end', () => { Fast.label = ''; Fast.cand = null; showStreet(); });
+window.addEventListener('voyager-trip-end', () => { Fast.label = ''; Fast.cand = null; Fast.abre = false; showStreet(); });
 // v40: pasos de cebra y semáforos del mapa, puestos a la distancia real a la que están (una vez cada uno);
 // rotonda delante a menos de 30 m: el escenario de rotonda entra ya, sin esperar a estar dentro.
 const MapPts = { done: {}, roT: 0 };
@@ -430,7 +433,7 @@ function mapPoints(g) {
   const T = window.VoyagerTurn; if (!T || !T.ahead || g.heading == null || (g.speed || 0) < 4) return;
   const now = Date.now();
   for (const p of T.ahead(g, 90)) {
-    if (p.k === 'rotonda') { if (p.d < 30) { MapPts.roT = now; MapPts.mini = p.way ? 0 : now; } if (p.way) continue; }
+    if (p.k === 'rotonda') { if (p.d < 30 && g.speed < 60) { MapPts.roT = now; MapPts.mini = p.way ? 0 : now; } if (p.way) continue; }
     if (p.d < 18 || MapPts.done[p.id]) continue;
     MapPts.done[p.id] = now; Road.seen[p.k] = now;   // que la cámara no ponga otro igual encima
     views.forEach(v => v.spawn && v.spawn(p.k === 'rotonda' ? 'paso' : p.k, p.d));
