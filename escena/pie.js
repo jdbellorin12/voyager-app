@@ -1,7 +1,7 @@
 // Detalle a pie de calle en toda la ciudad (río, caminos, aparcamientos, paradas, vallas, bancos…). Lo dibuja detalle.js,
 // que viene del modelo; aquí se baja por trozos (ciudad/d_X_Y.json), se pone solo lo de alrededor y se quita lo que queda lejos.
 import * as THREE from 'three';
-import { Detalle } from './detalle.js?v=116';
+import { Detalle } from './detalle.js?v=117';
 
 const L = 480, C = 120, PON = 260, QUITA = 420, COCHE = 200;
 const lejos = (t, x, y) => { const [a, b] = t.split('_').map(Number); return Math.hypot(Math.max(a * L - x, 0, x - (a + 1) * L), Math.max(b * L - y, 0, y - (b + 1) * L)); };

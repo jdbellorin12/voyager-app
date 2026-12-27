@@ -1505,6 +1505,8 @@
     // ITV: manda siempre el resultado más reciente (y a igual fecha, el favorable; y a igualdad, el que trae el informe escaneado), venga de donde venga
     { const a = (data.car || {}).itvResult, b = db.car.itvResult, rank = r => r && r.date ? r.date + (r.result === 'favorable' ? '1' : '0') + (r.report ? '1' : '0') : '';
       if (a && rank(a) > rank(b)) { db.car.itvResult = a; if (data.car.itvDue) db.car.itvDue = data.car.itvDue; } }
+    // v117 coste por km: manda el costRef con la fecha más nueva (la revisión del domingo lo actualiza en tus datos y el aparato lo pisaba)
+    { const a = (data.car || {}).costRef, b = db.car.costRef, d = r => (r && r.date) || ''; if (a && d(a) > d(b)) db.car.costRef = a; }
     // v94 dónde está aparcada: manda el sitio más nuevo, venga del iPhone o del iPad
     { const a = (data.car || {}).parked, when = p => p ? Math.max(p.t || 0, p.at || 0) : 0; if (when(a) > when(db.car.parked)) db.car.parked = a; else if (when(mineParked) > when(db.car.parked)) db.car.parked = mineParked; }
     // Disposición del salpicadero: de iPhone y de iPad, cada una se queda con la más reciente
