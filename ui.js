@@ -96,6 +96,37 @@
     if (initDlg.open) { paintInit(); if (!n) setTimeout(() => { if (!pending().length) initDlg.close(); }, 1500); }
   }
   $('#dPerm').addEventListener('click', openInit);
+  // 1.10 (Jesús 27/12, por los datos de uso: pulsaba «Conectar OBD» en casi todos los viajes y casi nunca INICIALIZAR).
+  // PRUEBA: el toque de «Conectar OBD» sirve para todo, pero sin volver al lío de antes (varias ventanas a la vez):
+  // solo se encienden con él los permisos que ya diste otro día (el iPhone no vuelve a preguntar). Lo que nunca diste
+  // sigue en INICIALIZAR, de uno en uno. Lo que pasa queda en car.initLog para ver si Bluefy lo recuerda de verdad.
+  const PK = 'voyager.permOk';
+  const okSet = () => { try { return JSON.parse(localStorage.getItem(PK)) || {}; } catch { return {}; } };
+  const markOk = id => { const o = okSet(); if (!o[id]) { o[id] = Date.now(); try { localStorage.setItem(PK, JSON.stringify(o)); } catch {} } };
+  const isOn = { mot: () => window.Car3D.motion().ok, mic: () => window.VoyagerTurn.ear().on, cam: () => window.VoyagerCam.on() };
+  setInterval(() => { for (const id in isOn) { try { if (isOn[id]()) markOk(id); } catch {} } }, 3000);
+  async function granted(name) { try { return (await navigator.permissions.query({ name })).state === 'granted'; } catch { return null; } }
+  function initLog(x) { try { const db = window.VoyagerDB.db(); db.car.initLog = [{ t: Date.now(), ...x }, ...(db.car.initLog || [])].slice(0, 15); } catch {} }
+  function oneTap() {
+    const ok = okSet(), log = { mot: '-', mic: '-', cam: '-' };
+    const st = id => STEPS.find(x => x.id === id);
+    const want = id => { try { const x = st(id); return x.need() && !x.done(); } catch { return false; } };
+    // El movimiento tiene que pedirse dentro del mismo toque; si ya lo diste, el iPhone contesta sin ventana
+    if (want('mot') && ok.mot) { try { st('mot').run(); log.mot = 'on'; } catch (e) { log.mot = 'err'; } }
+    // Micro y cámara, después de la lista del Bluetooth (para no juntar ventanas) y solo si ya los diste
+    setTimeout(async () => {
+      for (const [id, name] of [['mic', 'microphone'], ['cam', 'camera']]) {
+        if (!want(id) || !ok[id]) continue;
+        const g = await granted(name);
+        if (g === false) { log[id] = 'no'; continue; }
+        try { await st(id).run(); log[id] = g ? 'on' : 'on?'; } catch { log[id] = 'err'; }
+      }
+      setTimeout(() => { try { log.res = STEPS.filter(x => x.id !== 'obd' && x.need() && !x.done()).map(x => x.id).join(',') || 'todo'; } catch {} initLog(log); permHint(); }, 4000);
+    }, 2500);
+  }
+  let wasOn = false;
+  $('#btConnect').addEventListener('pointerdown', () => { wasOn = typeof OBD !== 'undefined' && OBD.isConnected(); });
+  $('#btConnect').addEventListener('click', () => { if (!wasOn) oneTap(); wasOn = false; });
   if (typeof OBD !== 'undefined') OBD.on(() => setTimeout(permHint, 50));
   setInterval(permHint, 1000);
   window.VoyagerInit = { open: openInit, pending: () => pending().map(s => s.id) };

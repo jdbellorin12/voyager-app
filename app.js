@@ -752,6 +752,31 @@
   $('#tripStart').addEventListener('click', () => startTrip());
   setInterval(autoEnd, 30000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoEnd(); });
+  // 1.10 (Jesús 27/12, por los datos de uso: pulsaba «Terminar recorrido» casi en cada viaje): el recorrido se termina
+  // solo al apagar el motor y quedarte parado. Motor apagado = el OBD no da vueltas y la batería ya no carga (menos de
+  // 13 V) durante 15 s; si el Bluetooth se cae, hace falta estar parado más rato (puede ser solo un corte). Sin OBD en
+  // todo el viaje: al salir de la app llevando 2 min parado. Si dudas, sigue el aviso de los 20 min de siempre.
+  let engOffT = 0;
+  function engineOff() {
+    if (!OBD.isConnected()) { engOffT = 0; return trip && trip.usedObd ? 'desc' : null; }
+    const off = !(live.rpm > 500) && live.volt != null && live.volt < 13;
+    if (!off) { engOffT = 0; return null; }
+    if (!engOffT) engOffT = Date.now();
+    return Date.now() - engOffT >= 15000 ? 'apagado' : null;
+  }
+  function quickEnd(leaving) {
+    if (!trip || !tripMoved(trip)) return;
+    if (gps && Date.now() - gps.t < 10000 && gps.speed > 5) return;      // aún te mueves
+    const still = Date.now() - Math.max(trip.start, trip.movT || lastMove(trip)), off = engineOff();
+    const offNow = OBD.isConnected() && !(live.rpm > 500) && live.volt != null && live.volt < 13;   // al salir de la app no se espera a los 15 s
+    const end = ((off === 'apagado' || (leaving && offNow)) && still >= 30000) || (off === 'desc' && still >= 90000)
+      || (leaving && !off && !trip.usedObd && !OBD.isConnected() && still >= 120000);
+    if (!end) return;
+    obdEvent('fin-solo', off || 'salir');
+    stopTrip(); if (!leaving && !$('#dash').hidden) startTrip(true);
+  }
+  setInterval(() => quickEnd(false), 10000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quickEnd(true); });
   $('#tripStop').addEventListener('click', stopTrip);
   if (trip) startGps();
 

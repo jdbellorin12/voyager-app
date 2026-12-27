@@ -25,16 +25,23 @@
   // ---- Catálogo con los nombres fijos de la app (para que el panel sepa también lo que NUNCA se ha abierto)
   const TAB_NAMES = { conducir: 'Conducir', viajes: 'Viajes', coleccion: 'Colección', coche: 'Coche' };
   const clean = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  // 1.10: lo que la app ya no enseña (escondido para siempre, como Viajes y Colección desde la v81) no cuenta como «nunca usado».
+  // Lo escondido a ratos (con el atributo hidden: salpicadero, botones que salen al navegar) sí sigue en la lista.
+  const gone = el => { for (let e = el; e && e !== document.body; e = e.parentElement) {
+    if (e.matches('main > .tab')) return !document.querySelector(`.tabs button[data-tab="${e.id.replace(/^tab-/, '')}"]`);   // pestaña sin botón abajo
+    if (!e.hidden && getComputedStyle(e).display === 'none') return true;
+  } return false; };
   function catalog() {
     const names = {};
-    for (const [k, n] of Object.entries(TAB_NAMES)) names['p:' + k] = n;
+    for (const [k, n] of Object.entries(TAB_NAMES)) if (document.querySelector(`.tabs button[data-tab="${k}"]`)) names['p:' + k] = n;
     document.querySelectorAll('details.fold[data-fold]').forEach(f => {
+      if (gone(f)) return;
       const tab = (f.closest('main > .tab') || {}).id || '';
       const t = f.querySelector('.fold-t b') || f.querySelector('summary');
       names['f:' + f.dataset.fold] = (TAB_NAMES[tab.replace(/^tab-/, '')] ? TAB_NAMES[tab.replace(/^tab-/, '')] + ' › ' : '') + clean(t && t.textContent);
     });
     document.querySelectorAll('button[id]').forEach(b => {
-      if (!/^[A-Za-z][\w-]{1,30}$/.test(b.id)) return;
+      if (!/^[A-Za-z][\w-]{1,30}$/.test(b.id) || gone(b)) return;
       const where = b.closest('#dash') ? 'Conducir' : (TAB_NAMES[((b.closest('main > .tab') || {}).id || '').replace(/^tab-/, '')] || '');
       const txt = clean(b.getAttribute('aria-label') || b.title || b.textContent) || b.id;
       names['b:' + b.id] = (where ? where + ' › ' : '') + txt;
