@@ -883,6 +883,8 @@ h2.fold-h { margin-top: 8px; }
 #recuerda .rnota { margin: 10px 0 4px; color: #cfd6e0; } #recuerda .rv { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #ffffff1f; }
 #recuerda .rv span { flex: 1; } #recuerda .rv small { display: block; color: #b9c2ce; font-size: 14px; } #recuerda .rv button { flex: none; min-height: 44px; padding: 0 12px; font-size: 14px; }
 #recuerda details { margin: 10px 0; } #recuerda summary { min-height: 32px; color: #9cc9ff; }
+#recuerda .rrec { margin-top: 12px; padding-top: 12px; border-top: 1px solid #ffffff1f; } #recuerda .rrec.solo { margin-top: 0; padding-top: 0; border: 0; }
+#recuerda .rrec p { margin: 6px 0 10px; color: #cfd6e0; } #recuerda #recHecho { width: 100%; background: #1f8f5f; }
 #recuerda #recDes { width: 100%; background: #3a4250; margin: 6px 0; }
 /* v92: JuLIÁn y TOR-P. Tapa la pantalla menos la barra de abajo; los colores del chat común, los de la app */
 #julian { position: fixed; inset: 0 0 var(--tabh) 0; z-index: 59; background: var(--bg); display: flex; justify-content: center; }
