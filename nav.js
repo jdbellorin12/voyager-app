@@ -614,6 +614,7 @@
   function onGps(g) {
     olvida(g);
     if (!N.to) return;
+    if (N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.7: dando la vuelta por dentro de un parking
     if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
     const L = locate(N.R, g, N.along); if (!L) return;
     const F = fuera(g, L);
@@ -705,7 +706,7 @@
     if (!on) { lastHtml = ''; return; }
     let html, kind = 'gray';
     const R = N.R, along = N.along ?? 0;
-    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}${N.to.approx ? ' · el número no está en el mapa: te he traído a la calle' : ''}</div></div></div>`
+    if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}${N.to.approx ? ' · el número no está en el mapa: te he traído a la calle' : ''}${N.to.pista ? '. ' + esc(N.to.pista) : ''}</div></div></div>`
       + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
     else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
     else {

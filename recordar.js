@@ -6,10 +6,18 @@
 // v1.2: al subir de día, si no hay ninguno que sacar pero faltan calles, dice cuáles por si pillan de camino (Jesús, 24/12/2026).
 // v1.6: en la misma tarjeta salen los RECADOS, cosas sueltas que hay que grabar y que no son de una calle (Jesús, 26/12/2026). Cada uno
 // sale en todos los viajes, también de noche, hasta que se marca como mandado; queda en db.dashcam.h con id 'recado|…' y r: 'hecho'.
+// v1.7: además de las calles, los dos parkings del centro y el túnel de uno de ellos (SITIOS). Dentro de un parking no hay GPS: la pasada es
+// el rato seguido junto a él dentro del mismo viaje, de 3 a 40 minutos.
 // Sale con el coche parado y en el teléfono, al empezar y al terminar cada viaje. «Luego» lo esconde hasta el siguiente.
 (() => {
   const PRUEBA = [{ id: 'paseo-de-don-carmelo', nombre: 'Paseo de Don Carmelo', sentidos: 2, p: [[40.65696, -4.68823], [40.65708, -4.68767], [40.65723, -4.68699], [40.65749, -4.68613], [40.65779, -4.68519], [40.658, -4.68452], [40.65799, -4.68441]] }];
   const RECADOS = [{ id: 'recado|intermitentes', t: 'Graba los intermitentes de la Voyager', d: 'Con el móvil y el coche parado: izquierda, derecha y emergencia, con sonido. Luego manda el vídeo al chat de Juego Ávila.' }];
+  // p: la entrada. c y r: centro y radio del edificio. alto: gálibo en metros (la Voyager mide 1,75). finde: 0 si los fines de semana se entra por otro sitio
+  const SITIOS = [
+    { id: 'parking-el-rastro', nombre: 'Parking El Rastro', sentidos: 1, parking: 1, p: [[40.65424, -4.70215]], c: [40.65405, -4.7018], r: 110, alto: 1.95 },
+    { id: 'parking-el-grande', nombre: 'Parking El Grande', sentidos: 1, parking: 1, p: [[40.6542, -4.69632]], c: [40.6543, -4.6963], r: 110, alto: 2.25, finde: 0, pista: 'Entrada a la izquierda' },
+    { id: 'tunel-el-grande', nombre: 'Túnel de Santa Teresa', sentidos: 1, p: [[40.65425, -4.6969], [40.6542, -4.69666], [40.65412, -4.69634], [40.65407, -4.69617], [40.65399, -4.69571]] }];
+  const DENTRO_S = [180, 2400];
   const CACHE = 'voyager.dashcamCalles';
   const PARADO_S = 60, LEJOS_M = 150, MAX = 3, DIAS = 14, CERCA_M = 25, CUBRE = 0.6, SOL = 6, HUECO_S = 25;
   const dash = document.getElementById('dash'), D = () => window.VoyagerDB && window.VoyagerDB.db();
@@ -23,11 +31,20 @@
       if (j && Array.isArray(j.calles)) { calles = j.calles.filter(c => c && c.id && c.p && c.p.length > 1); memo.clear(); localStorage.setItem(CACHE, JSON.stringify(calles)); }
     } catch {}
   }
+  const todas = () => [...SITIOS, ...calles];
+  const toca = (c, t) => c.finde !== 0 || ![0, 6].includes(new Date(t).getDay());
   const memo = new Map();   // viaje|calle → pasadas
 
+  function visitas(P, c) {
+    const out = [], kx = 111320 * Math.cos(c.c[0] * Math.PI / 180); let r = null;
+    const cierra = () => { const s = r ? (r.a - r.de) / 1000 : 0; if (s >= DENTRO_S[0] && s <= DENTRO_S[1]) out.push({ de: r.de, a: r.a, s: 1 }); r = null; };
+    for (const p of P) if (Math.hypot((p[0] - c.c[0]) * 110540, (p[1] - c.c[1]) * kx) < c.r) { if (r) r.a = p[2]; else r = { de: p[2], a: p[2] }; } else cierra();
+    cierra(); return out;
+  }
   // Pasadas de un viaje por una calle: { de, a, s } con s = 1 en el sentido en que está dibujada y -1 al revés
   function pasadas(t, c, viva) {   // viva: un viaje sin acabar o una ruta, no se guarda el resultado
     const k = t.id + '|' + c.id; if (!viva && memo.has(k)) return memo.get(k);
+    if (c.parking) { const out = visitas(t.pts || [], c); if (!viva) memo.set(k, out); return out; }
     const out = [], P = t.pts || [], la0 = c.p[0][0], lo0 = c.p[0][1], KX = 111320 * Math.cos(la0 * Math.PI / 180), KY = 110540;
     const L = c.p.map(q => [(q[1] - lo0) * KX, (q[0] - la0) * KY]), ac = [0];
     for (let i = 1; i < L.length; i++) ac.push(ac[i - 1] + Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]));
@@ -63,7 +80,7 @@
   function pide() {
     const d = D(); if (!d) return [];
     const H = hist(), out = [], desde = desdeCuando(H);
-    for (const c of calles) {
+    for (const c of todas()) {
       const hay = new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s));
       if (hay.size >= (c.sentidos || 1)) continue;
       const P = (d.trips || []).flatMap(t => pasadas(t, c)).filter(p => p.de >= desde && !hay.has(p.s) && deDia(p.de, c)).sort((x, y) => y.de - x.de);
@@ -79,18 +96,18 @@
   // Calles que aún no tienen vídeo en todos los sentidos y a las que ahora mismo les da la luz
   function faltan() {
     const H = hist(), n = Date.now();
-    return calles.filter(c => new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s)).size < (c.sentidos || 1) && deDia(n, c));
+    return todas().filter(c => toca(c, n) && new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s)).size < (c.sentidos || 1) && deDia(n, c));
   }
   // v1.3, para proponer un desvío (desvio.js): las que faltan de verdad, por orden, con los sentidos que valen (s: 1 como está
   // dibujada, -1 al revés). Fuera las que ya tienen vídeo y las que acabas de recorrer de día, aunque no lo hayas sacado aún
   function pendientes() {
     const d = D(); if (!d) return [];
     const H = hist(), desde = desdeCuando(H), A = window.VoyagerApp, viva = A && A.trip && A.trip(), luego = Date.now() + 5 * 60e3, out = [];
-    for (const c of calles) {
-      if (!deDia(luego, c)) continue;
+    for (const c of todas()) {
+      if (!deDia(luego, c) || !toca(c, luego)) continue;
       const hay = new Set(H.filter(x => x.r === 'guardado' && x.calle === c.id).map(x => x.s));
       for (const p of [...(d.trips || []).flatMap(t => pasadas(t, c)), ...(viva ? pasadas(viva, c, true) : [])]) if (p.de >= desde && deDia(p.de, c)) hay.add(p.s);
-      if (hay.size < (c.sentidos || 1)) out.push({ id: c.id, nombre: c.nombre, p: c.p, s: [1, -1].filter(s => !hay.has(s)) });
+      if (hay.size < (c.sentidos || 1)) out.push({ ...c, s: (c.parking ? [1] : [1, -1]).filter(s => !hay.has(s)) });
     }
     return out;
   }
@@ -100,7 +117,7 @@
     H.push({ id: v.id, r, calle: v.calle, s: v.s, de: v.de, a: v.a, t: Date.now() });
     D().dashcam.h = H.slice(-400); window.VoyagerDB.save();
   }
-  window.VoyagerDashcam = { recado, pide, faltan, pendientes, pasadas, calles: () => calles, carga };
+  window.VoyagerDashcam = { recado, pide, faltan, pendientes, pasadas, calles: todas, carga };
   carga(); window.addEventListener('voyager-trip-start', carga);
 
   // ---------------------------------------------------------------- La tarjeta de «Conducir» (solo en el teléfono)
