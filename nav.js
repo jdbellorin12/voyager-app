@@ -614,7 +614,7 @@
   function onGps(g) {
     olvida(g);
     if (!N.to) return;
-    if (N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.6: dando la vuelta por dentro de un parking
+    if (N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.7: dando la vuelta por dentro de un parking
     if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
     const L = locate(N.R, g, N.along); if (!L) return;
     const F = fuera(g, L);

@@ -6,7 +6,7 @@
 // v1.2: al subir de día, si no hay ninguno que sacar pero faltan calles, dice cuáles por si pillan de camino (Jesús, 24/12/2026).
 // v1.6: en la misma tarjeta salen los RECADOS, cosas sueltas que hay que grabar y que no son de una calle (Jesús, 26/12/2026). Cada uno
 // sale en todos los viajes, también de noche, hasta que se marca como mandado; queda en db.dashcam.h con id 'recado|…' y r: 'hecho'.
-// v1.6: además de las calles, los dos parkings del centro y el túnel de uno de ellos (SITIOS). Dentro de un parking no hay GPS: la pasada es
+// v1.7: además de las calles, los dos parkings del centro y el túnel de uno de ellos (SITIOS). Dentro de un parking no hay GPS: la pasada es
 // el rato seguido junto a él dentro del mismo viaje, de 3 a 40 minutos.
 // Sale con el coche parado y en el teléfono, al empezar y al terminar cada viaje. «Luego» lo esconde hasta el siguiente.
 (() => {
