@@ -1,9 +1,9 @@
 // Voyager en 3D (modelada con las fotos de Jesús; v84), paisaje, carretera que se mueve con la velocidad del GPS y tiempo de la zona.
 import * as THREE from 'three';
-import { Ciudad } from './escena/ciudad.js?v=112';
-import { TXT, aparcada } from './escena/escenarios.js?v=112';
-import { visto, funde, quita } from './escena/cosas.js?v=112';
-import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap, abierta, LENTAS } from './roads.js?v=112';
+import { Ciudad } from './escena/ciudad.js?v=113';
+import { TXT, aparcada } from './escena/escenarios.js?v=113';
+import { visto, funde, quita } from './escena/cosas.js?v=113';
+import { detectRoad, ROAD_NAMES, classify, roundaboutScene, nearWall, settingFromMap, abierta, LENTAS } from './roads.js?v=113';
 
 // ---------------------------------------------------------------- Tiempo (Open-Meteo, gratis y sin clave)
 const WX_KEY = 'voyager.wx';

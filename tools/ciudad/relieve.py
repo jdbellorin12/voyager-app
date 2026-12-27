@@ -6,7 +6,7 @@ import glob,json,math,os,re,subprocess,sys,tempfile
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np,pyproj
 from scipy.ndimage import gaussian_filter,map_coordinates,minimum_filter
-from scipy.sparse import coo_matrix,diags,identity,vstack
+from scipy.sparse import coo_matrix,diags,vstack
 from scipy.sparse.linalg import cg
 LAT0,LON0=40.6570,-4.6900; KX=111320*math.cos(math.radians(LAT0)); KY=110540; C=120; Q=15; NQ=C//Q; H0=1000
 _T=pyproj.Transformer.from_crs(4326,25830,always_xy=True)
@@ -41,12 +41,13 @@ class Red:   # red de 15 m con las calles a nivel de acera a acera. S: puntos de
         s.x0,s.y0,s.nx,s.ny=x0,y0,nx,ny;S=np.array([q for q in S if x0+C<q[0]<x0+nx*Q-C and y0+C<q[1]<y0+ny*Q-C])
         x,y,ux,uy=S.T;gx,gy=np.meshgrid(x0+np.arange(nx)*Q,y0+np.arange(ny)*Q);h=alt(gx,gy).ravel();E=s.en_red
         ce=E(x,y);la=vstack([(E(x+uy*d,y-ux*d)-E(x-uy*d,y+ux*d))/2/d for d in(1,4,6.5)]).tocsr();lo=(E(x+ux*8,y+uy*8)-2*ce+E(x-ux*8,y-uy*8))/8
-        # manda: 150 calle a nivel, 600 sin quiebros a lo largo, 1 la altura de la calle, 0,1 la del resto del terreno.
-        # Donde el relieve da un escalón junto a la calle (murallas, muros) se aprieta más, hasta que no quede ladeada
-        b=.1*h+ce.T@alt(x,y);s.z=h;p=np.ones(3*len(x));r=np.ones(len(x))
+        # manda: 60 calle a nivel, 600 sin quiebros a lo largo, 1 la altura de la calle, 0,1 la de los puntos que tocan calle y 20 la
+        # del resto del terreno, que así se queda en su sitio. Donde el relieve da un escalón junto a la calle se aprieta más, pero
+        # como mucho 5 veces: con 3.000 las calles de ladera arrastraban el monte hasta 20 m (27/12/2026)
+        W=np.where(np.asarray(ce.sum(0)).ravel()<.05,20.,.1);b=W*h+ce.T@alt(x,y);s.z=h;p=np.ones(3*len(x));r=np.ones(len(x))
         for _ in range(9):
-            s.z,mal=cg(.1*identity(nx*ny)+ce.T@ce+60*la.T@diags(p)@la+600*lo.T@diags(r)@lo,b,x0=s.z,rtol=1e-6,maxiter=15000);assert not mal
-            p=np.clip(p*np.maximum(abs(la@s.z)/.05,.9)**2,1,3000);r=np.clip(r*np.maximum(abs(lo@s.z)/.04,.9)**2,1,200)
+            s.z,mal=cg(diags(W)+ce.T@ce+60*la.T@diags(p)@la+600*lo.T@diags(r)@lo,b,x0=s.z,rtol=1e-6,maxiter=15000);assert not mal
+            p=np.clip(p*np.maximum(abs(la@s.z)/.05,.9)**2,1,5);r=np.clip(r*np.maximum(abs(lo@s.z)/.04,.9)**2,1,5)
         print('nivelado: cambio p99',np.percentile(abs(s.z-h),99),'máx',abs(s.z-h).max(),'| en la calle p99',np.percentile(abs(ce@s.z-alt(x,y)),99))
     def en_red(s,x,y):   # cada punto como suma de las tres esquinas de su triángulo
         x,y=(np.asarray(v,float).ravel() for v in(x,y));nx,ny=s.nx,s.ny;i=np.clip(((x-s.x0)//Q).astype(int),0,nx-2);j=np.clip(((y-s.y0)//Q).astype(int),0,ny-2);u,v=(x-s.x0)/Q-i,(y-s.y0)/Q-j;g=u>=v;k=j*nx+i
