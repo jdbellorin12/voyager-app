@@ -2,14 +2,14 @@
 // partir del modelo (tools/ciudad/al_dia.py). El suelo y el relieve van en ciudad/; aquí se levantan las
 // fachadas y se colocan coches, árboles y muebles. Se hace poco a poco al acercarse, para que no dé tirones.
 import * as THREE from 'three';
-import { mergeG, bend } from './comun.js?v=114';
-import { materiales } from './escenarios.js?v=114';
-import { SENAL, tex } from './cosas.js?v=114';
-import { CASAS, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=114';
-import { muebles, suelos } from './muebles.js?v=114';
-import { SUELO, SENALES, FR, sueltos, casas as fachadas, asiento } from './levanta.js?v=114';
-import { XH } from './hornos.js?v=114';
-import { XJ } from './hornos2.js?v=114';
+import { mergeG, bend } from './comun.js?v=115';
+import { materiales } from './escenarios.js?v=115';
+import { SENAL, tex } from './cosas.js?v=115';
+import { CASAS, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=115';
+import { muebles, suelos } from './muebles.js?v=115';
+import { SUELO, SENALES, FR, sueltos, casas as fachadas, asiento } from './levanta.js?v=115';
+import { XH } from './hornos.js?v=115';
+import { XJ } from './hornos2.js?v=115';
 export { SUELO };   // suelos medidos: [altura, metros de la baldosa, color]
 export const suelosMedidos = (mat, M) => { const S = (o, n) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, envMapIntensity: .4, ...o }), '', false, n), r = mat.raya, s = suelos(S); return { ...s, bla: r, ver: r, azu: r, agu: M.agua, cei: mat.isl, apr: s.apc }; };
 Object.assign(SENAL, SENALES);
@@ -26,7 +26,7 @@ export class Barrio {
     if (!this.pide && d < CERCA && !(this.espera > Date.now())) this.pide = this.trae().catch(e => { console.log('barrio', e.message); this.pide = null; this.espera = Date.now() + 15000; });
     if (this.obra) try { const t = performance.now(); do { if (this.obra.next().done) { this.obra = null; this.repasa = true; } } while (this.obra && performance.now() - t < 5); } catch (e) { console.error('barrio', e); this.obra = null; this.mal = true; }
     if (!this.G) return; if (this.G.parent !== this.c.mundoG) { this.c.mundoG.add(this.G); this.repasa = true; } this.G.visible = d < CERCA;
-    if (this.puestas && this.nf++ % 2 === 0) cercanas(this.c.r, x, -y, false, { lejos: this.corto ? 150 : 400, fuera: 600, nitida: 0 });   // cada fachada se pinta una sola vez, al acercarse y a media resolución, y su lienzo se suelta
+    if (this.puestas && this.nf++ % 2 === 0) cercanas(this.c.r, x, -y, false, { lejos: this.corto ? 150 : 300, fuera: 370, nitida: 0 });   // cada fachada se pinta una sola vez, al acercarse y a media resolución, y su lienzo se suelta
     if (repasa || this.repasa) { this.repasa = false; for (const m of this.G.children) { const s = m.userData.z || (m.userData.z = this.caja(m)); m.visible = Math.hypot(s.x - x, -s.z - y) < (m.isInstancedMesh && !m.material.map ? MENUDO : VISTA) * (this.corto ? .4 : 1) + s.r; } this.despeja(x, y, this.c.ruta.pos()[2]); }
   }
   caja(m) { const s = m.isInstancedMesh ? m.boundingSphere : new THREE.Box3().setFromObject(m).getBoundingSphere(new THREE.Sphere()); return { x: s.center.x, z: s.center.z, r: s.radius }; }

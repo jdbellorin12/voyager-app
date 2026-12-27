@@ -1,6 +1,6 @@
 {
- "commit": "6796eb8",
- "arbol": "f96c339af3c0267b782c6e272b91e2f11442065a aa67a87ae6e11610b0215cfb5fb0def9cb6eddd3",
+ "commit": "9604af6",
+ "arbol": "b93f7edf1b138c79de266a92ff8cbdef443d473b 178bd50b1a68fad25a068f1a5a952fcc9d5a7099",
  "huellas": {
   "piloto.js (sin las listas)": "8bce837a013a3e39",
   "explorador/web/escena/ciudad.js": "6a462938ed7f3c5d",
@@ -112,7 +112,8 @@
   "rgba(60,72,40,.14)",
   "rgba(108,122,70,.6)",
   "rgba(66,80,44,.6)",
-  "rgba(140,134,88,.45)"
+  "rgba(140,134,88,.45)",
+  "700 33px Arial"
  ],
  "tipos": [
   "aparca",
@@ -143,6 +144,7 @@
   "sigue",
   "stop",
   "suv",
-  "torre"
+  "torre",
+  "nobus"
  ]
 }
