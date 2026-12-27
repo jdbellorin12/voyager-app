@@ -4,16 +4,16 @@
 // Las calles medidas con vídeo (celdas con z3) llevan el suelo punto a punto; sus fachadas, coches y árboles los pone avila.js.
 // Los datos están en ciudad/ (hechos con tools/ciudad) y se bajan por trozos; ruta.js dice por qué calle vas.
 import * as THREE from 'three';
-import { Mundo, CAMS } from './mundo.js?v=111';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=111';
-import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=111';
-import { SENAL, tex, quita } from './cosas.js?v=111';
-import { Ruta } from './ruta.js?v=111';
-import { monumentos } from './monumentos.js?v=111';
-import { Barrio, SUELO, suelosMedidos } from './avila.js?v=111';
-import { Pie } from './pie.js?v=111';
+import { Mundo, CAMS } from './mundo.js?v=112';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=112';
+import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=112';
+import { SENAL, tex, quita } from './cosas.js?v=112';
+import { Ruta } from './ruta.js?v=112';
+import { monumentos } from './monumentos.js?v=112';
+import { Barrio, SUELO, suelosMedidos } from './avila.js?v=112';
+import { Pie } from './pie.js?v=112';
 
-const DATOS = 7;   // súbelo al rehacer la carpeta ciudad/
+const DATOS = 8;   // súbelo al rehacer la carpeta ciudad/
 const PI = Math.PI, ENT = { urb: true, ciudad: true, veg: [0, 0, 0, 0, 0, 0], bend: 0, niebla: 0.0042 }, VER = 300, OLV = 420, CX = 1.85, Q = 15, NQ = 9;   // Q: el suelo son triángulos de 15 m, 8 × 8 por cuadrado (9 × 9 alturas)
 // altura en un cuadrado, a x, y metros de su esquina (tools/ciudad corta los suelos por esos mismos triángulos)
 const enRed = (h, x, y) => { const N = Math.sqrt(h.length), q = Q * (NQ - 1) / (N - 1), i = Math.min(N - 2, Math.max(0, Math.floor(x / q))), j = Math.min(N - 2, Math.max(0, Math.floor(y / q))), u = x / q - i, v = y / q - j, k = j * N + i, a = h[k], d = h[k + N + 1], b = u >= v ? h[k + 1] : h[k + N]; return (u >= v ? a + u * (b - a) + v * (d - b) : a + v * (b - a) + u * (d - b)) / 100; };
