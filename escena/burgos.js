@@ -1,6 +1,6 @@
 // HECHO POR tools/ciudad/al_dia.py: no tocar a mano. Viene del modelo 3D de Ávila.
 import * as THREE from 'three';
-import { pon, n1, anexo, CHAPA } from './porteria.js?v=115';
+import { pon, n1, anexo, CHAPA } from './porteria.js?v=116';
 const rep = (n, a, d) => Array.from({ length: n }, (_, i) => a + i * d), cruz = (X, Z, f) => X.flatMap(x => Z.map(z => f(x, z)));
 const CRE = '#d9cb9e', SAL = '#dcc29c', GRI = '#8f9493', BLA = '#d6d7d2', AMA = '#d8cda6', NAR = '#cf7f5c';
 const TERR = [], V = .95, P1 = 4.2, DP = 2.8;

@@ -2,14 +2,14 @@
 // partir del modelo (tools/ciudad/al_dia.py). El suelo y el relieve van en ciudad/; aquí se levantan las
 // fachadas y se colocan coches, árboles y muebles. Se hace poco a poco al acercarse, para que no dé tirones.
 import * as THREE from 'three';
-import { mergeG, bend } from './comun.js?v=115';
-import { materiales } from './escenarios.js?v=115';
-import { SENAL, tex } from './cosas.js?v=115';
-import { CASAS, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=115';
-import { muebles, suelos } from './muebles.js?v=115';
-import { SUELO, SENALES, FR, sueltos, casas as fachadas, asiento } from './levanta.js?v=115';
-import { XH } from './hornos.js?v=115';
-import { XJ } from './hornos2.js?v=115';
+import { mergeG, bend } from './comun.js?v=116';
+import { materiales } from './escenarios.js?v=116';
+import { SENAL, tex } from './cosas.js?v=116';
+import { CASAS, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=116';
+import { muebles, suelos } from './muebles.js?v=116';
+import { SUELO, SENALES, FR, sueltos, casas as fachadas, asiento } from './levanta.js?v=116';
+import { XH } from './hornos.js?v=116';
+import { XJ } from './hornos2.js?v=116';
 export { SUELO };   // suelos medidos: [altura, metros de la baldosa, color]
 export const suelosMedidos = (mat, M) => { const S = (o, n) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, envMapIntensity: .4, ...o }), '', false, n), r = mat.raya, s = suelos(S); return { ...s, bla: r, ver: r, azu: r, agu: M.agua, cei: mat.isl, apr: s.apc }; };
 Object.assign(SENAL, SENALES);

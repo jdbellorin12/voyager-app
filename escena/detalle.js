@@ -1,9 +1,9 @@
 // HECHO POR tools/ciudad/al_dia.py: no tocar a mano. Viene del modelo 3D de Ávila.
 import * as THREE from 'three';
-import { bend, canvasTex, mergeG, rng } from './comun.js?v=115';
-import { Obra, materiales, PINT } from './escenarios.js?v=115';
-import { sencillo, materialesCoche } from './coches.js?v=115';
-import { PIEZAS } from './muebles.js?v=115';
+import { bend, canvasTex, mergeG, rng } from './comun.js?v=116';
+import { Obra, materiales, PINT } from './escenarios.js?v=116';
+import { sencillo, materialesCoche } from './coches.js?v=116';
+import { PIEZAS } from './muebles.js?v=116';
 
 const PI = Math.PI, L = 480, C = 120, CERCA = 330, FUERA = 420, COCHE = 300;
 const b32 = (b, T) => new T(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer), k120 = (x, y) => Math.floor(x / C) * C + '_' + Math.floor(y / C) * C;
