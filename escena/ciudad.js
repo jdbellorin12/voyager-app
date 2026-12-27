@@ -4,15 +4,16 @@
 // Las calles medidas con vídeo (celdas con z3) llevan el suelo punto a punto; sus fachadas, coches y árboles los pone avila.js.
 // Los datos están en ciudad/ (hechos con tools/ciudad) y se bajan por trozos; ruta.js dice por qué calle vas.
 import * as THREE from 'three';
-import { Mundo, CAMS } from './mundo.js?v=108';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=108';
-import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=108';
-import { SENAL, tex, quita } from './cosas.js?v=108';
-import { Ruta } from './ruta.js?v=108';
-import { monumentos } from './monumentos.js?v=108';
-import { Barrio, SUELO, suelosMedidos } from './avila.js?v=108';
+import { Mundo, CAMS } from './mundo.js?v=109';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=109';
+import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=109';
+import { SENAL, tex, quita } from './cosas.js?v=109';
+import { Ruta } from './ruta.js?v=109';
+import { monumentos } from './monumentos.js?v=109';
+import { Barrio, SUELO, suelosMedidos } from './avila.js?v=109';
+import { Pie } from './pie.js?v=109';
 
-const DATOS = 5;   // súbelo al rehacer la carpeta ciudad/
+const DATOS = 6;   // súbelo al rehacer la carpeta ciudad/
 const PI = Math.PI, ENT = { urb: true, ciudad: true, veg: [0, 0, 0, 0, 0, 0], bend: 0, niebla: 0.0042 }, VER = 300, OLV = 420, CX = 1.85, Q = 15, NQ = 9;   // Q: el suelo son triángulos de 15 m, 8 × 8 por cuadrado (9 × 9 alturas)
 // altura en un cuadrado, a x, y metros de su esquina (tools/ciudad corta los suelos por esos mismos triángulos)
 const enRed = (h, x, y) => { const N = Math.sqrt(h.length), q = Q * (NQ - 1) / (N - 1), i = Math.min(N - 2, Math.max(0, Math.floor(x / q))), j = Math.min(N - 2, Math.max(0, Math.floor(y / q))), u = x / q - i, v = y / q - j, k = j * N + i, a = h[k], d = h[k + N + 1], b = u >= v ? h[k + 1] : h[k + N]; return (u >= v ? a + u * (b - a) + v * (d - b) : a + v * (b - a) + u * (d - b)) / 100; };
@@ -22,12 +23,15 @@ async function baja(f) {
   const u = `ciudad/${f}.json?v=${DATOS}`; let c = null; try { c = await caches.open('ciudad-' + DATOS); const r = await c.match(u); if (r) return r.json(); } catch {}
   const r = await fetch(u); if (!r.ok) throw new Error(f + ' ' + r.status); if (c) try { await c.put(u, r.clone()); } catch {} return r.json();
 }
+// paredes de una casa: [principio, fin, medianera]. X (casas del Catastro) = { r: dónde acaba cada contorno, o: paredes que no se ven, m: medianeras, n: tono }
+const lados = (P, X) => { const L = [], o = new Set(X && X.o), m = new Set(X && X.m); let a = 0; for (const b of (X && X.r) || [P.length / 2]) { for (let i = a; i < b; i++) if (!o.has(i)) L.push([i, i + 1 < b ? i + 1 : a, m.has(i)]); a = b; } return L; };
+const tono = (X, n, R) => { const r = R(); return X && X.n != null ? X.n % n : (r * n) | 0; };
 // altura de cada suelo, metros de cada baldosa
 const CAPA = { asf: [0, 9], adq: [0, 5], tie: [0, 7.5], ace: [0.13, 2], pav: [0.125, 4], ces: [0.12, 5], sue: [-0.03, 7.5], isl: [0.17, 5], ...SUELO };
 
 export class Ciudad extends Mundo {
   // Se baja el mapa de calles; mientras tanto (o si falla) siguen los paisajes de siempre
-  prepara() { this.trozo = new Map(); this.viva = new Map(); try { caches.keys().then(L => L.filter(k => /^ciudad-/.test(k) && k !== 'ciudad-' + DATOS).forEach(k => caches.delete(k)), () => {}); } catch {} return this.lista = baja('calles').then(D => { this.hay = new Set(D.t); this.C = D.C; this.B = D.B; this.lej = D.lejos; this.ruta = new Ruta(D); this.barrio = new Barrio(this, baja); return true; }).catch(e => { console.log('ciudad', e.message); return false; }); }
+  prepara() { this.trozo = new Map(); this.viva = new Map(); try { caches.keys().then(L => L.filter(k => /^ciudad-/.test(k) && k !== 'ciudad-' + DATOS).forEach(k => caches.delete(k)), () => {}); } catch {} return this.lista = baja('calles').then(D => { this.hay = new Set(D.t); this.C = D.C; this.B = D.B; this.lej = D.lejos; this.zonas = D.z; this.ruta = new Ruta(D); this.barrio = new Barrio(this, baja); this.pie = new Pie(this, baja, D.d); return true; }).catch(e => { console.log('ciudad', e.message); return false; }); }
   // los trozos de alrededor de un punto; devuelve true si los más cercanos ya están
   pide(x, y) {
     const L = this.C * this.B; let ok = true; for (const [dx, dy] of [[0, 0], [-VER, 0], [VER, 0], [0, -VER], [0, VER], [-VER, -VER], [VER, VER], [-VER, VER], [VER, -VER]]) { const k = Math.floor((x + dx) / L) + '_' + Math.floor((y + dy) / L); if (!this.hay.has(k)) continue; const t = this.trozo.get(k);
@@ -48,7 +52,7 @@ export class Ciudad extends Mundo {
   setEsc(n) {
     const c = n === 'ciudad'; this.tr = null; this.cuesta = null; if (this.car) { this.car.rotation.x = this.car.rotation.z = 0; this.contact.position.y = c ? 0.05 : 0.012; } if (this.viva) this.viva.clear(); this.vec = null; for (const m of this.mtn) { if (!m.children.length) { const k = m.clone(); k.scale.z = -1; m.add(k); } m.children[0].visible = c; m.rotation.y = 0; this.bruma(m, c); } this.sky.rotation.y = 0;
     if (!c) return super.setEsc(n); (this.cosas || []).forEach(o => { this.s.remove(o); quita(o); }); this.cosas = [];
-    if (this.barrio) this.barrio.suelta(); if (this.mundoG) { this.s.remove(this.mundoG); this.mundoG.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); }
+    if (this.barrio) this.barrio.suelta(); if (this.pie) this.pie.suelta(); if (this.mundoG) { this.s.remove(this.mundoG); this.mundoG.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); }
     this.E = ENT; this.esc = n; this.rot = null; this.ch = []; this.dist = 0; this.sky.visible = true; this.mtn.forEach(m => { m.scale.y = 1; m.position.y = 0; }); this.s.add(this.mundoG = new THREE.Group()); this.suelos(); this.firme.busca(this.mundoG); this.setHora(this.hora); this.lag = null; this.des = null; this.zl = null; this.cam0 = null; this.nf0 = 0; this.cerca(9);
   }
   // en la ciudad se puede mirar hacia abajo: las montañas se deshacen en la bruma por el pie, para que no se vea dónde acaban
@@ -56,10 +60,13 @@ export class Ciudad extends Mundo {
     const g = m.geometry, n = g.attributes.position.count; if (si && !g.attributes.color) { const c = new Float32Array(n * 4).fill(1); for (let i = 0; i < n; i += 2) c[i * 4 + 3] = 0; g.setAttribute('color', new THREE.BufferAttribute(c, 4)); }
     if (m.material.vertexColors !== si) { m.material.vertexColors = si; m.material.transparent = si; m.material.needsUpdate = true; }
   }
-  suelos() {
+  suelos0() {
     if (!this.mat) { const M = materiales(), S = (o, n) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, envMapIntensity: 0.45, ...o }), '', false, n), T = (w, f, s) => canvasTex(w, w, (g, a, b) => f(g, a, b, rng(s), a / 5, b / 5), { repeat: true, aniso: 16 });
     this.mat = { asf: S({ map: canvasTex(1024, 1024, (g, w, h) => asfalto(GRIS, [], 0)(g, w, h, rng(7), w / 9, h / 9), { repeat: true, aniso: 16 }) }, 0.3), adq: S({ map: T(1024, adoquin(['#8f897d', '#a09a8c', '#7d776c', '#aaa292', '#8a8172'], 0.2, 0.125, '#57524a'), 7), roughness: 0.8 }, 0.3), tie: this.matT, ace: M.acera, pav: M.hormigon, ces: M.cesped, sue: this.matT, isl: M.cesped,
       raya: S({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.7 }, 0.4) }; }
+  }
+  suelos() {
+    this.suelos0();
     // suelo de lejos, siempre algo por debajo del de cerca
     const L = this.lej, m0 = L.h.length / L.n, p = [], u = [], ix = []; for (let j = 0; j < m0; j++) for (let i = 0; i < L.n; i++) { const x = L.x + i * L.d, y = L.y + j * L.d, k = j * L.n + i; p.push(x, L.h[k] - 0.8, -y); u.push(x / 7.5, y / 7.5); if (i + 1 < L.n && j + 1 < m0) ix.push(k, k + 1, k + L.n + 1, k, k + L.n + 1, k + L.n); }
     const base = new THREE.BufferGeometry(); base.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); base.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); base.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(p.length).fill(0.92), 3)); base.setIndex(ix); base.computeVertexNormals();
@@ -87,13 +94,13 @@ export class Ciudad extends Mundo {
         for (let k = 0; k <= m; k++) { const d = l * (k / m - 0.5), x = c.m[i] / 100 + ca * d, y = c.m[i + 1] / 100 + sa * d; for (const t of [-w, w]) { const e = x - sa * t, f = y + ca * t; p.push(e, hc(e, f) + 0.014, -f); nor(e, f, n); u.push(0, 0); } if (k) { const j = q + k * 2; ix.push(j - 2, j, j + 1, j - 2, j + 1, j - 1); } } }
       if (p.length) o.add('s_raya', geo(p, n, u, ix), 0xe2e0d8); }
     // paredes de un contorno; con suelo = true las alturas se cuentan desde el terreno
-    const pared = (mat, P, y0, y1, col, uu, vv, suelo) => { const p = [], n = [], u = [], ix = [], N = P.length / 2; for (let i = 0; i < N; i++) { const j = (i + 1) % N, a = P[i * 2] / 100, b = P[i * 2 + 1] / 100, d = P[j * 2] / 100, e = P[j * 2 + 1] / 100, l = Math.hypot(d - a, e - b); if (l < 0.05) continue; const q = p.length / 3, U = uu ? (l < 2.2 ? 0 : Math.max(1, Math.round(l / 3)) / 4) : l / 12, o0 = uu ? 0 : (a + b) / 12; const ha = suelo ? hc(a, b) : 0, hd = suelo ? hc(d, e) : 0; p.push(a, y0 + ha, -b, d, y0 + hd, -e, d, y1 + hd, -e, a, y1 + ha, -b); const nx = (e - b) / l, nz = (d - a) / l; for (let k = 0; k < 4; k++) n.push(nx, 0, nz); u.push(o0, 0, o0 + U, 0, o0 + U, vv, o0, vv); ix.push(q, q + 1, q + 2, q, q + 2, q + 3); } if (p.length) o.add(mat, geo(p, n, u, ix), col); };
+    const pared = (mat, P, y0, y1, col, uu, vv, suelo, X, med) => { const p = [], n = [], u = [], ix = []; for (const [i, j, m] of lados(P, X)) { if (med != null && m !== med) continue; const a = P[i * 2] / 100, b = P[i * 2 + 1] / 100, d = P[j * 2] / 100, e = P[j * 2 + 1] / 100, l = Math.hypot(d - a, e - b); if (l < 0.05) continue; const q = p.length / 3, U = uu ? (l < 2.2 ? 0 : Math.max(1, Math.round(l / 3)) / 4) : l / 12, o0 = uu ? 0 : (a + b) / 12; const ha = suelo ? hc(a, b) : 0, hd = suelo ? hc(d, e) : 0; p.push(a, y0 + ha, -b, d, y0 + hd, -e, d, y1 + hd, -e, a, y1 + ha, -b); const nx = (e - b) / l, nz = (d - a) / l; for (let k = 0; k < 4; k++) n.push(nx, 0, nz); u.push(o0, 0, o0 + U, 0, o0 + U, vv, o0, vv); ix.push(q, q + 1, q + 2, q, q + 2, q + 3); } if (p.length) o.add(mat, geo(p, n, u, ix), col); };
     const COL = { revoco: [0xe9d9b4, 0xf1ead9, 0xdcc49a, 0xe6cfa9, 0xd9b48c, 0xefe3cb], piso: [0xffffff, 0xf0ddd0, 0xe6cbb8, 0xfff0e2, 0xd9c2b2], piedra: [0xf3e6c8, 0xe9dcc2], chapa: [0xe9ebec, 0xcfd6da, 0xd8d2c4] };
     // cada edificio va a nivel, a la altura media de su suelo; por el lado bajo asoma un zócalo
-    for (const [k, f, P, I, t, [z0, zm] = [0, 0]] of c.b) { const col = COL[k][(R() * COL[k].length) | 0], S = z0 / 100; let H; if (z0 - zm > 5) pared('hormigon', P, zm / 100 - 0.4, S, 0xb5ada0, 0, 0.1);
-      if (k === 'chapa') { H = S + 6.5; pared('chapa', P, S, H, col, 0, 1); } else { const b = f || k === 'piso' ? 3.4 : 2.9; H = S + b + f * 3; pared(k + 'B', P, S, S + b, col, 1, 1); if (f) pared(k === 'piedra' ? 'piedraV' : k, P, S + b, H, col, 1, f / 4); }
+    for (const [k, f, P, I, t, [z0, zm] = [0, 0], X] of c.b) { const col = COL[k][tono(X, COL[k].length, R)], S = z0 / 100; let H; if (z0 - zm > 5) pared('hormigon', P, zm / 100 - 0.4, S, 0xb5ada0, 0, 0.1, false, X);
+      if (k === 'chapa') { H = S + 6.5; pared('chapa', P, S, H, col, 0, 1, false, X); } else { const b = f || k === 'piso' ? 3.4 : 2.9; H = S + b + f * 3; pared(k + 'B', P, S, S + b, col, 1, 1, false, X, false); if (f) pared(k === 'piedra' ? 'piedraV' : k, P, S + b, H, col, 1, f / 4, false, X, false); if (X && X.m) pared(k === 'piedra' ? 'piedra' : 'hormigon', P, S, H, k === 'piso' ? 0xd2b8a4 : col, 0, (H - S) / 12, false, X, true); }
       if (t) { const g0 = o.L.teja ? o.L.teja.length : 0; o.tejado(0, 0, 0, t[4] + 0.7, t[3] + 0.5, 0.9 + t[4] * 0.2, [0xffffff, 0xf0e0d4, 0xe2cbbd][(R() * 3) | 0]); const g = o.L.teja[g0]; g.rotateY(t[2] - PI / 2); g.translate(t[0] - c.x, H - 0.06, -(t[1] - c.y)); o.add(k + 'B', up(P, I, H - 0.08, 400), 0x9a8a78); }
-      else { o.add(k === 'chapa' || k === 'piso' ? 'hormigon' : 'teja', up(P, I, H, 4), k === 'piso' ? 0xb9b2a6 : 0xffffff); if (k !== 'chapa') pared('hormigon', P, H - 0.05, H + (k === 'piso' ? 0.75 : 0.15), k === 'piso' ? 0xd8cfc2 : 0xb08060, 0, 0.1); } }
+      else { o.add(k === 'chapa' || k === 'piso' ? 'hormigon' : 'teja', up(P, I, H, 4), k === 'piso' ? 0xb9b2a6 : 0xffffff); if (k !== 'chapa') pared('hormigon', P, H - 0.05, H + (k === 'piso' ? 0.75 : 0.15), k === 'piso' ? 0xd8cfc2 : 0xb08060, 0, 0.1, false, X); } }
     // muralla: el contorno es el del mapa, con sus cubos; en las puertas queda el paso abierto por debajo
     for (const [puerta, RS, P, I] of c.w) { const y0 = puerta ? 5.4 : -2, H = 11.5; o.add('piedra', up(P, I, H, 12, true), 0xd9ccb0); if (puerta) { const g = up(P, I, y0, 12, true), ix = g.index.array; for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; o.add('piedra', g, 0x8f8672); }
       for (const Q of RS) { pared('piedra', Q, y0, H, 0xf3e6c8, 0, (H - y0) / 12, true); for (let i = 0; i < Q.length; i += 2) { const j = (i + 2) % Q.length, a = Q[i] / 100, b = Q[i + 1] / 100, d = Q[j] / 100, e = Q[j + 1] / 100, l = Math.hypot(d - a, e - b), borde = [0, this.C].some(z => (Math.abs(a - z) < 0.05 && Math.abs(d - z) < 0.05) || (Math.abs(b - z) < 0.05 && Math.abs(e - z) < 0.05)); if (borde || l < 0.9) continue; const n = Math.max(1, Math.round(l / 1.9)), ha = hc(a, b), hd = hc(d, e); for (let k = 0; k < n; k++) { const f = (k + 0.5) / n, nx = (e - b) / l * 0.3, ny = -(d - a) / l * 0.3; o.box('piedra', a + (d - a) * f - nx, H + ha + (hd - ha) * f, -(b + (e - b) * f - ny), Math.min(1.05, l / n * 0.6), 1.3, 0.55, 0xf3e6c8, { uv: 12, ry: Math.atan2(e - b, d - a) }); } } } }
@@ -126,14 +133,14 @@ export class Ciudad extends Mundo {
   // ¿se mete la cámara en un edificio? devuelve hasta dónde llega la vista (0..1)
   libre(x0, y0, x1, y1) {
     let t = 1; const C = this.C; for (const c of this.viva.keys()) { if (Math.max(x0, x1) < c.x - 30 || Math.min(x0, x1) > c.x + C + 30 || Math.max(y0, y1) < c.y - 30 || Math.min(y0, y1) > c.y + C + 30) continue;
-      const mira = P => { for (let i = 0, n = P.length; i < n; i += 2) { const j = (i + 2) % n, ax = P[i] / 100 + c.x, ay = P[i + 1] / 100 + c.y, bx = P[j] / 100 + c.x, by = P[j + 1] / 100 + c.y, dx = x1 - x0, dy = y1 - y0, ex = bx - ax, ey = by - ay, k = dx * ey - dy * ex; if (Math.abs(k) < 1e-6) continue; const u = ((ax - x0) * ey - (ay - y0) * ex) / k, v = ((ax - x0) * dy - (ay - y0) * dx) / k; if (u > 0 && u < t && v >= 0 && v <= 1) t = u; } };
-      for (const b of c.b) mira(b[2]); for (const e of c.e || []) if (e.z[0] < 3) mira(e.p || (e.p = e.r[0].map((v, i) => (v - (i % 2 ? c.y : c.x)) * 100))); for (const w of c.w) if (!w[0]) w[1].forEach(mira); } if (this.barrio) t = this.barrio.libre(x0, y0, x1, y1, t); return t;
+      const mira = (P, X) => { for (const [i0, j0] of lados(P, X)) { const i = i0 * 2, j = j0 * 2, ax = P[i] / 100 + c.x, ay = P[i + 1] / 100 + c.y, bx = P[j] / 100 + c.x, by = P[j + 1] / 100 + c.y, dx = x1 - x0, dy = y1 - y0, ex = bx - ax, ey = by - ay, k = dx * ey - dy * ex; if (Math.abs(k) < 1e-6) continue; const u = ((ax - x0) * ey - (ay - y0) * ex) / k, v = ((ax - x0) * dy - (ay - y0) * dx) / k; if (u > 0 && u < t && v >= 0 && v <= 1) t = u; } };
+      for (const b of c.b) mira(b[2], b[6]); for (const e of c.e || []) if (e.z[0] < 3) mira(e.p || (e.p = e.r[0].map((v, i) => (v - (i % 2 ? c.y : c.x)) * 100))); for (const w of c.w) if (!w[0]) w[1].forEach(q => mira(q)); } if (this.barrio) t = this.barrio.libre(x0, y0, x1, y1, t); return t;
   }
   calzada() { if (this.esc !== 'ciudad') return super.calzada(); const w = this.ruta.via(); if (!w) return { L: -3.5, R: 3.5, C: 0, mia: [CX], suya: [] }; const o = this.ruta.off(w), c = CX - o; return { L: c - w.an / 2, R: c + w.an / 2, C: c, mia: [CX], suya: w.one ? [] : [c - o] }; }
   aparece(f, d) { if (this.esc !== 'ciudad') super.aparece(f, d); }   // en la ciudad las señales ya están en su sitio
   step(dt, t) {
     if (this.esc !== 'ciudad') return super.step(dt, t);
-    const R = this.ruta; this.nf0 = (this.nf0 + 1) % 5; if (!this.nf0) this.cerca(1); this.vecinos(); const [x, y, a] = R.pos(), s = R.s; this.barrio.paso(x, y, !this.nf0);
+    const R = this.ruta; this.nf0 = (this.nf0 + 1) % 5; if (!this.nf0) this.cerca(1); this.vecinos(); const [x, y, a] = R.pos(), s = R.s; this.barrio.paso(x, y, !this.nf0); if (this.nf0 === 2) this.pie.paso(x, y);
     const g = this.mundoG, th = PI / 2 - a, c = Math.cos(th), q = Math.sin(th); 
     // la cuesta: altura bajo cada eje y a cada lado; el coche se apoya en las cuatro ruedas y todo lo demás sube o baja
     const ca = Math.cos(a), sa = Math.sin(a), hs = [[1.515, 0], [-1.515, 0], [0, 0.85], [0, -0.85]].map(([d, l]) => this.altura(x + ca * d + sa * l, y + sa * d - ca * l, true)), k0 = this.cuesta == null || this.still ? 1 : Math.min(1, dt * 8), va = (v, o) => v + (o - v) * k0;

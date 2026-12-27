@@ -1,35 +1,32 @@
-// Las calles de Ávila medidas con la cámara del coche y la foto aérea: Paseo de Don Carmelo y su parque, Calle de la Sierpe
-// y Calle de los Hornos Caleros. El suelo y el relieve van en ciudad/ (tools/ciudad/medidas.mjs); aquí se levantan las
+// Las calles de Ávila medidas con la cámara del coche y la foto aérea. Cuáles son lo dice levanta.js, que se hace solo a
+// partir del modelo (tools/ciudad/al_dia.py). El suelo y el relieve van en ciudad/; aquí se levantan las
 // fachadas y se colocan coches, árboles y muebles. Se hace poco a poco al acercarse, para que no dé tirones.
 import * as THREE from 'three';
-import { mergeG, bend } from './comun.js?v=108';
-import { materiales } from './escenarios.js?v=108';
-import { SENAL, tex } from './cosas.js?v=108';
-import { CASAS, SIERPE, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=108';
-import { muebles, suelos } from './muebles.js?v=108';
-import { HORNOS, XH, iglesia, casitas } from './hornos.js?v=108';
-import { HORNOS2, XJ, HG2, SENAL2 } from './hornos2.js?v=108';
-// suelos medidos: [altura, metros de la baldosa, color]
-export const SUELO = { cep: [.12, 6], cei: [.17, 5], apc: [0, 4], apr: [.13, 4, 0xd6d0c6], los: [.005, 4], roj: [.13, 4], rop: [.13, 4], gra: [.15, 2], ado: [.17, 3], pas: [.125, 5], are: [.11, 5], cau: [.115, 5], gri: [.14, 4], agu: [.36, 4], bla: [.012, 1, 0xe6e4dc], ver: [.012, 1, 0x4f9a55], azu: [.01, 1, 0x4d7fae] };
+import { mergeG, bend } from './comun.js?v=109';
+import { materiales } from './escenarios.js?v=109';
+import { SENAL, tex } from './cosas.js?v=109';
+import { CASAS, TEJADO, casa, cercanas, situa, repinta } from './fachadas.js?v=109';
+import { muebles, suelos } from './muebles.js?v=109';
+import { SUELO, SENALES, FR, sueltos, casas as fachadas, asiento } from './levanta.js?v=109';
+import { XH } from './hornos.js?v=109';
+import { XJ } from './hornos2.js?v=109';
+export { SUELO };   // suelos medidos: [altura, metros de la baldosa, color]
 export const suelosMedidos = (mat, M) => { const S = (o, n) => bend(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, envMapIntensity: .4, ...o }), '', false, n), r = mat.raya, s = suelos(S); return { ...s, bla: r, ver: r, azu: r, agu: M.agua, cei: mat.isl, apr: s.apc }; };
-Object.assign(SENAL, SENAL2, { lim30: g => { g.fillStyle = '#fff'; g.beginPath(); g.arc(128, 128, 122, 0, 7); g.fill(); g.lineWidth = 26; g.strokeStyle = '#c0151f'; g.beginPath(); g.arc(128, 128, 106, 0, 7); g.stroke(); g.fillStyle = '#17181a'; g.font = '700 118px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('30', 128, 136); }, prohibido: g => { g.fillStyle = '#b9141f'; g.beginPath(); g.arc(128, 128, 122, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(42, 104, 172, 48); }, minus: g => { g.fillStyle = '#174a9c'; g.fillRect(6, 6, 244, 244); g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 16; g.lineCap = 'round'; g.beginPath(); g.arc(112, 48, 17, 0, 7); g.fill(); g.beginPath(); g.moveTo(112, 78); g.lineTo(116, 138); g.lineTo(162, 138); g.lineTo(180, 190); g.moveTo(114, 102); g.lineTo(150, 102); g.stroke(); g.beginPath(); g.arc(120, 162, 48, .3, 3.7); g.stroke(); },
-  glorieta: g => { g.fillStyle = '#fff'; g.beginPath(); g.arc(128, 128, 122, 0, 7); g.fill(); g.fillStyle = '#1452a8'; g.beginPath(); g.arc(128, 128, 114, 0, 7); g.fill(); g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 18; for (let i = 0; i < 3; i++) { const a = i * 2.094; g.beginPath(); g.arc(128, 128, 62, a, a + 1.35); g.stroke(); g.save(); g.translate(128 + Math.cos(a) * 62, 128 + Math.sin(a) * 62); g.rotate(a - Math.PI / 2 - .25); g.beginPath(); g.moveTo(34, 0); g.lineTo(-4, -26); g.lineTo(-4, 26); g.fill(); g.restore(); } } });
+Object.assign(SENAL, SENALES);
 const P0 = [200.3929, 11.871], F = [0.93236, 0.36153], N = [-0.36153, 0.93236], eje = (P, A, B) => ([t, u]) => [P[0] + t * A[0] + u * B[0], P[1] + t * A[1] + u * B[1]];
-// frente de cada casa en el mapa: s a lo largo del paseo, n hacia la calzada
-const FR = { '00esquina': [-5.5, -11], '01moderno': [-11, -18], '02ladrillo': [-18, -19.4], '03mirador': [-19.4, -20], '04gris': [-18.9, -18.9], '05casona': [-18.9, -18.4], '06crema': [-18.4, -18.1], '07naranja': [-18.1, -18.4], '08piedra': [-18.4, -18.2], '09balcones': [-18.2, -18.1], '10pardo': [-18.1, -17.9], '11rojo': [-17.9, -17.7], '12blanco': [-17.7, -17.2], '13hotelA': [-17.2, -16.95], '14hotelB': [-16.95, -16.7] };
 const XC = eje(P0, F, N), XT = eje([438.3, 163.9], [-0.45993, 0.88796], [-0.88796, -0.45993]);   // ejes de Don Carmelo y de la Sierpe
-const CENTRO = [[210, 40], [330, 90], [390, 250], [250, -140], [380, -290], [500, -370], [610, -444], [720, -513]], CERCA = 700, VISTA = 330, MENUDO = 210, Z = 120;   // a cuántos metros se empieza a levantar y hasta dónde se pinta (MENUDO: coches, farolas y muebles)
+const CERCA = 700, VISTA = 330, MENUDO = 210, Z = 120;   // a cuántos metros se empieza a levantar y hasta dónde se pinta (MENUDO: coches, farolas y muebles)
 const V = [2.6, 1.0];   // media Voyager
 
 export class Barrio {
   constructor(ciudad, baja) { this.c = ciudad; this.baja = baja; this.G = null; this.L = []; this.quitados = []; this.nf = 0; ciudad.r.domElement.addEventListener('webglcontextrestored', repinta); }
   // cada fotograma: pide los datos al acercarse, levanta un poco y esconde lo que queda lejos
   paso(x, y, repasa) {
-    if (this.mal) return; const d = Math.min(...CENTRO.map(p => Math.hypot(p[0] - x, p[1] - y)));
+    if (this.mal || !this.c.C || !this.c.zonas) return; const d = Math.min(...this.c.zonas.map(([a, b]) => Math.hypot(Math.max(a - x, 0, x - a - Z), Math.max(b - y, 0, y - b - Z))));   // zonas: cuadrados medidos (calles.json)
     if (!this.pide && d < CERCA && !(this.espera > Date.now())) this.pide = this.trae().catch(e => { console.log('barrio', e.message); this.pide = null; this.espera = Date.now() + 15000; });
     if (this.obra) try { const t = performance.now(); do { if (this.obra.next().done) { this.obra = null; this.repasa = true; } } while (this.obra && performance.now() - t < 5); } catch (e) { console.error('barrio', e); this.obra = null; this.mal = true; }
     if (!this.G) return; if (this.G.parent !== this.c.mundoG) { this.c.mundoG.add(this.G); this.repasa = true; } this.G.visible = d < CERCA;
-    if (this.puestas && this.nf++ % 2 === 0) cercanas(this.c.r, x, -y, false, { lejos: this.corto ? 150 : 450, fuera: 1500, nitida: 0 });   // cada fachada se pinta una sola vez, al acercarse y a media resolución, y su lienzo se suelta
+    if (this.puestas && this.nf++ % 2 === 0) cercanas(this.c.r, x, -y, false, { lejos: this.corto ? 150 : 400, fuera: 600, nitida: 0 });   // cada fachada se pinta una sola vez, al acercarse y a media resolución, y su lienzo se suelta
     if (repasa || this.repasa) { this.repasa = false; for (const m of this.G.children) { const s = m.userData.z || (m.userData.z = this.caja(m)); m.visible = Math.hypot(s.x - x, -s.z - y) < (m.isInstancedMesh && !m.material.map ? MENUDO : VISTA) * (this.corto ? .4 : 1) + s.r; } this.despeja(x, y, this.c.ruta.pos()[2]); }
   }
   caja(m) { const s = m.isInstancedMesh ? m.boundingSphere : new THREE.Box3().setFromObject(m).getBoundingSphere(new THREE.Sphere()); return { x: s.center.x, z: s.center.z, r: s.radius }; }
@@ -56,8 +53,8 @@ export class Barrio {
     {  // costado de la casa gris, el que da al jardincillo
       const c = { id: '04lado', s: [0, 11], x: [0, 11], h: 19, pared: '#d9d6cb', lado: '#cbc7bc', bajo: ['#a9a8a2', 3.3], B: [0, 1, 2, 3, 4].map(i => [0, 11, 3.75 + i * 3.02, 4.9 + i * 3.02, '#8f9698', .05]).concat([[0, 11, 3.3, 3.75, '#2f3234', .02], [0, 1.1, 3.75, 19, '#6b6967', .06]]), W: [0, 1, 2, 3, 4].flatMap(i => [[2, 5.05 + i * 3.02, 1.7, 1.4, 'blanca'], [5.4, 5.05 + i * 3.02, 1.4, 1.3, 'pers'], [8.6, 5.05 + i * 3.02, 1.3, 1.3, 'pers']]), K: [0, 1, 2, 3, 4].map(i => [1.2, 3.9 + i * 3.02, 3, 1.1, 'gris']), G: [[.5, 4.6, 'escap'], [6, 4.2, 'escap']] };
       const s = 79.55, A = [P0[0] + s * F[0] - 18.95 * N[0], P0[1] + s * F[1] - 18.95 * N[1]], g = casa(c, 'dibujo', { mergeG }); g.position.set(A[0], alt(...A) + .1, -A[1]); g.rotation.y = Math.atan2(-N[1], -N[0]); casas.push(g); }
-    casas.push(iglesia(alt)); yield; casas.push(HG2(alt)); yield; casas.push(casitas(alt)); yield;
-    for (const [{ c, a, b }, XT_] of [...SIERPE.map(q => [q, XT]), ...HORNOS.map(q => [q, XH]), ...HORNOS2.map(q => [q, XJ])]) { const A = XT_(a), B = XT_(b), g = casa(c, 'dibujo', { mergeG }); g.position.set(A[0], Math.max(alt(...A), alt(...B)) + .1, -A[1]); g.rotation.y = Math.atan2(B[1] - A[1], B[0] - A[0]); casas.push(g); pared(A, B); yield; }
+    for (const f of sueltos(alt)) { casas.push(f()); yield; }
+    for (const [{ c, a, b }, eje_] of fachadas(XT)) { const A = eje_(a), B = eje_(b), g = casa(c, 'dibujo', { mergeG }); g.position.set(A[0], asiento(c, alt(...A), alt(...B)), -A[1]); g.rotation.y = Math.atan2(B[1] - A[1], B[0] - A[0]); casas.push(g); pared(A, B, c.fondo); yield; }
     { const q = TEJADO.p.map(XT), z = alt(...q[0]) + TEJADO.h, m = q.reduce((s, p) => [s[0] + p[0] / 4, s[1] + p[1] / 4], [0, 0]), v = [], pt = (p, k, h) => [m[0] + (p[0] - m[0]) * k, z + h, -(m[1] + (p[1] - m[1]) * k)]; for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4], a = pt(A, 1.07, 0), b = pt(B, 1.07, 0), c = pt(B, .42, 3.4), d = pt(A, .42, 3.4), e = pt(A, .42, 3.4); v.push(...a, ...b, ...c, ...a, ...c, ...d, ...d, ...c, m[0], z + 3.4, -m[1], ...b, ...a, m[0], z, -m[1]); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals(); const M = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xb0603f, roughness: .9, envMapIntensity: .4, side: THREE.DoubleSide })); M.castShadow = true; casas.push(M); }
     for (const [a, b] of [[[145, -16], [164, -16]], [[164, -18], [184, -18]], [[145, -16], [145, -29]], [[195, -23.5], [218, -23.5]], [[218, -23.5], [218, -46]]]) this.L.push([XJ(a), XJ(b)]);
     for (const [a, b] of [[[230, 15.2], [242, 15.2]], [[230, 15.2], [230, 39.7]], [[242, 15.2], [242, 39.7]]]) this.L.push([XH(a), XH(b)]);
