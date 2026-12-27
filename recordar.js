@@ -25,10 +25,14 @@
   // ---------------------------------------------------------------- Qué vídeos hacen falta
   let calles = PRUEBA;
   try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.length) calles = c; } catch {}
+  // v1.11: zonas peatonales, que se graban andando con el iPhone (pie.js)
+  const CACHE_PIE = 'voyager.dashcamPie'; let paseos = [];
+  try { paseos = JSON.parse(localStorage.getItem(CACHE_PIE) || '[]') || []; } catch {}
   async function carga() {
     try {
       const j = window.VoyagerPriv && await window.VoyagerPriv.file('dashcam_calles.json');
-      if (j && Array.isArray(j.calles)) { calles = j.calles.filter(c => c && c.id && c.p && c.p.length > 1); memo.clear(); localStorage.setItem(CACHE, JSON.stringify(calles)); }
+      if (j && Array.isArray(j.calles)) { calles = j.calles.filter(c => c && c.id && c.p && c.p.length > 1); memo.clear(); localStorage.setItem(CACHE, JSON.stringify(calles));
+        paseos = (Array.isArray(j.peatonales) ? j.peatonales : []).filter(z => z && z.id && z.nombre && z.p && z.p.length > 1); localStorage.setItem(CACHE_PIE, JSON.stringify(paseos)); }
     } catch {}
   }
   const todas = () => [...SITIOS, ...calles];
@@ -72,6 +76,9 @@
     }
     cierra(); if (!viva) memo.set(k, out); return out;
   }
+  const hm = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const dia = t => { const h = new Date(); const s = new Date(t).toDateString(); if (s === h.toDateString()) return 'Hoy'; h.setDate(h.getDate() - 1); if (s === h.toDateString()) return 'Ayer';
+    const x = new Date(t).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }).replace(',', ''); return x[0].toUpperCase() + x.slice(1); };
   const hist = () => { const d = D(); if (!d) return []; d.dashcam = d.dashcam || { h: [] }; return d.dashcam.h = d.dashcam.h || []; };
   const deDia = (t, c) => { try { return window.VoyagerSun.sunAlt(c.p[0][0], c.p[0][1], t) >= SOL; } catch { const h = new Date(t).getHours(); return h >= 9 && h < 18; } };
 
@@ -111,21 +118,26 @@
     }
     return out;
   }
-  const recado = () => D() && RECADOS.find(x => !hist().some(y => y.id === x.id && y.r === 'hecho')) || null;
+  // Lo grabado a pie que aún no está en iCloud es también un recado. Se guarda el objeto para que siga siendo el mismo entre llamadas
+  const dePie = new Map();
+  function recadoPie() {
+    const v = hist().find(x => x.r === 'grabado'); if (!v) return null; if (dePie.has(v.id)) return dePie.get(v.id);
+    const z = paseos.find(x => x.id === v.calle.split('#')[0]), n = z ? z.nombre : 'la zona peatonal';
+    const x = { id: v.id, v: { id: v.id, calle: v.calle, s: v.s, de: v.de, a: v.a }, t: `Guarda el vídeo de ${n}`, d: `Lo grabaste andando ${dia(v.a).toLowerCase()} a las ${hm(v.a)}. De Fotos a Archivos › iCloud Drive › VIDEOS › DASHCAM PARA CLAUDE.`, ok: 'Ya está guardado' };
+    dePie.set(v.id, x); return x;
+  }
+  const recado = () => D() && (recadoPie() || RECADOS.find(x => !hist().some(y => y.id === x.id && y.r === 'hecho'))) || null;
   function apunta(v, r) {
     const H = hist().filter(x => x.id !== v.id);
     H.push({ id: v.id, r, calle: v.calle, s: v.s, de: v.de, a: v.a, t: Date.now() });
     D().dashcam.h = H.slice(-400); window.VoyagerDB.save();
   }
-  window.VoyagerDashcam = { recado, pide, faltan, pendientes, pasadas, calles: todas, carga };
+  window.VoyagerDashcam = { recado, pide, faltan, pendientes, pasadas, calles: todas, carga, paseos: () => paseos, apunta };
   carga(); window.addEventListener('voyager-trip-start', carga);
 
   // ---------------------------------------------------------------- La tarjeta de «Conducir» (solo en el teléfono)
   if (!dash || Math.min(screen.width, screen.height) >= 600) return;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const hm = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  const dia = t => { const h = new Date(); const s = new Date(t).toDateString(); if (s === h.toDateString()) return 'Hoy'; h.setDate(h.getDate() - 1); if (s === h.toDateString()) return 'Ayer';
-    const x = new Date(t).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }).replace(',', ''); return x[0].toUpperCase() + x.slice(1); };
   const el = document.createElement('div'); el.id = 'recuerda'; el.hidden = true;
   el.innerHTML = `<b class="rt"></b>
     <div class="rmas" hidden>
@@ -153,10 +165,10 @@
   function pintaRec(solo) {   // `solo`: no hay nada más que pedir y su título es ya el de la tarjeta
     const x = q('.rrec'), hecho = rec && recado() !== rec; x.hidden = !rec; if (!rec) return;
     x.classList.toggle('solo', solo); q('.rrec b').textContent = rec.t; q('.rrec b').hidden = solo;
-    q('.rrec p').textContent = hecho ? 'Apuntado, gracias.' : rec.d; q('#recHecho').textContent = hecho ? 'Me he equivocado, falta' : 'Ya lo he mandado';
+    q('.rrec p').textContent = hecho ? 'Apuntado, gracias.' : rec.d; q('#recHecho').textContent = hecho ? 'Me he equivocado, falta' : rec.ok || 'Ya lo he mandado';
     q('#recLuego').textContent = lista.length || !hecho ? 'Luego' : 'Vale';
   }
-  q('#recHecho').onclick = () => { apunta(rec, recado() === rec ? 'hecho' : 'anulado'); pintaRec(q('.rrec').classList.contains('solo')); };
+  q('#recHecho').onclick = () => { const falta = recado() === rec; apunta(rec.v || rec, rec.v ? (falta ? 'guardado' : 'grabado') : falta ? 'hecho' : 'anulado'); pintaRec(q('.rrec').classList.contains('solo')); };
   q('#recVer').onclick = () => { ultimo = null; filas(); abrir(true); };
   q('#recLuego').onclick = () => { luego = true; pinta(); };
   q('#recYa').onclick = () => { lista.forEach(v => apunta(v, 'guardado')); lista = []; ultimo = null; q('.rt').textContent = 'Apuntado, gracias'; filas('Cuando hagan falta más, te los pido en otro viaje.'); };
