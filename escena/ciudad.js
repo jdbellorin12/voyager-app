@@ -4,14 +4,14 @@
 // Las calles medidas con vídeo (celdas con z3) llevan el suelo punto a punto; sus fachadas, coches y árboles los pone avila.js.
 // Los datos están en ciudad/ (hechos con tools/ciudad) y se bajan por trozos; ruta.js dice por qué calle vas.
 import * as THREE from 'three';
-import { Mundo, CAMS } from './mundo.js?v=113';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=113';
-import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=113';
-import { SENAL, tex, quita } from './cosas.js?v=113';
-import { Ruta } from './ruta.js?v=113';
-import { monumentos } from './monumentos.js?v=113';
-import { Barrio, SUELO, suelosMedidos } from './avila.js?v=113';
-import { Pie } from './pie.js?v=113';
+import { Mundo, CAMS } from './mundo.js?v=114';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=114';
+import { Obra, materiales, adoquin, asfalto, GRIS, farola, coches, PINT } from './escenarios.js?v=114';
+import { SENAL, tex, quita } from './cosas.js?v=114';
+import { Ruta } from './ruta.js?v=114';
+import { monumentos } from './monumentos.js?v=114';
+import { Barrio, SUELO, suelosMedidos } from './avila.js?v=114';
+import { Pie } from './pie.js?v=114';
 
 const DATOS = 9;   // súbelo al rehacer la carpeta ciudad/
 const PI = Math.PI, ENT = { urb: true, ciudad: true, veg: [0, 0, 0, 0, 0, 0], bend: 0, niebla: 0.0042 }, VER = 300, OLV = 420, CX = 1.85, Q = 15, NQ = 9;   // Q: el suelo son triángulos de 15 m, 8 × 8 por cuadrado (9 × 9 alturas)
