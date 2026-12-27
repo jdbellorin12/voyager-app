@@ -1,6 +1,6 @@
 {
- "commit": "7c150cc",
- "arbol": "ecfde6c7310980e50bfd587a85a5884aadbac892 7d728a96b88456ef0ee10c314a417c77056230a5",
+ "commit": "952fa6f",
+ "arbol": "f96c339af3c0267b782c6e272b91e2f11442065a 08cc84ee15bdd56a3bca389b49fd827940cfc410",
  "huellas": {
   "piloto.js (sin las listas)": "8bce837a013a3e39",
   "explorador/web/escena/ciudad.js": "6a462938ed7f3c5d",
@@ -131,6 +131,7 @@
   "mini",
   "minus",
   "mono",
+  "noaparcar",
   "noder",
   "nogiro",
   "paso",

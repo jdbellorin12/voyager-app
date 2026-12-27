@@ -1,8 +1,8 @@
 // HECHO POR tools/ciudad/al_dia.py: no tocar a mano. Viene del modelo 3D de Ávila.
 import * as THREE from 'three';
-import { rng, canvasTex, bend, mergeG } from './comun.js?v=111';
-import { Obra, materiales } from './escenarios.js?v=111';
-import { COCHES, sencillo, materialesCoche } from './coches.js?v=111';
+import { rng, canvasTex, bend, mergeG } from './comun.js?v=112';
+import { Obra, materiales } from './escenarios.js?v=112';
+import { COCHES, sencillo, materialesCoche } from './coches.js?v=112';
 const PI = Math.PI, TAU = PI * 2, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const junta = f => { const o = new Obra({}); f(o); return mergeG(o.L.x); };
 const box = (o, x, y, z, w, h, d, c, r) => o.box('x', x, y, z, w, h, d, c, r), cyl = (o, x, y, z, r0, r1, h, c, n = 8) => o.cyl('x', x, y, z, r0, r1, h, c, n);
