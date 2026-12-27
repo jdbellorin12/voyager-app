@@ -45,10 +45,13 @@
   // ---------------------------------------------------------------- Rutinas
   const inWindow = (r, t) => { const d = new Date(t).getDay(); if (r.days && !r.days.includes(d)) return false;
     const m = nowMin(t); return m >= mins(r.from || '00:00') && m <= mins(r.to || '23:59'); };
-  const routines = () => (F() ? F().routines.filter(r => r.on !== false) : []);
-  const autoRoutine = t => routines().find(r => r.mode === 'auto' && inWindow(r, t));
-  const askRoutines = t => routines().filter(r => (r.mode === 'ask' || r.mode === 'place') && inWindow(r, t));
-  const splitRoutine = t => routines().find(r => r.mode === 'split' && inWindow(r, t));
+  // Rutinas de trabajo (work: true en tus datos): no valen en vacaciones, festivos ni días sin trabajo (Jesús 27/12)
+  const offDay = t => { const f = F(); if (!f) return false; const d = new Date(t).getDay();
+    return (f.cfg.offDays || []).includes(ymd(t)) || !(f.cfg.workDays || [1, 2, 3, 4, 5]).includes(d); };
+  const routines = (t) => (F() ? F().routines.filter(r => r.on !== false && !(r.work && t != null && offDay(t))) : []);
+  const autoRoutine = t => routines(t).find(r => r.mode === 'auto' && inWindow(r, t));
+  const askRoutines = t => routines(t).filter(r => (r.mode === 'ask' || r.mode === 'place') && inWindow(r, t));
+  const splitRoutine = t => routines(t).find(r => r.mode === 'split' && inWindow(r, t));
   const placeRoutine = ll => ll && routines().find(r => r.mode === 'place' && r.place && distKm(ll, r.place) * 1000 <= (r.r || 300));
   const rName = id => { const r = (F() ? F().routines : []).find(x => x.id === id); return r ? (r.icon ? r.icon + ' ' : '') + r.name : 'Rutina'; };
 
@@ -242,7 +245,7 @@
   let cur = null;   // { id, t, here, dest, rain }
   function setWhy(id, w, note) {
     const f = F(); if (!f || !id) return;
-    const was = f.why[id]; f.why[id] = w;
+    const was = f.why[id]; f.why[id] = w; if (f.auto) delete f.auto[id];
     if (f.qa && f.qa[id] && f.qa[id].w !== w) f.qa[id] = { w, t: Date.now(), by: 'app' };   // cambiado a mano: manda lo último
     save();
     if (was === w) { render(); return; }
@@ -486,8 +489,41 @@
     for (const [id, a] of Object.entries(f.qa)) if (a && a.w && f.why[id] !== a.w) { f.why[id] = a.w; n++; }   // respuestas (app o panel)
     const T = (d.diary || []).slice(0, 80).filter(x => x.start >= f.since).sort((x, y) => x.start - y.start);
     const home = f.cfg.home, far = f.cfg.awayKm || 10;
+    // Rutinas que no se marcaron al salir (app cerrada, otro aparato): se miran después. Nunca en viajes largos.
+    const LONG = f.cfg.longKm || 30, auto = f.auto = f.auto || {};
     T.forEach((x, i) => {
-      if (home && ((endLL(x) && distKm(endLL(x), home) > far) || (startLL(x) && distKm(startLL(x), home) > far))) n += addQ(x, 'fuera');
+      const w = f.why[x.id];
+      if (w && w.startsWith('rutina:') && !f.qa[x.id] && (x.km || 0) > LONG) { const r = f.routines.find(y => 'rutina:' + y.id === w);
+        if (r && r.mode !== 'place') { delete f.why[x.id]; delete auto[x.id]; n++; } }
+      if (!f.why[x.id] && (x.km || 0) <= LONG) {
+        const r = autoRoutine(x.start) || placeRoutine(endLL(x)) || (arriveRoutine(x) || null);
+        if (r) { f.why[x.id] = 'rutina:' + r.id; auto[x.id] = 'rutina'; n++; }
+      }
+    });
+    // Lo que te ha enseñado: sitios donde has contestado 2 veces o más el mismo motivo justificado
+    const learned = [];
+    for (const x of (d.diary || []).slice(0, 400)) { const w = f.why[x.id], ll = endLL(x);
+      if (!ll || !justified(w) || w === 'antes' || w.startsWith('alt:') || auto[x.id]) continue;
+      let L = learned.find(p => distKm(p.ll, ll) < 0.15); if (!L) learned.push(L = { ll, c: {} }); L.c[w] = (L.c[w] || 0) + 1; }
+    T.forEach((x, i) => {
+      if (f.why[x.id] || (x.km || 0) > LONG) return;
+      const ll = endLL(x), L = ll && learned.find(p => distKm(p.ll, ll) < 0.15);
+      if (L) { const [w, c] = Object.entries(L.c).sort((a, b) => b[1] - a[1])[0], tot = Object.values(L.c).reduce((a, b) => a + b, 0);
+        if (c >= 2 && c / tot >= 0.75) { f.why[x.id] = w; auto[x.id] = 'lugar'; n++; return; } }
+      // La vuelta va con la ida: vuelves a casa desde donde te llevó un viaje justificado el mismo día
+      const pv = T[i - 1];
+      if (pv && home && ll && distKm(ll, home) < 0.4 && endLL(pv) && startLL(x) && distKm(startLL(x), home) > 0.4 && distKm(endLL(pv), startLL(x)) < 0.3
+        && x.start - endT(pv) < 12 * 3.6e6 && ymd(x.start) === ymd(pv.start) && justified(f.why[pv.id]) && !/^(antes|alt:)/.test(f.why[pv.id])) {
+        f.why[x.id] = f.why[pv.id]; auto[x.id] = 'vuelta'; n++; }
+    });
+    T.forEach((x, i) => {
+      if (home && ((endLL(x) && distKm(endLL(x), home) > far) || (startLL(x) && distKm(startLL(x), home) > far))) {
+        // Ida y vuelta de un mismo viaje fuera: se contestan una vez (la vuelta empieza donde acabó la ida)
+        const pr = [T[i - 1], T[i + 1]].find(y => y && endLL(y) && startLL(y) && (distKm(endLL(x), startLL(y)) < 1 || distKm(endLL(y), startLL(x)) < 1)
+          && ((endLL(y) && distKm(endLL(y), home) > far) || (startLL(y) && distKm(startLL(y), home) > far)));
+        n += addQ(x, 'fuera', pr ? { pair: pr.id } : null);
+        if (pr && f.q[x.id] && !f.q[x.id].pair) f.q[x.id].pair = pr.id;
+      }
       const nx = T[i + 1], p = f.place[x.id]; if (!nx || !p) return;
       const gap = (nx.start - endT(x)) / 60e3, same = endLL(x) && startLL(nx) && distKm(endLL(x), startLL(nx)) < 0.25;
       if (!same) return;
@@ -508,6 +544,7 @@
   const pendingQ = () => { const f = F(); return f && f.q ? Object.entries(f.q).filter(([id]) => !(f.qa || {})[id] && !justified(f.why[id])).sort((a, b) => b[1].t - a[1].t) : []; };
   const Q_TXT = {
     compra: q => [`${q.stop} min parado en ${q.name}${q.usual ? ' (tu compra grande allí: unos ' + q.usual + ' min)' : ''}`, '¿Llevabas compra grande?', [['carga', '📦 Sí, compra grande'], ['otro', 'No, cuenta como libre']]],
+    duda: q => [q.what || 'Viaje', q.ask || '¿Para qué fue?', q.opts || [['carga', '📦 Llevaba algo'], ['otro', '🙋 Porque quise']]],
     fuera: q => [`Viaje de ${fmt(q.km)} km fuera de Ávila`, '¿Llevabas algo o fuiste porque quisiste?', [['carga', '📦 Llevaba algo'], ['otro', '🙋 Porque quise']]],
   };
   function qHtml() {
@@ -574,7 +611,7 @@
         ${qHtml()}
         ${weekHtml(weekStart(), 'Esta semana')}
         ${busHtml()}
-        ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km</span>
+        ${T.length ? `<details class="fwhy"><summary>Motivo de cada viaje (${T.filter(x => !x.why).length} sin contestar)</summary>${T.slice(0, 40).map(x => `<div class="fwrow"><span>${new Date(x.start).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })} ${new Date(x.start).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} · ${fmt(x.km || 0)} km${(F().auto || {})[x.id] ? ` · <small title="${esc((F().autoNote || {})[x.id] || '')}">🤖 deducido</small>` : ''}</span>
           <select data-trip="${x.id}">${['', 'otro', 'cansado', 'carga', 'coche', ...extras().map(e => 'x:' + e.id), 'malo', 'lluvia', 'taller', ...routines().map(r => 'rutina:' + r.id)].map(k => `<option value="${k}"${k === x.why ? ' selected' : ''}>${esc(k ? whyLabel(k) : '— sin contestar —')}</option>`).join('')}${x.why && !['', 'otro', 'cansado', 'carga', 'coche', 'malo', 'lluvia', 'taller'].includes(x.why) && !x.why.startsWith('rutina:') && !extra(x.why) ? `<option selected value="${esc(x.why)}">${esc(whyLabel(x.why))}</option>` : ''}</select></div>`).join('')}</details>` : ''}
         <p class="hint">Rutinas, cupo y bici en Coche › Menos coche.</p></div>`;
     }
