@@ -82,7 +82,7 @@
   const zbe = (lat, lon, t) => { const Z = window.VoyagerZBE; const h = Z && Z.at(lat, lon, t).find(x => x.bites); return h ? h.z.n.replace(/ \(.*\)$/, '') : ''; };
 
   // Hay días que no se puede (mercadillo): si la estancia toca uno, ese sitio no se propone
-  const cerrado = (p, t, m) => !!p.no && [t, t + m * MIN].some(x => p.no.includes(DAYS[new Date(x).getDay()]));
+  const cerrado = (p, t, m) => window.VoyagerParkingEditor?.scheduleOpen(p.hours,t,m)===false || !!p.no && [t, t + m * MIN].some(x => p.no.includes(DAYS[new Date(x).getDay()]));
   // Mercadillos, cabalgatas, carreras…: los que tocan este sitio entre t y t + m minutos, con su hora de empezar y acabar
   function avisos(lat, lon, t = NOW(), m = 60, acc = 0, cerca = 24) {
     const out = [], M = cerca + Math.min(12, Math.max(0, acc - 10));
@@ -163,12 +163,12 @@
     return p || null;
   }
   function propioConocido(to, t = NOW()) {
-    if (window.VoyagerParkingEditor?.propioBloqueado(to)) return null;
-    const manual=window.VoyagerParkingEditor?.propioPara(to);if(manual)return manual;
+    if (window.VoyagerParkingEditor?.propioBloqueado(to,t)) return null;
+    const manual=window.VoyagerParkingEditor?.propioPara(to,t);if(manual)return manual;
     const p = sitioPropio(to); if (!p) return null;
-    const h = new Date(t).getHours();
-    if (p.h && h >= p.h[1] && h < p.h[0]) return null;  // horario publicado de parking, salvo excepciones en la señalización.
-    return p;
+    const horario=window.VoyagerParkingEditor?.propioHorario(to), h = new Date(t).getHours();
+    if (!horario && p.h && h >= p.h[1] && h < p.h[0]) return null;  // horario publicado de parking, salvo excepciones en la señalización.
+    return horario?{...p,hours:horario}:p;
   }
   // Solo parques de superficie relacionados con el sitio. Excluir privados, personal, acceso reservado, estaciones de carga,
   // plazas en la calle y alturas desconocidas de parkings cubiertos. Una etiqueta customers sola NO prueba que sea el del destino.
@@ -177,7 +177,7 @@
     return (elements || []).map(e => {
       const tag = e.tags || {}, lat = e.lat ?? (e.center && e.center.lat), lon = e.lon ?? (e.center && e.center.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon) || tag.parking !== 'surface' || /^(private|no|permit|employees|residents|delivery)$/.test(tag.access || '') || tag['motor_vehicle'] === 'no' || tag['motorcar'] === 'no' || tag.fee === 'yes' || tag['parking:condition'] || tag.opening_hours === 'off' || tag['parking:disabled'] === 'designated' || tag['charging_station'] === 'yes' || parseFloat(tag.maxheight) > 0 && parseFloat(tag.maxheight) * 100 <= VOY_ALTO) return null;
-      const d = dist(to.lat, to.lon, lat, lon); if (d > 450 || avisos(lat, lon, t, 60).length || zbe(lat, lon, t)) return null;
+      const d = dist(to.lat, to.lon, lat, lon); if (d > 450 || window.VoyagerParkingEditor?.bloqueadoEn({lat,lon,name:tag.name},t,60) || avisos(lat, lon, t, 60).length || zbe(lat, lon, t)) return null;
       const tags = normalizaParking([tag.name, tag.operator, tag.brand].filter(Boolean).join(' '));
       const nom = site ? site.operador.test(tags) : nombre.length > 4 && tags.includes(nombre);
       const capacidad = parseInt(tag.capacity, 10) || 0;
@@ -189,9 +189,9 @@
     }).filter(Boolean).sort((a,b) => b.score - a.score);
   }
   async function buscaPropio(to, t = NOW()) {
-    if (window.VoyagerParkingEditor?.propioBloqueado(to)) return null;
-    const manual=window.VoyagerParkingEditor?.propioPara(to);if(manual)return manual;
-    const site = propioConocido(to, t); if (sitioPropio(to) && !site) return null; const base = site ? { n: site.n, plazas: site.plazas, g: site.g, fuente: site.fuente, conocido: true } : null;
+    if (window.VoyagerParkingEditor?.propioBloqueado(to,t)) return null;
+    const manual=window.VoyagerParkingEditor?.propioPara(to,t);if(manual)return manual;
+    const site = propioConocido(to, t); if (sitioPropio(to) && !site) return null; const base = site ? { n: site.n, plazas: site.plazas, g: site.g, fuente: site.fuente, hours: site.hours, conocido: true } : null;
     // Las coordenadas se consultan con el mismo proveedor OSM de Voyager. No se envían nombres personales.
     if (!window.VoyagerOSM || (!site && !/^(shop|amenity|tourism)$/.test(to.clase || ''))) return base;
     try {
@@ -250,7 +250,7 @@
     for (const C of ciudades(S.at.lat, S.at.lon)) {
       for (const s of C.c.s) X.polyline(s[2], { color: COL[C.c.z[s[0]].col], weight: 6, opacity: .8, interactive: false }).addTo(capa);
       for (const p of (window.VoyagerParkingEditor ? window.VoyagerParkingEditor.parkingRows(C.k,C.c) : C.c.p)) {
-        const mal = p.alto && p.alto <= VOY_ALTO;
+        const mal = (p.alto && p.alto <= VOY_ALTO) || cerrado(p, Math.max(NOW(), S.at.t || 0), S.m);
         const o = { tipo: p.g ? 'gratis' : 'parking', p, n: p.n, lat: p.p[0], lon: p.p[1] };
         X.marker(p.p, { icon: X.divIcon({ className: 'azpin', iconSize: [40, 40], iconAnchor: [20, 20], html: `<span style="background:${mal ? '#777' : color(o)}">P</span>` }) }).on('click', e => { X.DomEvent.stop(e); elige({ ...o, d: dist(S.at.lat, S.at.lon, o.lat, o.lon), desde: p.h1, eur: p.g ? 0 : S.m <= 60 && p.h1 != null ? p.h1 : null }); }).addTo(capa);
       }
@@ -270,11 +270,11 @@
   }
   function detalle(o) {
     const w = `a ${fmtD(o.d)}`; if (o.tipo === 'zona') return `${esc(o.calle || 'junto a la acera')} · ${w}${o.eur && o.fin && o.z.max ? ` · máximo ${dur(o.z.max)}` : o.z.max ? '' : ' · sin límite'}`;
-    const p = o.p; return w + (p.dia ? ` · máximo ${eur(p.dia)} al día` : '') + alto(p) + (p.mat ? ' · <b class="azok">entras con la matrícula (Telpark)</b>' : p.app === 'telpark' ? ' · Telpark' : '') + (p.nota ? ` · ${esc(p.nota)}` : '') + (p.tierra === 1 ? ' · <b>descampado de tierra</b>' : '') + (p.m ? ` · gratis según el mapa: mira la señal${p.tierra === 2 ? '. No sé si es de tierra' : ''}` : '') + (p.osm ? ' · precio de OpenStreetMap' : '');
+    const p = o.p, H=window.VoyagerParkingEditor; return w + (H ? ' · '+esc(H.scheduleText(p.hours)) : '') + (o.cerradoHorario ? ' · <b class="azmal">Cerrado durante la estancia prevista</b>' : '') + (p.dia ? ` · máximo ${eur(p.dia)} al día` : '') + alto(p) + (p.mat ? ' · <b class="azok">entras con la matrícula (Telpark)</b>' : p.app === 'telpark' ? ' · Telpark' : '') + (p.nota ? ` · ${esc(p.nota)}` : '') + (p.tierra === 1 ? ' · <b>descampado de tierra</b>' : '') + (p.m ? ` · gratis según el mapa: mira la señal${p.tierra === 2 ? '. No sé si es de tierra' : ''}` : '') + (p.osm ? ' · precio de OpenStreetMap' : '');
   }
   // «Aparca abajo y sube»: la fila de las escaleras mecánicas o el ascensor más cercano
   const escHtml = t => { const e = S.at && escaleras(S.at.lat, S.at.lon, t)[0]; S.esc = e || null; return e ? `<div class="azrow"><button type="button" class="azsel" data-esc="1"><i class="azp" style="background:#0f8b8d">↑</i><span><b>Aparcar abajo y subir por ${esc(e.n)}</b><small>Empieza a ${fmtD(dist(S.at.lat, S.at.lon, e.b.lat, e.b.lon))} · salva unos ${e.dz} m de cuesta${e.cierra ? ` · hasta las ${hora(e.cierra)}` : ''}</small></span><em></em></button><button type="button" class="azir" data-esc="1">Ir</button></div>` : ''; };
-  const fila = (o, i) => `<div class="azrow${S.sel && S.sel.lat === o.lat && S.sel.lon === o.lon ? ' sel' : ''}"><button type="button" class="azsel" data-i="${i}">${o.tipo === 'zona' ? dot(o.z.col) : `<i class="azp" style="background:${color(o)}">P</i>`}<span><b>${esc(o.n)}</b><small>${detalle(o)}${o.zbe ? ` · <b class="azmal">dentro de la ZBE de ${esc(o.zbe)}: sin pegatina te pueden multar</b>` : ''}</small></span><em>${precioTxt(o)}</em></button><button type="button" class="azir" data-ir="${i}">Ir</button></div>`;
+  const fila = (o, i) => `<div class="azrow${S.sel && S.sel.lat === o.lat && S.sel.lon === o.lon ? ' sel' : ''}"><button type="button" class="azsel" data-i="${i}">${o.tipo === 'zona' ? dot(o.z.col) : `<i class="azp" style="background:${color(o)}">P</i>`}<span><b>${esc(o.n)}</b><small>${detalle(o)}${o.zbe ? ` · <b class="azmal">dentro de la ZBE de ${esc(o.zbe)}: sin pegatina te pueden multar</b>` : ''}</small></span><em>${precioTxt(o)}</em></button><button type="button" class="azir" data-ir="${i}"${o.cerradoHorario?' disabled':''}>${o.cerradoHorario?'Cerrado':'Ir'}</button></div>`;
   // Los días que no se puede aparcar en algún sitio de aquí, los próximos primero
   function diasHtml() {
     const t = NOW(), hoy = new Date(t - new Date(t).getTimezoneOffset() * MIN).toISOString().slice(0, 10), vistos = new Set();
@@ -290,6 +290,7 @@
   function pinta(encuadra) {
     if (hoja.hidden || !S.at) return; const t = S.at.t && S.at.t > NOW() ? S.at.t : NOW(), C = ciudad(S.at.lat, S.at.lon);
     lista = C ? opciones(S.at.lat, S.at.lon, t, S.m) : [];
+    if (S.sel?.p) S.sel.cerradoHorario=cerrado(S.sel.p,t,S.m);
     if (S.sel && !lista.some(o => o.lat === S.sel.lat && o.lon === S.sel.lon)) lista.unshift(S.sel); else if (S.sel) lista.sort((a, b) => (b.lat === S.sel.lat && b.lon === S.sel.lon) - (a.lat === S.sel.lat && a.lon === S.sel.lon));
     const c = C && C.c, zs = c ? c.z : [];
     box.innerHTML = `<div class="azh"><b>Dónde aparcar</b><span>cerca de ${esc(S.at.n || 'ti')}</span></div>` + (window.VoyagerParkingEditor ? '<button type="button" class="navgoon azeditmap">Editar mapa de parkings</button>' : '')
@@ -298,7 +299,7 @@
         : `<div class="azm" role="group" aria-label="Cuánto tiempo">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [240, '4 h'], [480, '8 h']].map(([m, x]) => `<button type="button" data-m="${m}" class="${m === S.m ? 'a' : ''}">${x}</button>`).join('')}</div>`
           + escHtml(t) + (lista.length ? lista.slice(0, S.n).map(fila).join('') + (lista.length > S.n ? '<button type="button" class="azmas">Ver más</button>' : '') : '<p class="hint">No tengo nada a menos de 900 m. Toca otro punto del mapa.</p>')
           + `<div class="azzs"><h4>Zonas de ${esc(c.n)}, si aparcas ${t > NOW() + 5 * MIN ? 'a las ' + hora(t) : 'ahora'}</h4>${zs.map(z => `<div class="azz">${dot(z.col)}<span><b>${esc(z.n)}</b><small class="azya">${esc(ahora(z, C.k, t))}</small><small>${horario(z)}</small>${z.t ? `<small>${tarifa(z)}</small>` : ''}${z.nota ? `<small>${esc(z.nota)}</small>` : ''}</span></div>`).join('')}</div>`
-          + (window.VoyagerParkingEditor ? window.VoyagerParkingEditor.callesCerca(S.at.lat,S.at.lon).map(x=>`<p class="hint">≈ <b>${esc(x.n)}</b>: ${esc(x.note||'Observación personal')}. Comprueba la señalización.</p>`).join(''):'')
+          + (window.VoyagerParkingEditor ? window.VoyagerParkingEditor.callesCerca(S.at.lat,S.at.lon,900,t,S.m).map(x=>`<p class="hint">≈ <b>${esc(x.n)}</b>: ${esc(x.note||'Observación personal')}. Comprueba la señalización.</p>`).join(''):'')
           + diasHtml() + appsHtml(c) + `<p class="hint azsrc">${esc(c.nota || '')} Domingos y festivos no se paga, salvo que ponga otra cosa. Si la señal de la calle dice algo distinto, manda la señal. Datos: ${esc(c.src)}.</p>`);
     dibuja(lista, encuadra);
   }
@@ -311,8 +312,8 @@
     else if (b.dataset.esc) { const e = S.esc; if (!e) return; if (b.classList.contains('azir')) ir({ name: 'Zona de ' + e.n, lat: e.b.lat, lon: e.b.lon, busca: 1, sitio: 1 }); else if (map) map.panTo([e.b.lat, e.b.lon]); }
     else if (b.dataset.i != null) { const o = lista[+b.dataset.i]; S.sel = o; pinta(false); if (map) map.panTo([o.lat, o.lon]); }
     else if (b.classList.contains('aztren')) ir({ name: S.at.n && S.at.n !== 'ti' ? S.at.n : 'Madrid', lat: S.at.lat, lon: S.at.lon, saved: true });
-    else if (b.dataset.tr != null) { const p = tren()[+b.dataset.tr]; ir({ name: p[2], lat: p[0], lon: p[1], saved: true }); }
-    else if (b.dataset.ir != null) { const o = lista[+b.dataset.ir]; ir({ name: o.tipo === 'zona' ? `${o.n}: ${o.calle || 'calle'}` : o.n, lat: o.lat, lon: o.lon, busca: o.tipo === 'zona' ? 1 : undefined, sitio: 1 }); }
+    else if (b.dataset.tr != null) { const p = tren()[+b.dataset.tr]; if(window.VoyagerParkingEditor?.bloqueadoEn({lat:p[0],lon:p[1],name:p[2]},Math.max(NOW(),S.at.t||0),S.m))return; ir({ name: p[2], lat: p[0], lon: p[1], saved: true, parking:true,parkingMinutes:S.m }); }
+    else if (b.dataset.ir != null) { const o = lista[+b.dataset.ir]; if(!o || (o.p&&cerrado(o.p,Math.max(NOW(),S.at.t||0),S.m))){pinta(false);return;} ir({ name: o.tipo === 'zona' ? `${o.n}: ${o.calle || 'calle'}` : o.n, lat: o.lat, lon: o.lon, busca: o.tipo === 'zona' ? 1 : undefined, parking: o.tipo!=='zona', parkingMinutes:S.m, sitio: 1 }); }
   });
   function abrir(at) {
     const A = window.VoyagerApp, g = A && A.gps(), D = window.VoyagerDB, p = D && D.db().car.parked;
@@ -359,6 +360,6 @@
     return { col: COL[Z.z.col], n: Z.z.n, txt: ahora(Z.z, Z.k, t), html: `<div class="navpk azres">${dot(Z.z.col)}<span><b>${esc(Z.z.n)}</b> · ${esc(ahora(Z.z, Z.k, t))}</span></div>` + v };
   }
   const cerca = (lat, lon, t, n = 3) => opciones(lat, lon, t, 60).filter(o => !o.zbe).slice(0, n).map(o => ({ lat: o.lat, lon: o.lon, d: o.d, name: o.tipo === 'zona' ? `${o.n} (${o.calle || 'calle'})` : o.n, fee: o.eur != null ? (o.eur ? eur(o.eur) + ' la hora' : 'gratis') : o.desde != null ? eur(o.desde) + ' la 1.ª hora' : 'de pago' }));
-  window.VoyagerAparcar = { propioConocido, buscaPropio, catalogoPropio:()=>SITIOS_PROPIOS.map((p,i)=>({...p,aliases:i===0?['carrefour','bulevar','cines estrella','cines avila']:['decathlon','las moruchas']})), abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, escaleras, porEscaleras, minPago, SUELE, _t: { candidatosPropios, ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
+  window.VoyagerAparcar = { propioConocido, buscaPropio, catalogoPropio:()=>SITIOS_PROPIOS.map((p,i)=>({...p,aliases:i===0?['carrefour','bulevar','cines estrella','cines avila']:['decathlon','las moruchas']})), abrir, cerrar, resumen, cerca, ciudad, ciudades, zonaEn, opciones, avisos, escaleras, porEscaleras, minPago, SUELE, _t: { candidatosPropios, cerrado, ratos, estado, tope, precio, minPago, festivo, ahora, S, avisa } };
 })();
 

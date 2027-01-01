@@ -12,9 +12,49 @@
   const types={lot:'Aparcamiento',street:'Plazas en calle'};
   const prices={free:'Gratis',paid:'De pago',unknown:'Sin confirmar'};
   const easy={easy:'Muchas plazas / fácil',normal:'Habitual',hard:'Difícil encontrar sitio',unknown:'Sin confirmar'};
+  // Horario de acceso/salida (no horario de cobro); los datos antiguos quedan sin confirmar.
+  const dayKeys='LMXJVSD', dayNames=['L','M','X','J','V','S','D'];
+  const scheduleModes={unknown:'Sin confirmar',always:'Abierto 24 h',weekly:'Horario semanal'};
+  const minute=s=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.slice(0,2))*60+Number(s.slice(3)):null;
+  const timeStr=n=>String(Math.floor(n/60)%24).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+  function scheduleValid(h) {
+    if(h==null)return true;
+    if(!['unknown','always','weekly'].includes(h.mode))return false;
+    return h.mode!=='weekly'||Array.isArray(h.slots)&&h.slots.length>0&&h.slots.length<=14&&h.slots.every(x=>x&&typeof x.days==='string'&&x.days.length>0&&[...x.days].every(d=>dayKeys.includes(d))&&new Set(x.days).size===x.days.length&&minute(x.from)!=null&&minute(x.to)!=null);
+  }
+  function cleanSchedule(h) {
+    if(!h||!scheduleValid(h)||h.mode==='unknown')return {mode:'unknown'};
+    if(h.mode==='always')return {mode:'always'};
+    return {mode:'weekly',slots:h.slots.map(x=>({days:[...dayKeys].filter(d=>x.days.includes(d)).join(''),from:x.from,to:x.to}))};
+  }
+  const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Madrid',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  function localMinute(t) {
+    const d=Object.fromEntries(clock.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
+    return ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(d.weekday)*1440+Number(d.hour)*60+Number(d.minute);
+  }
+  // Apertura semanal real: tramos nocturnos, varios tramos, continuidad y cambio de hora local.
+  // null = desconocido; false = la estancia no cabe en el horario; true no garantiza plaza.
+  function scheduleOpen(h,t=Date.now(),m=0) {
+    if(!h||h.mode==='unknown'||!scheduleValid(h))return null;
+    if(h.mode==='always')return true;
+    if(!Number.isFinite(t)||!Number.isFinite(m)||m<0||m>10080)return null;
+    const week=10080, intervals=h.slots.flatMap(x=>[...x.days].map(d=>{
+      const a=minute(x.from),b=minute(x.to),start=dayKeys.indexOf(d)*1440+a;
+      return [start,start+(b>a?b-a:1440-a+b)];
+    }));
+    const open=q=>intervals.some(([a,b])=>(q>=a&&q<b)||(q+week>=a&&q+week<b));
+    if(!open(localMinute(t)))return false;
+    for(let n=(Math.floor(t/60000)+1)*60000;n<t+m*60000;n+=60000)if(!open(localMinute(n)))return false;
+    return true;
+  }
+  function scheduleText(h) {
+    if(!h||!scheduleValid(h)||h.mode==='unknown')return 'Horario sin confirmar';
+    if(h.mode==='always')return 'Abierto 24 h';
+    return h.slots.map(x=>x.days.split('').join(' ')+': '+x.from+'–'+x.to+(minute(x.to)<=minute(x.from)?' (+1 día)':'')).join(' · ');
+  }
   function baseRows(k,c) {
-    const list=(c?.p||[]).filter(p=>validPoint(p.p)).map(p=>({id:idBase(k,p),city:k,n:p.n,p:[...p.p],access:'public',kind:'lot',price:p.g?'free':p.h1!=null?'paid':'unknown',h1:p.h1??null,availability:'unknown',capacity:null,note:p.nota||'',verified:true,base:true,original:p,source:p.m?'OpenStreetMap':'Catálogo Voyager'}));
-    if(k==='avila' && A()?.catalogoPropio) for(const [i,p] of A().catalogoPropio().entries()) list.push({id:'own:avila:'+i,city:k,n:p.n,p:[...p.centro],access:'customers',kind:'lot',price:p.g?'free':'unknown',h1:null,availability:'easy',capacity:p.plazas??null,note:'Referencia del recinto, no entrada comprobada.',verified:false,base:true,own:true,aliases:p.aliases||[],source:'Web oficial del recinto'});
+    const list=(c?.p||[]).filter(p=>validPoint(p.p)).map(p=>({id:idBase(k,p),city:k,n:p.n,p:[...p.p],access:'public',kind:'lot',price:p.g?'free':p.h1!=null?'paid':'unknown',h1:p.h1??null,availability:'unknown',capacity:null,note:p.nota||'',hours:cleanSchedule(p.hours),verified:true,base:true,original:p,source:p.m?'OpenStreetMap':'Catálogo Voyager'}));
+    if(k==='avila' && A()?.catalogoPropio) for(const [i,p] of A().catalogoPropio().entries()) list.push({id:'own:avila:'+i,city:k,n:p.n,p:[...p.centro],access:'customers',kind:'lot',price:p.g?'free':'unknown',h1:null,availability:'easy',capacity:p.plazas??null,note:'Referencia del recinto, no entrada comprobada.',hours:p.h?{mode:'weekly',slots:[{days:dayKeys,from:timeStr(p.h[0]*60),to:timeStr(p.h[1]*60)}]}:{mode:'unknown'},verified:false,base:true,own:true,aliases:p.aliases||[],source:'Web oficial del recinto'});
     return list;
   }
   function entries(k,c) {
@@ -27,7 +67,7 @@
   // Solo público verificado se incorpora al buscador genérico; un parking de clientes no es para visitar otro sitio.
   function parkingRows(k,c) {
     return entries(k,c).filter(x=>x.access==='public'&&x.verified&&x.kind==='lot').map(x=>{
-      const raw={...(x.original||{}),n:x.n,p:x.p};
+      const raw={...(x.original||{}),n:x.n,p:x.p,hours:cleanSchedule(x.hours)};
       if(x.source==='Tu corrección') {
         delete raw.g; delete raw.h1; delete raw.dia;
         if(x.price==='free')raw.g=1;
@@ -45,21 +85,32 @@
     const name=norm(to.name);
     return entries(C.k,C.c).filter(p=>dist(p.p,[to.lat,to.lon])<500&&(p.own?p.aliases.some(a=>name.includes(norm(a))):p.destination&&name.includes(norm(p.destination))));
   }
-  function propioPara(to) {
-    const x=situados(to).filter(r=>r.verified&&r.kind==='lot'&&(r.access==='customers'||r.access==='public')).sort((a,b)=>dist(a.p,[to.lat,to.lon])-dist(b.p,[to.lat,to.lon]))[0];
-    return x?{n:x.n,plazas:x.capacity,conocido:true,punto:{lat:x.p[0],lon:x.p[1]},fee:x.price==='free'?'gratis':x.price==='paid'?'de pago':'',personal:true}:null;
+  function propioPara(to,t=Date.now(),m=0) {
+    const x=situados(to).filter(r=>r.verified&&r.kind==='lot'&&(r.access==='customers'||r.access==='public')&&scheduleOpen(r.hours,t,m)!==false).sort((a,b)=>dist(a.p,[to.lat,to.lon])-dist(b.p,[to.lat,to.lon]))[0];
+    return x?{n:x.n,plazas:x.capacity,conocido:true,punto:{lat:x.p[0],lon:x.p[1]},fee:x.price==='free'?'gratis':x.price==='paid'?'de pago':'',hours:cleanSchedule(x.hours),personal:true}:null;
   }
-  const propioBloqueado=to=>situados(to).some(r=>r.source==='Tu corrección'&&['closed','private','resident','unknown'].includes(r.access));
-  function callesCerca(lat,lon,max=900) {
+  const propioHorario=to=>situados(to).filter(r=>r.hours&&scheduleValid(r.hours)&&r.hours.mode!=='unknown').sort((a,b)=>(b.t||0)-(a.t||0))[0]?.hours || null;
+  const propioBloqueado=(to,t=Date.now(),m=0)=>situados(to).some(r=>scheduleOpen(r.hours,t,m)===false||(r.source==='Tu corrección'&&['closed','private','resident','unknown'].includes(r.access)));
+  // Las consultas OSM/estacionamientos alternativos no pueden reintroducir una corrección cerrada.
+  function bloqueadoEn(to,t=Date.now(),m=0) {
+    if(!to||!Number.isFinite(to.lat)||!Number.isFinite(to.lon))return false;
+    const C=A()?.ciudad(to.lat,to.lon);if(!C)return false;
+    const name=norm(to.name||to.n), point=[to.lat,to.lon];
+    return entries(C.k,C.c).some(r=>{
+      const d=dist(r.p,point),same=d<=25||(d<=150&&name&&norm(r.n)===name);
+      return same&&(scheduleOpen(r.hours,t,m)===false||(r.source==='Tu corrección'&&['closed','private','resident'].includes(r.access)));
+    });
+  }
+  function callesCerca(lat,lon,max=900,t=Date.now(),m=60) {
     const C=A()?.ciudad(lat,lon); if(!C)return [];
-    return entries(C.k,C.c).filter(r=>r.kind==='street'&&r.verified&&r.access==='public'&&dist(r.p,[lat,lon])<=max).sort((a,b)=>dist(a.p,[lat,lon])-dist(b.p,[lat,lon]));
+    return entries(C.k,C.c).filter(r=>r.kind==='street'&&r.verified&&r.access==='public'&&scheduleOpen(r.hours,t,m)!==false&&dist(r.p,[lat,lon])<=max).sort((a,b)=>dist(a.p,[lat,lon])-dist(b.p,[lat,lon]));
   }
   function valida(e) {
-    return e&&typeof e.id==='string'&&e.id.length<=100&&e.city&&validPoint(e.p)&&typeof e.n==='string'&&e.n.trim().length>0&&e.n.length<=100&&Object.hasOwn(accesses,e.access)&&Object.hasOwn(types,e.kind)&&Object.hasOwn(prices,e.price)&&Object.hasOwn(easy,e.availability);
+    return e&&typeof e.id==='string'&&e.id.length<=100&&e.city&&validPoint(e.p)&&typeof e.n==='string'&&e.n.trim().length>0&&e.n.length<=100&&Object.hasOwn(accesses,e.access)&&Object.hasOwn(types,e.kind)&&Object.hasOwn(prices,e.price)&&Object.hasOwn(easy,e.availability)&&scheduleValid(e.hours);
   }
   function guarda(e) {
     const d=D();if(!d||!valida(e))return false;
-    (d.parkingEdits=d.parkingEdits||{})[e.id]={id:e.id,city:e.city,n:e.n.trim(),p:e.p.map(x=>+x.toFixed(6)),access:e.access,kind:e.kind,price:e.price,h1:e.price==='paid'&&Number.isFinite(e.h1)&&e.h1>=0?e.h1:null,availability:e.availability,capacity:Number.isInteger(e.capacity)&&e.capacity>0?e.capacity:null,destination:String(e.destination||'').trim().slice(0,100),note:String(e.note||'').slice(0,300),verified:!!e.verified,t:Date.now()};
+    (d.parkingEdits=d.parkingEdits||{})[e.id]={id:e.id,city:e.city,n:e.n.trim(),p:e.p.map(x=>+x.toFixed(6)),access:e.access,kind:e.kind,price:e.price,h1:e.price==='paid'&&Number.isFinite(e.h1)&&e.h1>=0?e.h1:null,availability:e.availability,capacity:Number.isInteger(e.capacity)&&e.capacity>0?e.capacity:null,destination:String(e.destination||'').trim().slice(0,100),note:String(e.note||'').slice(0,300),hours:cleanSchedule(e.hours),verified:!!e.verified,t:Date.now()};
     window.VoyagerDB.save();return true;
   }
   function restablece(e) {const d=D();if(!d)return;(d.parkingEdits=d.parkingEdits||{})[e.id]={id:e.id,city:e.city,reset:true,t:Date.now()};window.VoyagerDB.save();}
@@ -85,23 +136,39 @@
   }
   function filterButtons(){sheet.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('on',b.dataset.filter===filter));}
   function list() {
-    selected=null;mode='view';rendermarkers();
+    selected=null;mode='view';sheet.classList.remove('peEditing');map?.invalidateSize(false);rendermarkers();
     const rows=all().filter(visible);
-    panel.innerHTML='<div class="pehead"><b>'+rows.length+' puntos</b><span>Selecciona un pin o «Añadir»</span></div>'+ (city==='avila'&&!all().some(p=>p.kind==='street'&&norm(p.n)==='san juan de dios')?'<button type="button" class="pepending">＋ San Juan de Dios · marcar ubicación</button>':'')+rows.map((r,i)=>'<button type="button" class="perow" data-row="'+i+'"><i style="background:'+colors[r.access]+'">'+(r.kind==='street'?'≈':'P')+'</i><span><b>'+esc(r.n)+'</b><small>'+esc(accesses[r.access])+' · '+esc(prices[r.price])+(r.verified?'':' · ubicación por confirmar')+'</small></span><em>›</em></button>').join('');
+    panel.innerHTML='<div class="pehead"><b>'+rows.length+' puntos</b><span>Selecciona un pin o «Añadir»</span></div>'+ (city==='avila'&&!all().some(p=>p.kind==='street'&&norm(p.n)==='san juan de dios')?'<button type="button" class="pepending">＋ San Juan de Dios · marcar ubicación</button>':'')+rows.map((r,i)=>'<button type="button" class="perow" data-row="'+i+'"><i style="background:'+colors[r.access]+'">'+(r.kind==='street'?'≈':'P')+'</i><span><b>'+esc(r.n)+'</b><small>'+esc(accesses[r.access])+' · '+esc(prices[r.price])+' · '+esc(r.hours?.mode==='weekly'?(scheduleOpen(r.hours)===true?'Abierto ahora':'Cerrado ahora'):scheduleText(r.hours))+(r.verified?'':' · ubicación por confirmar')+'</small></span><em>›</em></button>').join('');
     panel.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>select(rows[+b.dataset.row]));
     const b=panel.querySelector('.pepending');if(b)b.onclick=()=>{begin('San Juan de Dios',{kind:'street',access:'public',availability:'easy',note:'Acceso libre y muchas plazas, observación local. Confirmar precio y señalización.'});map.setView([40.64989,-4.69263],17);};
   }
   function select(e){selected={...e,p:[...e.p]};mode='edit';filter='all';filterButtons();map.panTo(selected.p);rendermarkers();renderform();}
-  function begin(n='',extra={}){selected={id:'user:'+Date.now()+'-'+Math.random().toString(36).slice(2,7),city,n,p:null,access:'unknown',kind:'lot',price:'unknown',h1:null,availability:'unknown',capacity:null,note:'',verified:false,...extra};mode='pick';rendermarkers();panel.innerHTML='<div class="pehead"><b>Toca el mapa</b><span>El punto de acceso o zona de plazas</span></div><p class="pehint">Acerca el mapa y marca una ubicación. Después podrás mover el pin.</p><button class="peback">Cancelar</button>';panel.querySelector('.peback').onclick=list;}
+  function begin(n='',extra={}){selected={id:'user:'+Date.now()+'-'+Math.random().toString(36).slice(2,7),city,n,p:null,access:'unknown',kind:'lot',price:'unknown',h1:null,availability:'unknown',capacity:null,note:'',hours:{mode:'unknown'},verified:false,...extra};mode='pick';sheet.classList.remove('peEditing');map?.invalidateSize(false);rendermarkers();panel.innerHTML='<div class="pehead"><b>Toca el mapa</b><span>El punto de acceso o zona de plazas</span></div><p class="pehint">Acerca el mapa y marca una ubicación. Después podrás mover el pin.</p><button class="peback">Cancelar</button>';panel.querySelector('.peback').onclick=list;}
   const opt=(obj,value)=>Object.entries(obj).map(([v,n])=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(n)+'</option>').join('');
+  function slotHtml(x={days:'',from:'',to:''}) {
+    return '<div class="peslot"><div class="pedays" role="group" aria-label="Días">'+dayNames.map((d,i)=>'<label class="peday"><input type="checkbox" value="'+dayKeys[i]+'" '+(x.days.includes(dayKeys[i])?'checked':'')+'><span>'+d+'</span></label>').join('')+'</div><div class="pegrid"><label>Abre<input type="time" class="pefrom" value="'+esc(x.from)+'"></label><label>Cierra<input type="time" class="peto" value="'+esc(x.to)+'"></label></div><button type="button" class="peremoveslot">Quitar tramo</button></div>';
+  }
+  function hoursHtml(h) {
+    const v=h&&['unknown','always','weekly'].includes(h.mode)?h:{mode:'unknown'};
+    return '<fieldset class="pehours"><legend>Horario de acceso y salida</legend><label>Horario<select name="horario">'+opt(scheduleModes,v.mode)+'</select></label><div class="peweekly" '+(v.mode==='weekly'?'':'hidden')+'><div class="peslots">'+(v.mode==='weekly'&&v.slots?.length?v.slots:[{days:'',from:'',to:''}]).map(slotHtml).join('')+'</div><button type="button" class="peaddslot">＋ Añadir tramo</button><p class="pehint">Marca los días de cada tramo. Si cierra antes de la hora de apertura, continúa hasta el día siguiente. Horas iguales = 24 h en los días marcados. Los días sin tramo se consideran cerrados. Festivos y excepciones: confirma señalización.</p></div></fieldset>';
+  }
+  function readHours(f) {
+    const mode=f.querySelector('[name=horario]').value;
+    if(mode!=='weekly')return {mode};
+    return {mode,slots:[...f.querySelectorAll('.peslot')].map(r=>({days:[...r.querySelectorAll('.peday input:checked')].map(e=>e.value).join(''),from:r.querySelector('.pefrom').value,to:r.querySelector('.peto').value}))};
+  }
   function captureForm(){
     const f=panel.querySelector('form');if(!f||!selected)return;
-    const x=new FormData(f); Object.assign(selected,{n:String(x.get('nombre')||''),access:x.get('acceso'),kind:x.get('tipo'),price:x.get('precio'),h1:x.get('hora')!==''?Number(x.get('hora')):null,availability:x.get('facilidad'),capacity:x.get('plazas')!==''?Number(x.get('plazas')):null,destination:String(x.get('destino')||''),note:String(x.get('nota')||''),verified:x.get('verificado')==='on'});
+    const x=new FormData(f); Object.assign(selected,{n:String(x.get('nombre')||''),access:x.get('acceso'),kind:x.get('tipo'),price:x.get('precio'),h1:x.get('hora')!==''?Number(x.get('hora')):null,availability:x.get('facilidad'),capacity:x.get('plazas')!==''?Number(x.get('plazas')):null,destination:String(x.get('destino')||''),note:String(x.get('nota')||''),verified:x.get('verificado')==='on',hours:readHours(f)});
   }
   function renderform(){
-    const r=selected;panel.innerHTML='<div class="pehead"><b>'+esc(r.base?'Editar punto':'Nuevo punto')+'</b><span>'+esc(r.source||'Tu observación')+'</span></div><form><label>Nombre<input name="nombre" required maxlength="100" value="'+esc(r.n)+'" placeholder="Ej. Provincial"></label><div class="pegrid"><label>Acceso<select name="acceso">'+opt(accesses,r.access)+'</select></label><label>Tipo<select name="tipo">'+opt(types,r.kind)+'</select></label><label>Tarifa<select name="precio">'+opt(prices,r.price)+'</select></label><label>€/1.ª h (opcional)<input name="hora" type="number" min="0" step=".05" value="'+esc(r.h1??'')+'"></label><label>Facilidad habitual<select name="facilidad">'+opt(easy,r.availability)+'</select></label><label>Plazas (si se sabe)<input name="plazas" type="number" min="1" step="1" value="'+esc(r.capacity??'')+'"></label></div><label>Destino asociado (parking propio)<input name="destino" maxlength="100" value="'+esc(r.destination||'')+'" placeholder="Ej. Carrefour"></label><label>Notas<textarea name="nota" maxlength="300" rows="2" placeholder="Horario, condiciones, entrada, firme...">'+esc(r.note)+'</textarea></label><label class="pecheck"><input name="verificado" type="checkbox" '+(r.verified?'checked':'')+'> Punto de acceso / zona comprobado</label><p class="pehint">Arrastra el pin o pulsa «Mover punto». Si el acceso no está claro, déjalo sin confirmar. Las restricciones y señales mandan.</p><div class="peactions"><button type="button" class="pemove">Mover punto</button><button type="submit" class="pesave">Guardar</button></div><button type="button" class="peback">Volver sin guardar</button>'+(r.base&&r.source==='Tu corrección'?'<button type="button" class="pereset">Restaurar dato original</button>':'')+'<p class="peerror" aria-live="polite"></p></form>';
-    panel.querySelector('form').onsubmit=ev=>{ev.preventDefault();captureForm();if(!guarda(selected)){panel.querySelector('.peerror').textContent='Revisa el nombre y el punto elegido.';return;}list();};
-    panel.querySelector('.pemove').onclick=()=>{captureForm();mode='move';panel.querySelector('.peerror').textContent='Toca el nuevo lugar en el mapa.';};
+    sheet.classList.add('peEditing');map?.invalidateSize(false);const r=selected;panel.innerHTML='<div class="pehead"><b>'+esc(r.base?'Editar punto':'Nuevo punto')+'</b><span>'+esc(r.source||'Tu observación')+'</span></div><form><label>Nombre<input name="nombre" required maxlength="100" value="'+esc(r.n)+'" placeholder="Ej. Provincial"></label><div class="pegrid"><label>Acceso<select name="acceso">'+opt(accesses,r.access)+'</select></label><label>Tipo<select name="tipo">'+opt(types,r.kind)+'</select></label><label>Tarifa<select name="precio">'+opt(prices,r.price)+'</select></label><label>€/1.ª h (opcional)<input name="hora" type="number" min="0" step=".05" value="'+esc(r.h1??'')+'"></label><label>Facilidad habitual<select name="facilidad">'+opt(easy,r.availability)+'</select></label><label>Plazas (si se sabe)<input name="plazas" type="number" min="1" step="1" value="'+esc(r.capacity??'')+'"></label></div><label>Destino asociado (parking propio)<input name="destino" maxlength="100" value="'+esc(r.destination||'')+'" placeholder="Ej. Carrefour"></label>'+hoursHtml(r.hours)+'<label>Notas<textarea name="nota" maxlength="300" rows="2" placeholder="Condiciones, entrada, firme...">'+esc(r.note)+'</textarea></label><label class="pecheck"><input name="verificado" type="checkbox" '+(r.verified?'checked':'')+'> Punto de acceso / zona comprobado</label><p class="pehint">Arrastra el pin o pulsa «Mover punto». Si el acceso no está claro, déjalo sin confirmar. Las restricciones y señales mandan.</p><div class="peactions"><button type="button" class="pemove">Mover punto</button><button type="submit" class="pesave">Guardar</button></div><button type="button" class="peback">Volver sin guardar</button>'+(r.base&&r.source==='Tu corrección'?'<button type="button" class="pereset">Restaurar dato original</button>':'')+'<p class="peerror" aria-live="polite"></p></form>';
+    const f=panel.querySelector('form'), hm=f.querySelector('[name=horario]'), weekly=f.querySelector('.peweekly'), slots=f.querySelector('.peslots');
+    hm.onchange=()=>{weekly.hidden=hm.value!=='weekly';};
+    f.querySelector('.peaddslot').onclick=()=>{if(slots.children.length<14)slots.insertAdjacentHTML('beforeend',slotHtml());};
+    slots.onclick=ev=>{const b=ev.target.closest('.peremoveslot');if(!b)return;if(slots.children.length>1)b.closest('.peslot').remove();else {slots.innerHTML=slotHtml();}};
+    panel.querySelector('form').onsubmit=ev=>{ev.preventDefault();captureForm();if(!scheduleValid(selected.hours)){panel.querySelector('.peerror').textContent='Completa los días y las horas de cada tramo.';return;}if(!guarda(selected)){panel.querySelector('.peerror').textContent='Revisa el nombre y el punto elegido.';return;}list();};
+    panel.querySelector('.pemove').onclick=()=>{captureForm();mode='move';sheet.classList.remove('peEditing');map?.invalidateSize(false);panel.querySelector('.peerror').textContent='Toca el nuevo lugar en el mapa.';};
     panel.querySelector('.peback').onclick=list; const reset=panel.querySelector('.pereset'); if(reset)reset.onclick=()=>{if(confirm('¿Restaurar el dato original de esta app?')){restablece(r);list();}};
   }
   function abrir(at){
@@ -115,5 +182,5 @@
   function cerrar(){sheet.hidden=true;mode='view';selected=null;}
   $('.peclose').onclick=cerrar;$('.peplus').onclick=()=>begin();sheet.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;filterButtons();list();});
   document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',cerrar));window.addEventListener('voyager-gps',ev=>{if(!sheet.hidden&&ev.detail?.speed>5)cerrar();});
-  window.VoyagerParkingEditor={abrir,cerrar,entries,parkingRows,propioPara,propioBloqueado,callesCerca,_t:{guarda,restablece,valida,all}};
+  window.VoyagerParkingEditor={abrir,cerrar,entries,parkingRows,propioPara,propioBloqueado,propioHorario,callesCerca,bloqueadoEn,scheduleOpen,scheduleText,_t:{guarda,restablece,valida,all}};
 })();

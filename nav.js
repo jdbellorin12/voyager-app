@@ -380,7 +380,7 @@
     const AZ = window.VoyagerAparcar;
     if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'gratis' || o.tipo === 'parking') { if (o.p && (o.p.access === 'private' || o.p.access === 'customers' || o.p.restricted)) continue; L.push({lat:o.lat,lon:o.lon,name:o.n,fee:o.tipo === 'gratis' ? 2 : 1,tr:'',trm:0,pr:0,nota:o.eur == null ? 'Disponibilidad y tarifa sin comprobar' : 'Disponibilidad sin comprobar',x:{},d:o.d}); } else if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: calleGratis(o.z, o.k, t) ? { g: 1 } : o.z.max ? { max: o.z.max } : {}, d: o.d });
     if (AZ) for (const p of L) if (p.fee === 3 && !p.x.g && !p.nota && calleGratis(AZ.SUELE, 'es', t)) p.x = { ...p.x, g: 2, max: 0 };   // del mapa, sin horario
-    return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
+    return L.filter(p => !window.VoyagerParkingEditor?.bloqueadoEn(p,t,60) && !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
   }
   // Lo que falta desde el aparcamiento: andando, o esperar el tren y el viaje (segundos)
   const restSec = p => p.d <= 1500 ? p.d / 1.1 : p.tr ? 480 + p.trm / 1.1 + p.d / (/^Tranvía/.test(p.tr) ? 4 : 7) : 900 + p.d / 3;
@@ -394,7 +394,7 @@
       const out = [], ok = [];
       for (const p of G) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
         if (out.length >= 3 || n >= 6) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
-        n++; try { const R = await safeRoute(g, p); if (driveAllowed(R)) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
+        n++; try { const R = await safeRoute(g, p); if (driveAllowed(R) && !window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(R)*1000,60)) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
         out.push(p);
       }
       best = ok.sort((a, b) => a.s - b.s)[0]; if (best) break;
@@ -415,6 +415,7 @@
   function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
+    if(parkScheduleBlocked(to,R)){window.VoyagerAparcar?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()+(R?tDur(R)*1000:0)});return;}
     N.zbeOk = false; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
     N.dv = null; N.dvDeja = null; N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0; N.sig = null; N.no = [];
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
@@ -440,6 +441,7 @@
       const hz = zbites(R)[0];
       if (hz) { const f = (N.to.stop && N.to.stop.final) || N.to, b = await bestStop(g, f, hz.z, hz.t); if (b) { N.to = stopDest(b.p, f, hz.z); R = b.R; lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll }); N.note = { t: NOW(), txt: `ZBE de ${zName(hz.z.n)}: aparcas fuera` }; } }
       if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
+      if (parkScheduleBlocked(N.to,R)) { haltGuidance('Aparcamiento cerrado a la llegada. Busca otro.');return; }
       if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo la ZBE de ' + R.zbeAvoid.names.join(' y ') };
       if (R.cutAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo un corte' + (R.cutAvoid.hits[0] && R.cutAvoid.hits[0].where ? ': ' + R.cutAvoid.hits[0].where : '') };
       N.offer = null; N.tchk = NOW() - 45000;
@@ -531,6 +533,7 @@
         if (!z) {   // sin sitio en ninguna zona: al parking más cercano, si lo hay
           const p = B.parking || B.tierra; if (!p) { B.i = 0; B.n = 0; B.tz = NOW(); N.note = { t: NOW(), txt: 'Sin más zonas: vuelvo a empezar' }; if (B.fin) throw new Error('sin calles'); B.fin = 1; continue; }
           const R = await safeRoute(g, p, N.noToll); if (N.to !== de) return; if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
+          if(window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(R)*1000,60)){haltGuidance('Ese aparcamiento cierra durante la estancia. Busca otro.');return;}
           N.to = { name: p.name, lat: p.lat, lon: p.lon, saved: true, parking: 1, de: B.c, tierra: p.tierra ? null : B.tierra }; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
           N.note = { t: NOW() + 8000, txt: p.tierra ? 'Sin sitio. A uno gratis de tierra' : `Sin sitio. A ${p.name}${p.h1 != null ? ', ' + fmtE(p.h1) + '/h' : ''}` }; guarda(); limpiaP(); return;
         }
@@ -925,7 +928,7 @@
     try {
       const j = await window.VoyagerOSM.post(`[out:json][timeout:12];nwr["amenity"="parking"](around:600,${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center 30;`, 12000);
       return (j.elements || []).map(e => ({ lat: e.lat ?? (e.center && e.center.lat), lon: e.lon ?? (e.center && e.center.lon), t: e.tags || {} }))
-        .filter(p => p.lat != null && !/^(private|no|customers)$/.test(p.t.access || '') && !/^(street_side|lane)$/.test(p.t.parking || ''))
+        .filter(p => p.lat != null && !window.VoyagerParkingEditor?.bloqueadoEn({lat:p.lat,lon:p.lon,name:p.t.name},t,60) && !/^(private|no|customers)$/.test(p.t.access || '') && !/^(street_side|lane)$/.test(p.t.parking || ''))
         .map(p => ({ lat: p.lat, lon: p.lon, d: distM(p.lat, p.lon, to.lat, to.lon), name: p.t.name || (p.t.parking === 'underground' ? 'Parking subterráneo' : 'Aparcamiento'), fee: p.t.fee === 'yes' ? 'de pago' : p.t.fee === 'no' ? 'gratis' : '' }))
         .sort((a, b) => a.d - b.d).slice(0, 3);
     } catch { return []; }
@@ -1114,6 +1117,12 @@
     const fin = Q && Q.pts && Q.pts[Q.pts.length - 1];
     return !!(fin && driveAllowed(Q) && !noPasa(Q) && !hitsOf(Q).some(h => h.cut) && distM(fin[0], fin[1], p.lat, p.lon) <= 75);
   }
+  function parkScheduleBlocked(to,R) {
+    if(!to||!window.VoyagerParkingEditor)return false;
+    const t=NOW()+(R?tDur(R)*1000:0), m=to.parkingMinutes??(to.stop?60:0), E=window.VoyagerParkingEditor;
+    return !!((to.parking||to.stop||to.propioParking?.punto)&&E.bloqueadoEn(to,t,m)) ||
+      !!(to.propioParking?.hours&&E.scheduleOpen(to.propioParking.hours,t,m)===false);
+  }
   async function preview(to, opts = {}) {
     const { pre } = opts; if (!to.stop && !to.propioParking) to = habitPoint(to);
     const PA = window.VoyagerAparcar;
@@ -1152,13 +1161,18 @@
         if (p.punto) try {
           const Q = await safeRoute(g, p.punto);
           if (sheet.hidden || !box.isConnected) return;
-          if (rutaPropiaValida(Q, p.punto)) {
+          if (rutaPropiaValida(Q, p.punto) && !window.VoyagerParkingEditor?.bloqueadoEn({...p.punto,name:p.n},NOW()+tDur(Q)*1000,0) && window.VoyagerParkingEditor?.scheduleOpen(p.hours,NOW()+tDur(Q)*1000,0)!==false) {
             R = Q; to = { ...to, ...p.punto, propioParking: p };
           }
         } catch {}
       } else if (to.propioParking) { // fuera del horario conocido
         const { propioParking, destinoOriginal, ...normal } = to; to = { ...normal, propioEvaluado: true };
       }
+    }
+    if(parkScheduleBlocked(to,R)) {
+      box.innerHTML='<div class="navfine no">Aparcamiento cerrado a la llegada o durante la estancia prevista.</div><button class="navwalkbtn navpkbtn">Buscar otro aparcamiento</button>';
+      box.querySelector('.navpkbtn').onclick=()=>PA?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()+(R?tDur(R)*1000:0)});
+      return;
     }
     const LG = window.VoyagerLugares;
     const enMapa = () => ({ g, to, R, alt: X.alt || null, sitios: sitiosMapa(), ir: p => preview(p) });
@@ -1250,14 +1264,14 @@
           const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
           try {
             const Q = await safeRoute(g, p); if (sheet.hidden || !box.isConnected) return;
-            if (!driveAllowed(Q)) { sp.textContent = 'Ruta a este aparcamiento bloqueada'; b.disabled = true; return; }
+            if (!driveAllowed(Q)||window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(Q)*1000,60)) { sp.textContent = 'Ruta o horario de este aparcamiento bloqueado'; b.disabled = true; return; }
             const yo = { lat: to.lat, lon: to.lon, name: to.name, d: S.d, tr: S.tr, trm: S.trm, fee: S.fee, nota: S.nota, x: S.x };
             preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { pre: Q });
           } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
         });
       }
       const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
-      box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } sheet.hidden = true; start(to, R, P, false); };
+      box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } if(parkScheduleBlocked(to,R)){preview(to,{pre:R});return;} sheet.hidden = true; start(to, R, P, false); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => { if (driveAllowed(X.better.R)) preview(to, { pre: X.better.R }); else draw(); };
       const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { if (!driveAllowed(X.alt)) { draw(); return; } sheet.hidden = true; start(to, X.alt, P, true); };
       const pb = box.querySelector('.navpkbtn'); if (pb) pb.onclick = () => window.VoyagerAparcar.abrir({ lat: to.lat, lon: to.lon, n: to.name || 'el destino', t: NOW() + (R ? tDur(R) * 1000 : 0) });

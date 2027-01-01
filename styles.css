@@ -1073,3 +1073,20 @@ html.nav-on :is(#frenoBar, .fuel-ask) { top: auto; bottom: calc(84px + env(safe-
 #peSheet input:not([type=checkbox]),#peSheet select,#peSheet textarea {display:block;width:100%;min-height:44px;margin-top:5px;border:1px solid #535d6a;border-radius:9px;padding:9px;background:#181b20;color:#fff;font-size:16px;box-sizing:border-box;} #peSheet select{padding:7px} #peSheet textarea{resize:vertical;min-height:60px}
 .pecheck{display:flex!important;align-items:center;gap:8px;} .pecheck input{width:24px;height:24px;} .pehint,.peerror{font-size:12px;line-height:1.35;color:#aeb8c6;margin:8px 0;}.peerror{color:#ffcb83}.peactions{display:flex;gap:8px}.peactions button{flex:1;} #peSheet .peback,#peSheet .pereset{width:100%;margin-top:7px;}
 @media (orientation:landscape) and (max-height:600px){ #peSheet{display:grid;grid-template-rows:auto auto 1fr;grid-template-columns:55% 45%;} #peSheet header,#peSheet .pefilters{grid-column:1/3;} #peMap{grid-column:1;grid-row:3;min-height:0} .pesheet{grid-row:3;grid-column:2;max-height:none;min-height:0;} }
+
+/* Horarios editables (acceso y salida, no tarifas) */
+.pehours{min-width:0;border:1px solid #474f5a;border-radius:12px;padding:8px 10px 10px;margin:12px 0;}
+.pehours legend{font-size:14px;font-weight:700;color:#e5e9f0;padding:0 6px}
+.peweekly[hidden]{display:none}
+.peslot{background:#292c32;border:1px solid #464d58;border-radius:11px;padding:8px;margin:8px 0}
+.pedays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+#peSheet .peday{margin:0;position:relative;text-align:center}
+#peSheet .peday input{position:absolute;opacity:0;width:100%;height:100%;inset:0;margin:0}
+.peday span{display:grid;place-items:center;min-height:44px;background:#1a1d22;border:1px solid #535d6a;border-radius:8px}
+.peday input:checked+span{background:#294f7c;border-color:#61a1ed;color:#fff}
+.peday input:focus-visible+span{outline:2px solid #fff}
+#peSheet .peaddslot,#peSheet .peremoveslot{width:100%;margin-top:5px}
+#peSheet .peremoveslot{min-height:36px;font-size:12px}
+.azir:disabled{opacity:.55;cursor:not-allowed}
+
+@media (orientation:portrait){#peSheet.peEditing #peMap{flex:0 0 25%;min-height:110px;} #peSheet.peEditing .pesheet{flex:1;max-height:none;min-height:0}}
