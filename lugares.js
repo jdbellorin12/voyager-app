@@ -207,7 +207,7 @@
   const hoja = document.createElement('div'); hoja.id = 'lgSheet'; hoja.hidden = true;
   hoja.innerHTML = `<div id="lgMap"></div><button type="button" class="apx" aria-label="Cerrar">✕</button>
     <div class="lgz"><button type="button" class="lgyo" aria-label="Dónde estoy">◎</button></div>
-    <div class="appanel"><div class="lgn"></div><div class="lgd"></div><div class="apbtns"><button type="button" class="primary lgir">Ir aquí</button></div></div>`;
+    <div class="appanel"><div class="lgn"></div><div class="lgd"></div><div class="apbtns"><button type="button" class="lgguardar" hidden>Guardar sitio</button><button type="button" class="primary lgir">Ir aquí</button></div></div>`;
   document.body.append(hoja);
   const q$ = s => hoja.querySelector(s); let map = null, capa = null, pin = null, S = { op: null, p: null, n: 0 };
   const pinIcon = () => L.divIcon({ className: 'lgpin', iconSize: [34, 44], iconAnchor: [17, 43], html: '<svg viewBox="0 0 34 44" aria-hidden="true"><path d="M17 43C8 30 2 24 2 16a15 15 0 0 1 30 0c0 8-6 14-15 27z" fill="#e0262b" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>' });
@@ -217,7 +217,8 @@
     q$('.lgn').textContent = p ? p.name || 'Mirando qué hay aquí…' : 'Toca el mapa para elegir un sitio';
     const lejos = p && op.g ? 'A ' + fmtD(dist(op.g, p)) + ' en línea recta' : '';
     q$('.lgd').textContent = p ? [p.donde, S.nuevo ? lejos : ''].filter(Boolean).join(' · ') : 'Muévelo con un dedo y acércalo con dos.';
-    ir.hidden = !p; ir.textContent = op.boton && S.nuevo ? op.boton : p && !S.nuevo ? (op.R ? 'Volver a la ruta' : 'Volver') : 'Ir aquí';
+    q$('.lgguardar').hidden = !p || !op.guardar || !!p.saved;
+    ir.hidden = !p; ir.textContent = op.boton && (S.nuevo || op.confirmar) ? op.boton : p && !S.nuevo ? (op.R ? 'Volver a la ruta' : 'Volver') : 'Ir aquí';
   }
   function elige(ll, fijo) {
     const n = ++S.n; S.nuevo = true; S.p = fijo || { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: '' };
@@ -251,7 +252,8 @@
   }
   q$('.apx').onclick = cerrar;
   q$('.lgyo').onclick = () => { const g = S.op && S.op.g; if (g) map.setView([g.lat, g.lon], Math.max(16, map.getZoom())); };
-  q$('.lgir').onclick = () => { const { p, op, nuevo } = S; cerrar(); if (nuevo && p) op.ir(Object.assign({}, p, { name: p.name || 'Punto del mapa' })); };
+  q$('.lgir').onclick = () => { const { p, op, nuevo } = S; cerrar(); if ((nuevo || op.confirmar) && p) op.ir(Object.assign({}, p, { name: p.name || 'Punto del mapa' })); };
+  q$('.lgguardar').onclick = () => { const { p, op } = S; if (p && op.guardar) { cerrar(); op.guardar(Object.assign({}, p, { name: p.name || 'Punto del mapa' })); } };
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', cerrar));
 
   // Mapa pequeño de «Antes de salir»: la ruta entera de un vistazo; al tocarlo se abre el grande
@@ -272,3 +274,4 @@
 
   window.VoyagerLugares = { toque, uso, fija, fijado: pin1, habituales, noProponer, busca, mios, agenda, proximas, cuando, citas, cita, nombra, etiqueta, julian, julianListo, abrir, cerrar, miniMapa, _t: { ordena, deNominatim, dePhoton, situa, llano, S: () => S, map: () => map } };
 })();
+
