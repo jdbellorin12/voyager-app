@@ -14,3 +14,5 @@ Instantánea integrada el 1 de enero de 2027. La cobertura no es exhaustiva y no
 No se concede una relicencia única sobre los datos de terceros. Los componentes derivados de Atlas y EMEL pueden extraerse del archivo editable mediante su campo `license` (o ID de registro), sin mezclar los términos de las licencias individuales. Las demás referencias de portales municipales sin geometría son datos factuales y enlaces a fuentes, no reproducción de sus publicaciones.
 
 Actualizaciones y correcciones: verificar reglas, licencias, geometrías, fecha de vigencia y ámbito, incluyendo excepciones, accesos, cambios de sentido y restricciones horarias; mantener desconocido lo que no se ha verificado.
+
+- **San Segundo y Hospital Provincial (Ávila)**: ejes viarios y recinto derivados de OpenStreetMap (© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright), fecha de consulta 1/1/2027. Se utilizan como referencia geométrica, no como certificación de acceso. El cierre variable de San Segundo se documenta como cautela histórica, con fuentes municipales y prensa en su registro.

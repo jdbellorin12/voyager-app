@@ -101,7 +101,7 @@ PARKINGS = {
  'avila': [dict(n='El Rastro', p=(40.65393, -4.70175), h1=.85, dia=20.40, alto=195, app=T, mat=1),
            dict(n='El Grande', p=(40.65438, -4.69627), h1=1.75, dia=25.15, alto=225, app=T, mat=1, nota='Sábados y domingos se entra por Bajada del Peregrino'),
            dict(n='Lienzo Norte (calle López Mezquita)', p=(40.66068, -4.70199), g=1),
-           dict(n='Hospital Provincial (acceso por Jesús del Gran Poder)', p=(40.65029, -4.69260), g=1, nota='Aparcamiento interior de acceso libre según comprobación local (1/1/2027); referencia de acceso publicada por SACYL, seguir señalización en el recinto. Parcela trasera inaccesible.')],
+           dict(n='Hospital Provincial (acceso por Jesús del Gran Poder)', p=(40.6497299, -4.6918213), legacyPoint=(40.65029, -4.69260), interior='provincial', g=1, nota='Acceso libre según observación local; punto en vial de las plazas interiores cartografiado por OpenStreetMap (1/1/2027). Entrada principal por Jesús del Gran Poder. Parcela trasera inaccesible; seguir señalización.')],
  'salamanca': [dict(n='Santa Eulalia', p=(40.96663, -5.66139), h1=1.85, dia=16.30, alto=195, app=T, mat=1),
                dict(n='Colón – Plaza Mayor', p=(40.96153, -5.6635), h1=2.75, dia=19.95, alto=210, app=T, mat=1, nota='Fin de semana desde el viernes a las 16: 3,55 € la primera hora')],
  'segovia': [dict(n='Acueducto Oriental', p=(40.94821, -4.11492), h1=3.80, dia=29.95, alto=210, app=T),

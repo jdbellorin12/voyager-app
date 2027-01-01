@@ -176,6 +176,17 @@
     if(/^(permitido|allowed|allow|libre|exento|exempt|permitida)$/.test(p))return 'allow';
     return 'unknown';
   }
+  // Observación de campo temporal del conductor. Nunca se convierte en cierre permanente.
+  const SAN_KEY='voyager.sanSegundoCierre';let sanMemo=null;
+  function setSanSegundoClosed(closed,t=Date.now()){
+    sanMemo=closed?{date:local(t,'Europe/Madrid').iso,at:t}:null;
+    try{if(sanMemo)localStorage.setItem(SAN_KEY,JSON.stringify(sanMemo));else localStorage.removeItem(SAN_KEY);}catch{}
+    return !!sanMemo;
+  }
+  function sanSegundoClosed(t=Date.now()){
+    let r=sanMemo;try{r=JSON.parse(localStorage.getItem(SAN_KEY)||'null');}catch{}
+    return !!(r&&r.date===local(t,'Europe/Madrid').iso&&Number.isFinite(r.at)&&r.at<=t);
+  }
   function resolved(z,t){
     const q=local(t,z.timezone||'Europe/Madrid');
     if(!z._modern){
@@ -184,6 +195,15 @@
       // El mapa antiguo no es nuevo aunque la app se haya recargado; si vence, no certificar libre.
       if((st==='libre'||st==='pronto')&&stale(z,q))st='cuidado';
       return {st,bites:(st==='multa'||st==='cuidado')&&inHours(z.h,q),now:inHours(z.h,q),uncertain:st==='cuidado'};
+    }
+    // San Segundo: ventana de precaución, NO un horario de prohibición/sanción confirmado.
+    if(z.variableClosure===true){
+      const iso=q.iso, dm=iso.slice(5), fixed=['01-01','01-06','05-01','08-15','10-12','11-01','12-06','12-08','12-25','04-23'];
+      const [y,m,d]=iso.split('-').map(Number), holiday=fixed.includes(dm)||!!window.VoyagerAparcar?._t?.festivo?.(new Date(y,m-1,d,12),'avila');
+      const from=holiday||q.day==='S'||q.day==='D'?12:q.day==='V'?16:20;
+      const active=q.hour>=from&&q.hour<23;
+      const closed=sanSegundoClosed(t);
+      return {st:'cuidado',bites:closed,now:active||closed,uncertain:!closed,variableClosure:true,precautionWindow:active,userReportedClosed:closed,requiresPermit:false};
     }
     const ss=status(z.status??z.estadoSancion??z.estado??z.st);
     const access=isAccess(z);
@@ -403,6 +423,24 @@
     }
     // Names from official regulations, not a fictional polygon. Only match the actual named maneuver
     // within its documented town-center scope. The scope itself never creates a restriction.
+    // Exactos ejes públicos de la calle: respaldo si el proveedor no etiqueta el paso.
+    // Una coincidencia exige circular a lo largo >=25 m, no cruzar la esquina.
+    function alignedRoadRanges(z){
+      const lines=z.roadCenterlines||[],segments=lines.flatMap(line=>line.slice(1).map((b,i)=>[line[i],b]));
+      if(!segments.length)return [];
+      const near=(a,b)=>{
+        const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2],v=metric(b,a),lv=Math.hypot(...v);
+        if(lv<.05)return false;
+        return segments.some(([x,y])=>{const X=metric(x,mid),Y=metric(y,mid),w=sub(Y,X),ll=Math.hypot(...w);if(ll<.1)return false;
+          const u=Math.max(0,Math.min(1,-d2(X,w)/(ll*ll))),d=Math.hypot(X[0]+u*w[0],X[1]+u*w[1]);
+          return d<9&&Math.abs(d2(v,w)/(lv*ll))>.82;});
+      };
+      const ranges=[];let run=null;
+      for(let lo=0;lo<D.total;lo+=8){const hi=Math.min(lo+8,D.total),a=pointAt(D,lo),b=pointAt(D,hi);
+        if(near(a,b)){if(!run)run=[lo,hi];else run[1]=hi;}
+        else if(run){if(run[1]-run[0]>=25)ranges.push(run);run=null;}}
+      if(run&&run[1]-run[0]>=25)ranges.push(run);return ranges;
+    }
     for(const z of namedZones||[]){
       if(!overlaps(z.roadScope,D.bb))continue;
       for(let i=0;i<D.steps.length;i++){
@@ -411,10 +449,17 @@
         const p=validPt([s.lat,s.lon])?[s.lat,s.lon]:pointAt(D,s.at);
         if(!boundsContain(z.roadScope,p))continue;
         const hi=D.steps[i+1]?.at??D.total;
-        for(const h of activeIntervals(z,D,s.at,hi,t0)){
+        const ranges=activeIntervals(z,D,s.at,hi,t0);
+        if(z.variableClosure&&!ranges.length&&hi>s.at){const t=t0+s.at*D.v;ranges.push({at:s.at,until:hi,t,V:verdict(z,t)});}
+        for(const h of ranges){
           const q=h.at===s.at?p:pointAt(D,h.at);
-          out.push({z,at:h.at,until:h.until,t:h.t,p:q,point:q,exactAt:null,exactPoint:null,...h.V,st:'cuidado',uncertain:true,namedRoad:true,roadName:s.name,requiresPermit:isAccess(z)||h.V.requiresPermit});
+          out.push({z,at:h.at,until:h.until,t:h.t,p:q,point:q,exactAt:null,exactPoint:null,...h.V,st:'cuidado',uncertain:z.variableClosure?!h.V.userReportedClosed:true,namedRoad:true,roadName:s.name,requiresPermit:z.variableClosure?false:isAccess(z)||h.V.requiresPermit});
         }
+      }
+      if(z.variableClosure&&!out.some(h=>h.z.id===z.id))for(const [lo,hi] of alignedRoadRanges(z)){
+        const ranges=activeIntervals(z,D,lo,hi,t0),t=t0+lo*D.v;
+        if(!ranges.length)ranges.push({at:lo,until:hi,t,V:verdict(z,t)});
+        for(const h of ranges){const q=pointAt(D,h.at);out.push({z,at:h.at,until:h.until,t:h.t,p:q,point:q,...h.V,st:'cuidado',uncertain:!h.V.userReportedClosed,namedRoad:true,roadName:'Calle San Segundo',requiresPermit:false});}
       }
     }
     return out.sort((a,b)=>a.at-b.at||Number(b.bites)-Number(a.bites));
@@ -469,5 +514,5 @@
     if(z._modern&&Array.isArray(z.rules)&&z.rules.some(r=>r.horario||r.schedule))return 'según reglas y fecha';
     return z._modern?'horario no confirmado o permanente':'a todas horas';
   }
-  window.VoyagerZBE={forRoute,at,inside,verdict,horario,list:Z,coverage,coverageAt,coverageForRoute,rev:()=>window.VOY_RESTRICCIONES?.date||window.VOY_ZBE?.v||''};
+  window.VoyagerZBE={forRoute,at,inside,verdict,horario,setSanSegundoClosed,sanSegundoClosed,list:Z,coverage,coverageAt,coverageForRoute,rev:()=>window.VOY_RESTRICCIONES?.date||window.VOY_ZBE?.v||''};
 })();

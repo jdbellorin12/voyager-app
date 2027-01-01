@@ -269,7 +269,7 @@
     if (!R || !Array.isArray(R.steps) || !R.steps.length) return 'Ruta sin instrucciones validadas. No se inicia la guía.';
     if (!h) return 'Ruta sin comprobar. No se inicia la guía.';
     const bad = h.find(x => x.bites);
-    return bad ? 'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera y continúa a pie.' : '';
+    return bad ? (bad.variableClosure?'San Segundo marcada como cerrada. Busca otra ruta.':'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera y continúa a pie.') : '';
   }
   const driveAllowed = R => !driveReason(R);
   function haltGuidance(reason) {
@@ -282,7 +282,7 @@
     const R = N.R, along = N.along || 0, t = NOW() - along * R.dur / R.total * 1150 * (R.tf || 1);
     const hits = restrictionHits(R, t), bad = hits && hits.find(h => h.bites && (h.until ?? h.at) >= along);
     if (hits && !bad) return true;
-    haltGuidance(bad ? 'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera o continúa a pie.' : 'No puedo validar la ruta. Guía detenida.');
+    haltGuidance(bad ? (bad.variableClosure?'San Segundo marcada como cerrada. Recalculando.':'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera o continúa a pie.') : 'No puedo validar la ruta. Guía detenida.');
     N.lastTry = 0; paint(); return false;
   }
   async function zbeRoute(g, to, noToll, skip0 = []) {
@@ -291,7 +291,9 @@
     const around = Q => zbites(Q).filter(h => !ZB().inside(h.z, to.lat, to.lon) && !ZB().inside(h.z, g.lat, g.lon));
     for (let k = 0; k < 4; k++) {
       const h = around(R)[0]; if (!h) { if (names.size) R.zbeAvoid = { names: [...names], extra: Math.max(0, R.dur - first.dur) }; return R; }
-      names.add(h.z.n); const hit = h.exactPoint || h.point || h.p; if (Array.isArray(hit) && hit.every(Number.isFinite) && skip.length < 40) skip.push({lat: hit[0], lon: hit[1]});
+      names.add(h.z.n);
+      if(h.variableClosure&&h.userReportedClosed)for(const l of h.z.roadCenterlines||[]){const a=l[0],b=l[l.length-1];if(a&&b&&skip.length<40){const n=Math.max(1,Math.ceil(distM(...a,...b)/55));for(let i=0;i<n&&skip.length<40;i++){const u=(i+.5)/n;skip.push({lat:a[0]+u*(b[0]-a[0]),lon:a[1]+u*(b[1]-a[1])});}}}
+      const hit = h.exactPoint || h.point || h.p; if (Array.isArray(hit) && hit.every(Number.isFinite) && skip.length < 40) skip.push({lat: hit[0], lon: hit[1]});
       for (let i = 0, last = -1e9, n = 0; i < R.pts.length && n < 8 && skip.length < 40; i++) {
         const p = R.pts[i], d = R.cum[i]; if (d < h.at - 30 || d - last < 700) continue;
         const st = R.steps.filter(x => x.at <= d).pop();
@@ -442,7 +444,7 @@
       if (hz) { const f = (N.to.stop && N.to.stop.final) || N.to, b = await bestStop(g, f, hz.z, hz.t); if (b) { N.to = stopDest(b.p, f, hz.z); R = b.R; lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll }); N.note = { t: NOW(), txt: `ZBE de ${zName(hz.z.n)}: aparcas fuera` }; } }
       if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
       if (parkScheduleBlocked(N.to,R)) { haltGuidance('Aparcamiento cerrado a la llegada. Busca otro.');return; }
-      if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo la ZBE de ' + R.zbeAvoid.names.join(' y ') };
+      if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: R.zbeAvoid.names.some(n=>n.startsWith('San Segundo ·'))?'Evito San Segundo: cierre comunicado':'Rodeo la ZBE de ' + R.zbeAvoid.names.join(' y ') };
       if (R.cutAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo un corte' + (R.cutAvoid.hits[0] && R.cutAvoid.hits[0].where ? ': ' + R.cutAvoid.hits[0].where : '') };
       N.offer = null; N.tchk = NOW() - 45000;
       N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; try { window.VoyagerTurn.corridor(R.pts); } catch {}
@@ -456,6 +458,17 @@
   const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, ...(N.dv ? { dv: N.dv } : {}) });
   async function rutaVuelta(g, z, visto, c) {
     const V = await VT().vuelta(g, z, visto, false); let P = V.P; if (!P.length) return null;
+    if(z.interior) {
+      // Mantener los pasos interiores en su orden. No girar ni eliminar puntos para inventar atajos.
+      try {
+        const EV=evita(g,c||z);
+        if(P.some(p=>EV.some(x=>distM(p.lat,p.lon,x.lat,x.lon)<30)))return null;
+        const R=await routeFrom(g,P[P.length-1],false,EV,P.slice(0,-1).map(p=>({lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),type:'through'})));
+        if(!driveAllowed(R)||noPasa(R)||TR()?.forRoute(R).some(h=>h.cut)||!VT().interiorRutaValida(R,P))return null;
+        if(window.VoyagerParkingEditor?.bloqueadoEn({lat:z.lote.lat,lon:z.lote.lon,name:z.lote.n},NOW()+tDur(R)*1000,60))return null;
+        R.T=[]; R.P=P; R.busca=[];R.interior=z.interior;return R;
+      }catch{return null;}
+    }
     const EV = evita(g, c || z); P = P.filter(p => !EV.some(x => distM(p.lat, p.lon, x.lat, x.lon) < 30)); if (!P.length) return null;
     const skip = []; let forz = null;   // forz: la calle que obligaba a pasar por donde no se puede
     for (let k = 0; k < 8; k++) {
@@ -483,7 +496,7 @@
   }
   // Te has salido en mitad de una vuelta: se sigue con las calles que quedaban, en una sola petición (medio segundo en vez de varios)
   async function sigueVuelta(g) {
-    const B = N.to.vueltas, R0 = N.R, de = N.to; if (!R0 || !R0.P || !B.Z[B.i] || N.busy) return false;
+    const B = N.to.vueltas, R0 = N.R, de = N.to; if (!R0 || !R0.P || !B.Z[B.i] || N.busy || B.Z[B.i].interior) return false;
     const al = N.along || 0, EV = evita(g, B.c); let P = R0.P.filter(p => ((locate(R0, p, null) || {}).along ?? 0) > al + 20 && !EV.some(x => distM(p.lat, p.lon, x.lat, x.lon) < 30));
     if (!P.length) return false; N.busy = true; N.lastTry = NOW(); paint(); let bien = false;
     try {
@@ -500,7 +513,7 @@
   }
   // La vuelta siguiente se calcula antes de acabar esta, para enlazar sin esperar
   function preparaSig() {
-    const B = N.to.vueltas, R = N.R, z = B.Z[B.i]; if ((N.sig && N.sig.R0 === R) || !z || !R.busca) return;
+    const B = N.to.vueltas, R = N.R, z = B.Z[B.i]; if ((N.sig && N.sig.R0 === R) || !z || !R.busca || z.interior) return;
     const p = R.pts, n = p.length, visto = { ...B.visto }; VT().vistos(R.busca, visto);
     const fin = { lat: p[n - 1][0], lon: p[n - 1][1], heading: bearing(...p[Math.max(0, n - 2)], ...p[n - 1]), speed: 20 };
     N.sig = { R0: R, i: B.i, p: rutaVuelta(fin, z, visto, B.c).catch(() => null) };
@@ -522,7 +535,7 @@
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
   // v98 (Jesús 23/12: «mucho texto para leerlo mientras conduces»): lo que sale conduciendo, en cuatro o cinco palabras
-  const zonaTxt = z => z.esc ? 'Al pie de las escaleras' : z.solo === 'pago' ? 'Calles de pago' : z.nose ? 'Calles de alrededor' : z.solo ? (z.libre ? 'Calles gratis ahora' : 'Calles gratis') : z.n[0].toUpperCase() + z.n.slice(1);
+  const zonaTxt = z => z.interior?'Parking interior del hospital':z.esc ? 'Al pie de las escaleras' : z.solo === 'pago' ? 'Calles de pago' : z.nose ? 'Calles de alrededor' : z.solo ? (z.libre ? 'Calles gratis ahora' : 'Calles gratis') : z.n[0].toUpperCase() + z.n.slice(1);
   async function otraVuelta(g, cambia, mismo) {
     const B = N.to && N.to.vueltas; if (!B || N.busy) return;
     N.busy = true; N.lastTry = NOW(); paint(); const de = N.to;
@@ -554,6 +567,7 @@
     if (!B.tz && distM(g.lat, g.lon, z.lat, z.lon) < z.r) { B.tz = NOW(); guarda(); }
     if (B.tz && NOW() - B.tz > VT().LIMITE && NOW() - N.lastTry > 8000) { otraVuelta(g, true); return; }
     const left = N.R && N.along != null ? N.R.total - N.along : 1e9;
+    if(z.interior){if(left<18&&NOW()-N.lastTry>5000)otraVuelta(g,true);return;}
     if (left < 350 && !N.off && NOW() - N.lastTry > 3000) preparaSig();
     if (left < (N.sig && N.sig.R0 === N.R ? 18 : 45) && NOW() - N.lastTry > 5000) otraVuelta(g);
   }
@@ -788,6 +802,7 @@
     // v1.3: la calle para grabar, solo si no hay nada más importante que decir (una ZBE, un corte, otro camino)
     if (R && DV() && !N.arrivedT && !/navzbew|navswap|navtraf l[23]/.test(av)) av = DV().tira() || av;
     html += av || nota;
+    if(R&&!N.arrivedT)html+=sanButton(R,false,along,1200,N.zh);
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
     // el aviso rojo de la ITV va pegado arriba: el cartel se pone justo debajo para que no lo tape
@@ -874,7 +889,13 @@
   }
   $('#navEnd').addEventListener('click', stop);
   // al tocar (no al soltar): el cartel se repinta cada poco y se comería el toque
-  ban.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.navswap')) takeOffer(); });
+  ban.addEventListener('pointerdown', e => {
+    if(e.target.closest?.('.navswap')){takeOffer();return;}
+    const b=e.target.closest?.('[data-san]');if(!b||!N.to)return;
+    if(reportSanClosed(b.dataset.san==='closed')){
+      haltGuidance('San Segundo cerrada: buscando otra ruta…'); N._zr=null;N.lastTry=0;paint();reroute(false);
+    }
+  });
   $('#navMapBtn').addEventListener('click', () => { mapOn = !mapOn; lsSet('voyager.navMap', mapOn); paint(); if (map) setTimeout(() => map.invalidateSize(), 50); });
 
   // ---------------------------------------------------------------- Elegir destino
@@ -1000,9 +1021,21 @@
     const link = typeof url === 'string' && /^https:\/\//i.test(url) ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener">Fuente oficial</a>' : '';
     return '<small>' + esc([text,z.verifiedAt].filter(Boolean).join(' · ') || 'Fuente/fecha por zona no disponible') + link + '</small>';
   }
+  function sanButton(R,always=false,along=0,limit=Infinity,hits){
+    if(!ZB()?.setSanSegundoClosed)return '';
+    if(ZB().sanSegundoClosed())return always?'<div class="navsanwarn"><small>San Segundo marcada como cerrada hoy</small><button type="button" class="navsanbtn" data-san="open">Calle San Segundo abierta</button></div>':'';
+    const hit=R&&(hits||restrictionHits(R)||[]).find(h=>h.variableClosure&&(h.until??h.at)>=along-15&&h.at-along<limit);
+    if(!hit&&!always)return '';
+    return '<div class="navsanwarn">'+(hit?.precautionWindow?'<small>Posible cierre por afluencia · mira las vallas</small>':always?'<small>San Segundo · cierres variables durante el día</small>':'<small>Comprueba las vallas de San Segundo</small>')+'<button type="button" class="navsanbtn" data-san="closed">Calle San Segundo cerrada</button></div>';
+  }
+  function reportSanClosed(closed){
+    if(!ZB()?.setSanSegundoClosed)return false;
+    ZB().setSanSegundoClosed(closed);
+    return true;
+  }
   function zbeLine(h) {
     const z = h.z, ap = z.aprox ? ' <small>(zona aproximada)</small>' : '';
-    const what = h.bites ? '<b>ruta bloqueada</b>' : h.notEnforced ? 'restricción en fase sin sanción; confirma señalización' : h.st === 'pronto' ? 'vigencia futura; comprobar' : 'sin bloqueo cartografiado a esa hora';
+    const what = h.variableClosure ? (h.userReportedClosed?'<b>cierre señalado por ti; ruta bloqueada</b>':h.precautionWindow?'posible cierre por afluencia; comprueba las vallas':'horario variable; comprueba señalización') : h.bites ? '<b>ruta bloqueada</b>' : h.notEnforced ? 'restricción en fase sin sanción; confirma señalización' : h.st === 'pronto' ? 'vigencia futura; comprobar' : 'sin bloqueo cartografiado a esa hora';
     return `<div class="navzl ${h.st}${h.bites ? ' bites' : ''}">${zbeIco(h)} Restricción de <b>${esc(z.n)}</b>${h.t ? ` hacia las ${hhmm(h.t)}` : ''}: ${what}.${ap} <small>${esc(z.nota)}</small>${sourceHtml(z)}</div>`;
   }
   function zbeHtml(R) {
@@ -1048,12 +1081,13 @@
   }
   function zbeListSheet() {
     const data=window.VOY_RESTRICCIONES || {}, total=(data.municipalities || []).length;
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>ZBE y accesos condicionados</h3>
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>ZBE y accesos condicionados</h3>${sanButton(null,true)}
       <p class="hint">Tu Voyager no tiene pegatina de la DGT. Inventario: ${total.toLocaleString('es-ES')} municipios. Cobertura parcial; nunca garantiza el acceso libre.</p>
       <div class="navq"><input type="search" class="navmuniq" aria-label="Municipio o código" placeholder="Municipio o código (Ávila, Porto...)"></div>
       <div class="navmuniresult"><p class="hint">Busca un municipio de España o Portugal para ver la cobertura y las fuentes de sus registros.</p></div>
       ${coverageHtml(null,null)}${restrictionsCredit}</div>`;
     sheet.hidden=false; sheet.querySelector('.dsheet-x').onclick=()=>{sheet.hidden=true;};
+    const sb=sheet.querySelector('[data-san]');if(sb)sb.onclick=()=>{reportSanClosed(sb.dataset.san==='closed');zbeListSheet();if(N.to){haltGuidance('Actualizado estado de San Segundo.');N.lastTry=0;reroute(false);}};
     const input=sheet.querySelector('.navmuniq'), result=sheet.querySelector('.navmuniresult');
     input.oninput=()=>{
       const q=input.value.trim();
@@ -1209,7 +1243,7 @@
       if (!R || !restrictionHits(R)) return '<div class="navfine eh">Ruta sin validar. No se inicia la guía.</div>';
       const F = Q => zbites(Q);
       const a = F(R), two = T && T.hasToll && altOk(), b = two ? F(X.alt) : a;
-      if (!a.length && !b.length) return '<div class="navfine ok">Sin cruce de restricciones cartografiadas</div>';
+      if (!a.length && !b.length) return (restrictionHits(R)||[]).some(h=>h.variableClosure&&h.precautionWindow)?'<div class="navfine ok">Ruta disponible · cierre de San Segundo no confirmado</div>':'<div class="navfine ok">Sin cruce de restricciones cartografiadas</div>';
       const all = a.length ? a : b, name = [...new Set(all.map(h => h.z.n))].slice(0, 2).join(' y '), sure = all.some(h => h.st === 'multa');
       const only = two && !a.length ? ' si vas sin peaje' : two && !b.length ? ' si vas con peaje' : '';
       const inside = all.some(h => h.at > (a.length ? R : X.alt).total - 60);
@@ -1245,8 +1279,8 @@
           + (altOk() ? opt('navnotoll', X.T2 && X.T2.eur ? 'Menos peaje' : 'Sin peaje', f2, X.T2 ? X.T2.eur : 0, hmS(tDur(X.alt))) : `<div class="navopt off"><small>Sin peaje</small><span>${X.alt === null ? 'Mirando…' : 'No hay otra ruta'}</span></div>`) + '</div>'
         : `<div class="navone"><b>${eur0(f1)}<small> de diésel</small></b><span>${min != null ? hmS(min * 60) : '—'}</span></div>`;
       const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ Acceso restringido: ${esc(zName(S.zone))}</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
-      const av = R && R.zbeAvoid && driveAllowed(R) ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
-      box.innerHTML = stopTop + (to.propioParking ? `<div class="navfine ok">🅿 ${esc(to.propioParking.n)}<small>${to.propioParking.punto ? 'Destino: parking del establecimiento' : 'Sigue las señales del parking al llegar; no buscaré en calles'}${to.propioParking.plazas ? ' · ' + to.propioParking.plazas + '+ plazas publicadas' : ''}. Disponibilidad sin comprobar.</small></div>` : '') + (R ? '' : '<p class="bad">Sin ruta validada: vuelve a calcular antes de salir.</p>') + main + (av || fineHtml()) + coverageHtml(to,R) + trafTop()
+      const av = R && R.zbeAvoid && driveAllowed(R) ? `<div class="navfine ok">✓ ${R.zbeAvoid.names.some(n=>n.startsWith('San Segundo ·'))?'Ruta cambiada: evita San Segundo (cierre comunicado)':'Ruta cambiada: rodea la ZBE de '+esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
+      box.innerHTML = stopTop + (to.propioParking ? `<div class="navfine ok">🅿 ${esc(to.propioParking.n)}<small>${to.propioParking.punto ? 'Destino: parking del establecimiento' : 'Sigue las señales del parking al llegar; no buscaré en calles'}${to.propioParking.plazas ? ' · ' + to.propioParking.plazas + '+ plazas publicadas' : ''}. Disponibilidad sin comprobar.</small></div>` : '') + (R ? '' : '<p class="bad">Sin ruta validada: vuelve a calcular antes de salir.</p>') + main + (av || fineHtml()) + sanButton(R,!!ZB()?.sanSegundoClosed?.()) + coverageHtml(to,R) + trafTop()
         + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button></div>' : '')
         + (toll ? '' : `<button class="primary navgo navbig"${driveAllowed(R) ? '' : ' disabled'}>Vamos</button>`)
@@ -1270,6 +1304,7 @@
           } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
         });
       }
+      const sb=box.querySelector('[data-san]');if(sb)sb.onclick=()=>{if(reportSanClosed(sb.dataset.san==='closed'))preview(to.destinoOriginal||to.stop?.final||to);};
       const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
       box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } if(parkScheduleBlocked(to,R)){preview(to,{pre:R});return;} sheet.hidden = true; start(to, R, P, false); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => { if (driveAllowed(X.better.R)) preview(to, { pre: X.better.R }); else draw(); };
@@ -1549,7 +1584,7 @@
   setInterval(() => { if (N.to && N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); recheckRoute(gpsNow()); } if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { municipalitySearch, municipalityZones, zbeListSheet, driveAllowed, driveReason, recheckRoute, restrictionHits, rutaPropiaValida, destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { sanButton,reportSanClosed,municipalitySearch, municipalityZones, zbeListSheet, driveAllowed, driveReason, recheckRoute, restrictionHits, rutaPropiaValida, destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
 
 

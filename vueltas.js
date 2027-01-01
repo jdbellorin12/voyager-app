@@ -20,6 +20,57 @@
   const LIMITE = 8 * MIN, OLVIDO = 7 * MIN, RADIO = 280, LEJOS = 900, OTRAS = 1;
   const dist = (a, b, c, d) => Math.hypot((a - c) * 110540, (b - d) * 111320 * Math.cos(a * Math.PI / 180));
   const id = x => x.lat.toFixed(5) + ',' + x.lon.toFixed(5);
+  // Hospital Provincial: primero los viales de parking interiores, no una vuelta por las calles de fuera.
+  // © OpenStreetMap contributors (ODbL): vías 51736263, 51736265 y 51736264; ruta Valhalla 251m comprobada 01/01/2027.
+  // No usar parcela trasera ni el paso bajo edificio (gálibo sin confirmar), ni otros accesos de servicio.
+  const HOSPITAL_P = [[40.6510659,-4.6919965],[40.650957,-4.6920729],[40.6508063,-4.6924418],[40.650714,-4.6925086],[40.6505522,-4.6920694],[40.6503203,-4.6914633],[40.6497299,-4.6918213],[40.6495846,-4.6919094]];
+  const HOSPITAL_LINE = [[40.651066,-4.691997],[40.651038,-4.692016],[40.651009,-4.692035],[40.650957,-4.692073],[40.650887,-4.692204],[40.650853,-4.692347],[40.650835,-4.692402],[40.650806,-4.692442],[40.650714,-4.692509],[40.650552,-4.692069],[40.650320,-4.691463],[40.649730,-4.691821],[40.649585,-4.691909]];
+  const HOSPITAL_AREA=[[40.6487791,-4.6943949],[40.6495066,-4.6942893],[40.6513735,-4.6930336],[40.6509246,-4.6918662],[40.6506589,-4.6911752],[40.6505418,-4.6908707],[40.6485511,-4.6913912],[40.6483996,-4.6914347],[40.6486639,-4.6916654],[40.6487846,-4.6920603],[40.6487791,-4.6943949]];
+  function hospitalDentro(p){
+    let inside=false;
+    for(let i=1;i<HOSPITAL_AREA.length;i++){const a=HOSPITAL_AREA[i-1],b=HOSPITAL_AREA[i];if((a[0]>p[0])!==(b[0]>p[0])&&p[1]<(b[1]-a[1])*(p[0]-a[0])/(b[0]-a[0])+a[1])inside=!inside;}
+    return inside;
+  }
+
+  const lineDist=(p,line=HOSPITAL_LINE)=>{
+    const ax=p[0], ay=p[1], k=111320*Math.cos(ax*Math.PI/180);let best=Infinity;
+    for(let i=1;i<line.length;i++){
+      const a=[(line[i-1][0]-ax)*110540,(line[i-1][1]-ay)*k],b=[(line[i][0]-ax)*110540,(line[i][1]-ay)*k],dx=b[0]-a[0],dy=b[1]-a[1];
+      const u=Math.max(0,Math.min(1,-(a[0]*dx+a[1]*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(a[0]+u*dx,a[1]+u*dy));
+    }
+    return best;
+  };
+  function interiorZona(c,ops) {
+    const lot=ops.find(o=>o.p?.interior==='provincial'&&o.tipo==='gratis'&&!o.zbe&&lineDist([o.lat,o.lon])<30);
+    if(!lot||Math.min(dist(c.lat,c.lon,...HOSPITAL_P[0]),dist(c.lat,c.lon,lot.lat,lot.lon))>240)return null;
+    return {lat:lot.lat,lon:lot.lon,r:230,d:lot.d,interior:'provincial',n:'Parking interior Hospital Provincial',lote:{lat:lot.lat,lon:lot.lon,n:lot.n}};
+  }
+  function interiorPuntos(g,z,t) {
+    if(z.interior!=='provincial'||window.VoyagerParkingEditor?.bloqueadoEn({lat:z.lote.lat,lon:z.lote.lon,name:z.lote.n},t,60))return [];
+    const p=[g.lat,g.lon],a=HOSPITAL_P.map(q=>dist(...p,...q));let start=0;
+    // Si ya estás circulando por los viales interiores, no obligar a salir y volver a entrar.
+    // Se sigue desde el punto de paso más cercano; si ya terminaste, la fase exterior es el plan B.
+    if(lineDist(p)<18&&a[0]>25){const i=a.indexOf(Math.min(...a));start=Math.min(HOSPITAL_P.length-1,i+(a[i]<20?1:0));}
+    if(start===HOSPITAL_P.length-1&&a[start]<20)return [];
+    return HOSPITAL_P.slice(start).map(([lat,lon],i)=>({lat,lon,lote:i===HOSPITAL_P.length-start-1?1:0,interior:1}));
+  }
+  function interiorRutaValida(R,P) {
+    if(!R?.pts?.length||!P?.length)return false;
+    const samples=[];
+    for(let i=1;i<R.pts.length;i++){
+      const [a,b]=R.pts[i-1],[c,d]=R.pts[i],n=Math.max(1,Math.ceil(dist(a,b,c,d)/8));
+      for(let j=0;j<n;j++)samples.push([a+(c-a)*j/n,b+(d-b)*j/n]);
+    }
+    samples.push(R.pts[R.pts.length-1]);
+    let cursor=0,first=-1;
+    for(const p of P){
+      const i=samples.findIndex((q,k)=>k>=cursor&&dist(...q,p.lat,p.lon)<17);
+      if(i<0)return false;if(first<0)first=i;cursor=i;
+    }
+    // Desde la entrada (o desde nuestro punto interior actual) no se permite atajar por calles externas.
+    return samples.slice(0,first).every(q=>!hospitalDentro(q)||lineDist(q,HOSPITAL_AREA)<16||lineDist(q)<22)&&samples.slice(first).every(q=>lineDist(q)<22)&&dist(...samples[samples.length-1],P[P.length-1].lat,P[P.length-1].lon)<18;
+  }
+
   const cache = {}, muros = {};
 
   // ---------------------------------------------------------------- Las calles, en trozos de unos 90 m
@@ -139,8 +190,9 @@
   // Reglas de Jesús (23/12): primero la puerta del destino; luego vueltas por las calles gratis de alrededor; luego por las de pago;
   // luego otra zona a la que se pueda ir andando; luego un parking, y lo último, un descampado de tierra.
   async function plan(c, zbeOk, t = NOW()) {
-    const T = valora(await calles(c.lat, c.lon), c, t, zbeOk), A = AZ();
-    const ops = A ? A.opciones(c.lat, c.lon, t, 60, LEJOS + 300).filter(o => zbeOk || !o.zbe) : [], lotes = ops.filter(o => o.tipo === 'gratis' && !o.tierra);
+    const A = AZ();
+    const ops = A ? A.opciones(c.lat, c.lon, t, 60, LEJOS + 300).filter(o => zbeOk || !o.zbe) : [];
+    const interior=interiorZona(c,ops),lotes=ops.filter(o=>o.tipo==='gratis'&&!o.tierra&&!(interior&&o.p?.interior==='provincial'));const T=valora(await calles(c.lat,c.lon).catch(e=>{if(interior)return [];throw e;}),c,t,zbeOk);
     const M = barrio(c.lat, c.lon), h = altura(T, c), E = A ? A.escaleras(c.lat, c.lon, t) : [];
     const suma = (la, lo, r, f) => T.reduce((s, x) => s + (x.v && (!f || f(x)) && dist(la, lo, x.lat, x.lon) < r ? x.v : 0), 0);
     const con = z => { const l = lotes.filter(o => dist(z.lat, z.lon, o.lat, o.lon) < z.r).sort((a, b) => dist(z.lat, z.lon, a.lat, a.lon) - dist(z.lat, z.lon, b.lat, b.lon))[0]; if (l) z.lote = { lat: l.lat, lon: l.lon, n: l.n }; return z; };
@@ -167,6 +219,7 @@
       const x = T.filter(q => q.v && q.n).sort((a, b) => dist(a.lat, a.lon, m.lat, m.lon) - dist(b.lat, b.lon, m.lat, m.lon))[0];
       m.n = m.lote && !/^Gratis/.test(m.lote.n) ? m.lote.n : x && dist(x.lat, x.lon, m.lat, m.lon) < 230 ? 'zona de ' + x.n : 'otra zona cercana'; Z.push(con(m));
     }
+    if(interior)Z.unshift(interior);
     if (!Z.length) return null;   // un sitio sin calles donde buscar (campo, polígono…): se llega y ya está
     const cerca = (f, k = o => o.d) => { const o = ops.filter(f).sort((a, b) => k(a) - k(b))[0];   // el parking: lo que se anda (por las escaleras si las hay) más 150 m por cada euro la hora, y con ventaja si está al pie de unas escaleras
       return o ? { lat: o.lat, lon: o.lon, name: o.n, d: o.d, h1: o.p.h1 ?? null } : null; };
@@ -178,6 +231,7 @@
   // ---------------------------------------------------------------- Una vuelta: por qué calles y en qué orden
   // visto: { trozo: hora } — por donde acabas de pasar no se repite hasta dentro de un rato
   async function vuelta(g, z, visto, zbeOk, n = 7, t = NOW()) {
+    if(z.interior)return {P:interiorPuntos(g,z,t),T:[]};
     const T = valora((await calles(z.lat, z.lon)).filter(x => dist(z.lat, z.lon, x.lat, x.lon) < z.r + 60), z, t, zbeOk).filter(x => x.v && (!z.arriba || (z.h != null && x.h != null ? x.h < z.h + 9 : dist(x.lat, x.lon, z.lat, z.lon) < dist(x.lat, x.lon, z.arriba.lat, z.arriba.lon))) && (!z.solo || (z.solo === 'pago') === !!x.paga));
     // donde sueles encontrar sitio se vuelve a mirar antes: en pocos minutos se ha ido alguien
     const lejos = x => anda(x, z, z.h, z.E), hecho = x => !!visto[id(x)] && t - visto[id(x)] < (x.k > 1.6 ? OLVIDO / 2 : OLVIDO);
@@ -209,5 +263,5 @@
   const vistos = (T, visto, t = NOW()) => { for (const x of T) visto[id(x)] = t; };
   function marca(g, T, visto, t = NOW()) { for (const x of T) if (dist(g.lat, g.lon, x.lat, x.lon) < 22) visto[id(x)] = t; }
 
-  window.VoyagerVueltas = { plan, vuelta, pasa, marca, vistos, calles, LIMITE, _t: { horas, pagaMapa, anda, altura, trozos, orden, valora, aprende, gana } };
+  window.VoyagerVueltas = { plan, vuelta, pasa, marca, vistos, calles, LIMITE, interiorRutaValida, _t: { horas, pagaMapa, anda, altura, trozos, orden, valora, aprende, gana } };
 })();

@@ -6,7 +6,7 @@
   const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
   const dist = (a,b) => Math.hypot((a[0]-b[0])*110540,(a[1]-b[1])*111320*Math.cos(a[0]*Math.PI/180));
   const validPoint = p => Array.isArray(p)&&p.length===2&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180;
-  const idBase=(k,p)=>'base:'+k+':'+p.p.map(x=>Number(x).toFixed(5)).join(',');
+  const idBase=(k,p)=>'base:'+k+':'+(p.legacyPoint||p.p).map(x=>Number(x).toFixed(5)).join(',');
   const edits=()=>((D()||{}).parkingEdits||{});
   const accesses={public:'Libre / público',customers:'Clientes o usuarios del destino',resident:'Residentes',private:'Privado',closed:'Inaccesible',unknown:'Sin confirmar'};
   const types={lot:'Aparcamiento',street:'Plazas en calle'};
