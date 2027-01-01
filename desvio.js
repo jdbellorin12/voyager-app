@@ -65,7 +65,7 @@
   }
   function vale(R, g) {   // sin ZBE que multe, cortes ni calles prohibidas
     const Z = window.VoyagerZBE, T = window.VoyagerTrafico;
-    if (!N.zbeOk && NAV.zbites(R).some(h => !Z.inside(h.z, g.lat, g.lon))) return false;
+    if (!NAV.driveAllowed(R)) return false;
     return !((T && T.forRoute(R).some(h => h.cut)) || NAV.noPasa(R));
   }
   // La misma ruta, solo hasta el metro `al`
@@ -162,6 +162,7 @@
   // ¿Se enseña ahora? Una vez a la vista se queda hasta que contestas, pasan 40 s o dejas atrás el cruce
   function oferta() {
     const o = E.of; if (!o) return null;
+    if (!NAV.driveAllowed(o.R)) { E.of = null; return null; }
     if (o.viaje !== viaje() || o.to !== N.to || N.dv || N.arrivedT || (o.to && (N.off || N.along == null || N.along > o.sep - 60)) || NOW() > o.hasta) { E.of = null; pinta(); return null; }
     if (!o.t) {
       const g = A().gps(); if (ocupado() || dash.hidden) return null;
@@ -197,20 +198,21 @@
   const marca = (tr, S) => tr.map((t, i) => ({ ...t, ...S[i], m: 0 }))   // m: metros recorridos de verdad dentro de la calle;
   const mapa = R => { try { window.VoyagerTurn.corridor(R.pts); } catch {} };
   async function acepta() {
-    const o = E.of; E.of = null; if (!o || o.to !== N.to || N.busy) return;
+    const o = E.of; E.of = null; if (!o || o.to !== N.to || N.busy) return; if (!NAV.driveAllowed(o.R)) { E.fin = { t: NOW(), txt:'Desvío bloqueado por restricciones' }; pinta(); return; }
     if (o.pk) return entra(o);
     if (o.to) {
-      const R0 = N.R; if (!R0) return; o.R.tf = R0.tf; o.R.ttT = R0.ttT;
+      const R0 = N.R; if (!R0) return; o.R.tf = R0.tf; o.R.ttT = R0.ttT; if (!NAV.driveAllowed(o.R)) { pinta(); return; }
       N.dv = { tr: marca(o.tr, o.S), extra: o.extra }; N.R = o.R; N.along = null; N.off = 0; N.offer = null; mapa(o.R); NAV.guarda();
     } else {
       const g = A().gps(); let { R, S, extra } = o; if (!g) return;
       const L = NAV.locate(R, g, null);
       if (!L || L.d > 25) {   // has seguido por otro lado mientras contestabas
         const q = await ruta(g, o.tr, { lat: g.lat, lon: g.lon }).catch(() => null); if (N.to) return;
-        if (!q || q.no || q.R.dur > MAX_S) { E.fin = { t: NOW(), txt: q && !q.no ? `Ya son más de ${MAX_S / 60} min` : 'Ahora no puedo llevarte' }; pinta(); return; }
+        if (!q || q.no || !NAV.driveAllowed(q.R) || q.R.dur > MAX_S) { E.fin = { t: NOW(), txt: q && !q.no ? `Ya son más de ${MAX_S / 60} min` : 'Ahora no puedo llevarte' }; pinta(); return; }
         ({ R, S } = q); extra = R.dur;
       }
       const C = corta(R, S[S.length - 1].b + 5), f = C.pts[C.pts.length - 1];
+      if (!NAV.driveAllowed(C)) { pinta(); return; }
       await NAV.start({ name: titulo(o.tr), lat: f[0], lon: f[1], saved: true, sitio: 1, grabar: 1 }, C, { last: null, list: [] });
       N.dv = { tr: marca(o.tr, S), extra }; NAV.guarda(); mapa(C);
     }
@@ -221,13 +223,13 @@
     const [lat, lon] = o.pk.p[0], g = A().gps(), L = g && NAV.locate(o.R, g, null), luego = o.to ? { ...o.to } : null;
     if (o.pk.pie) { NAV.stat('desvio'); await window.VoyagerPie.ir(o.pk.pie, luego, L && L.d <= 25 ? o.R : null, o.pk.p[0]); pinta(); return; }
     const to = { name: o.pk.nombre, lat, lon, saved: true, sitio: 1, grabar: 1, pk: { c: o.pk.c, r: o.pk.r, t: NOW(), de: 0, luego }, pista: (o.pk.pista ? o.pk.pista + '. ' : '') + 'Todas las plantas y pasillos, despacio y con luces' };
-    NAV.stat('desvio'); await NAV.start(to, L && L.d <= 25 ? o.R : null, { last: null, list: [] }, N.noToll, N.zbeOk); pinta();
+    NAV.stat('desvio'); await NAV.start(to, L && L.d <= 25 ? o.R : null, { last: null, list: [] }, N.noToll, false); pinta();
   }
   // Fin del parking: a donde ibas o, si no ibas a ningún sitio, se quita la guía
   function sale(txt) {
     const luego = N.to.pk.luego;
     if (!luego) { E.fin = { t: NOW(), txt }; NAV.stop(); pinta(); return; }
-    NAV.start(luego, null, null, N.noToll, N.zbeOk).catch(() => {}); N.note = { t: NOW(), txt, ok: true }; NAV.paint();
+    NAV.start(luego, null, null, N.noToll, false).catch(() => {}); N.note = { t: NOW(), txt, ok: true }; NAV.paint();
   }
   // Lo llama nav.js en cada posición, antes de nada. true: estás dentro, no hay que guiar
   function parking(g) {
@@ -259,7 +261,7 @@
     if (q && q.no) q = null;
     const mas = q && R0 ? Math.max(0, q.R.dur - NAV.remainSec(R0, N.along || 0)) * tf() : 0;
     if (!q || D.extra + mas > MAX_S) { deja(q ? `Dejo la calle: más de ${MAX_S / 60} min` : 'Dejo la calle'); return; }
-    if (R0) q.R.tf = R0.tf;
+    if (R0) q.R.tf = R0.tf; if (!NAV.driveAllowed(q.R)) { N.R = null; N.along = null; N.arrivedT = 0; N.err = NAV.driveReason(q.R); N.msg = ''; N.dv = null; NAV.guarda(); NAV.paint(); return; }
     N.dv = { tr: marca(faltan, q.S), extra: D.extra + mas }; N.R = q.R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; NAV.stat('recalc'); mapa(q.R); NAV.guarda(); NAV.paint();
   }
   // Lo llama nav.js en cada posición, ya situado en la ruta

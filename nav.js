@@ -253,14 +253,45 @@
   // v83 (Jesús, 22/12): la ruta nunca cruza una ZBE que multe si se puede rodear. Se pide la ruta normal; si pisa una zona
   // que a esa hora multa, se vuelve a pedir prohibiendo las calles por las que la pisaba (hasta 4 veces). La zona en la que
   // ya estás, o la del propio destino, no se puede rodear: de esa se encarga bestStop().
-  const zbites = (R, from = 0) => R && ZB() ? ZB().forRoute(R, NOW()).filter(h => h.bites && h.at >= from) : [];
+  function routeGeometry(R) {
+    return !!(R && Array.isArray(R.pts) && R.pts.length >= 2 && Array.isArray(R.cum) &&
+      R.cum.length === R.pts.length && Number.isFinite(R.total) && R.total > 0 &&
+      Number.isFinite(R.dur) && R.dur > 0 && Array.isArray(R.steps) && R.pts.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) &&
+      R.cum[0] === 0 && Math.abs(R.cum[R.cum.length-1] - R.total) <= 1 && R.cum.every((n,i) => Number.isFinite(n) && (!i || n >= R.cum[i-1])));
+  }
+  function restrictionHits(R, t = NOW()) {
+    if (!routeGeometry(R) || !ZB() || typeof ZB().forRoute !== 'function') return null;
+    try { const h = ZB().forRoute(R, t); return Array.isArray(h) ? h : null; } catch { return null; }
+  }
+  const zbites = (R, from = 0) => (restrictionHits(R) || []).filter(h => h.bites && (h.until ?? h.at) >= from);
+  function driveReason(R) {
+    const h = restrictionHits(R);
+    if (!R || !Array.isArray(R.steps) || !R.steps.length) return 'Ruta sin instrucciones validadas. No se inicia la guía.';
+    if (!h) return 'Ruta sin comprobar. No se inicia la guía.';
+    const bad = h.find(x => x.bites);
+    return bad ? 'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera y continúa a pie.' : '';
+  }
+  const driveAllowed = R => !driveReason(R);
+  function haltGuidance(reason) {
+    N.R = null; N.along = null; N.arrivedT = 0; N.offer = null; N.pre = null; N.sig = null;
+    N.err = reason || 'Ruta sin comprobar. Busca aparcamiento fuera o continúa a pie.';
+    N.msg = ''; N.note = null; try { const turn = window.VoyagerTurn; if (turn && typeof turn.corridor === 'function') turn.corridor([]); } catch {}
+  }
+  function recheckRoute(g) {
+    if (!N.R || N.arrivedT) return true;
+    const R = N.R, along = N.along || 0, t = NOW() - along * R.dur / R.total * 1150 * (R.tf || 1);
+    const hits = restrictionHits(R, t), bad = hits && hits.find(h => h.bites && (h.until ?? h.at) >= along);
+    if (hits && !bad) return true;
+    haltGuidance(bad ? 'Ruta bloqueada: ' + bad.z.n + '. Busca aparcamiento fuera o continúa a pie.' : 'No puedo validar la ruta. Guía detenida.');
+    N.lastTry = 0; paint(); return false;
+  }
   async function zbeRoute(g, to, noToll, skip0 = []) {
     const first = await routeFrom(g, to, noToll, skip0); if (!ZB()) return first;
     const skip = [...skip0], names = new Set(); let R = first;
     const around = Q => zbites(Q).filter(h => !ZB().inside(h.z, to.lat, to.lon) && !ZB().inside(h.z, g.lat, g.lon));
     for (let k = 0; k < 4; k++) {
       const h = around(R)[0]; if (!h) { if (names.size) R.zbeAvoid = { names: [...names], extra: Math.max(0, R.dur - first.dur) }; return R; }
-      names.add(h.z.n);
+      names.add(h.z.n); const hit = h.exactPoint || h.point || h.p; if (Array.isArray(hit) && hit.every(Number.isFinite) && skip.length < 40) skip.push({lat: hit[0], lon: hit[1]});
       for (let i = 0, last = -1e9, n = 0; i < R.pts.length && n < 8 && skip.length < 40; i++) {
         const p = R.pts[i], d = R.cum[i]; if (d < h.at - 30 || d - last < 700) continue;
         const st = R.steps.filter(x => x.at <= d).pop();
@@ -286,6 +317,8 @@
       try { const Q = await zbeRoute(g, to, noToll, skip.slice(-45)); if (Q.src !== 'valhalla') break; R = Q; } catch { break; }
     }
     if (R === first) return first;
+    if (!driveAllowed(first) && driveAllowed(R)) return R;
+    if (driveAllowed(first) && !driveAllowed(R)) return first;
     const left = cuts(R).length, extra = R.dur - first.dur;
     if (left >= n0 || (extra > 2700 && R.dur > first.dur * 2)) return first;
     R.cutAvoid = { hits: [...seen.values()].filter(h => !cuts(R).some(q => q.id === h.id)), extra: Math.max(0, extra) };
@@ -304,7 +337,7 @@
     let near = 0; const T = Array.from({ length: 60 }, (_, k) => P[Math.round(k * (P.length - 1) / 59)]);
     for (const p of T) { const L = locate(Q, { lat: p[0], lon: p[1] }, null); if (L && L.d < 60) near++; }
     if (near < 56 || Math.abs(Q.total - tot) > Math.max(400, tot * .06)) throw new Error('otro camino');
-    if (zbites(Q).length || (TR() && TR().forRoute(Q).some(h => h.cut))) throw new Error('cortada o ZBE');
+    if (!driveAllowed(Q) || (TR() && TR().forRoute(Q).some(h => h.cut))) throw new Error('cortada o ZBE');
     return Q;
   }
   // Mira el tráfico de una ruta en TomTom y lo deja apuntado en ella: tf (cuánto más tarda), jams y, si la hay, mejor
@@ -312,8 +345,10 @@
   async function live(R, from, g, to, noToll) {
     const j = await TR().tomtom(R, from, noToll); if (!j) return null;
     R.ttT = NOW(); R.jams = j.jams; R.delay = j.delay; R.tf = clampTf(j.sec / Math.max(1, remainSec(R, from) * 1.15));
+    if (N.R === R && !recheckRoute(g)) return null;
     if (!j.alt) return null;
     const Q = await followAlt(g, to, j.alt, noToll); Q.ttT = NOW(); Q.jams = []; Q.tf = clampTf(j.alt.sec / Math.max(1, Q.dur * 1.15));
+    if (!driveAllowed(Q)) return null;
     // si el otro camino tiene un peaje que el tuyo no tiene, no se propone como «mejor»
     const PJ = window.VoyagerPeajes; if (PJ) { const a = PJ.forRoute(R, NOW()), b = PJ.forRoute(Q, NOW()); if (b && b.hasToll && (b.missing || b.eur > ((a && a.eur) || 0) + .01)) return null; }
     return { R: Q, save: j.sec - j.alt.sec };
@@ -340,10 +375,10 @@
   // Una calle de pago cuenta como gratis si no se paga en las 4 horas siguientes a llegar (noche, domingo, festivo…)
   const calleGratis = (z, k, t) => window.VoyagerAparcar && window.VoyagerAparcar.minPago(z, k, t, 240) === 0;
   function stopsFor(to, z, t) {
-    const L = ((window.VOY_ZBE_P || {})[z.n] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] ? p[2] : (p[4] ? (p[3] === 3 ? 'Calle junto a ' : 'Aparcamiento junto a ') + p[4].replace(/^\S+ /, '') : p[3] === 3 ? 'Calle de pago' : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], nota: p[7] || '', x: p[8] || {}, d: distM(p[0], p[1], to.lat, to.lon) }));
+    const L = ((window.VOY_ZBE_P || {})[z.n] || (window.VOY_ZBE_P || {})[z.legacyName] || (window.VOY_ZBE_P || {})[z.municipality] || []).map(p => ({ lat: p[0], lon: p[1], name: p[2] ? p[2] : (p[4] ? (p[3] === 3 ? 'Calle junto a ' : 'Aparcamiento junto a ') + p[4].replace(/^\S+ /, '') : p[3] === 3 ? 'Calle de pago' : 'Aparcamiento'), anon: !p[2], fee: p[3], tr: p[4] || '', trm: p[5] || 0, pr: p[6], nota: p[7] || '', x: p[8] || {}, d: distM(p[0], p[1], to.lat, to.lon) }));
     // y las calles de pago que la app conoce con su precio (aparcar.js), si se llega andando
     const AZ = window.VoyagerAparcar;
-    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: calleGratis(o.z, o.k, t) ? { g: 1 } : o.z.max ? { max: o.z.max } : {}, d: o.d });
+    if (AZ) for (const o of AZ.opciones(to.lat, to.lon, t, 60, 1500)) if (o.tipo === 'gratis' || o.tipo === 'parking') { if (o.p && (o.p.access === 'private' || o.p.access === 'customers' || o.p.restricted)) continue; L.push({lat:o.lat,lon:o.lon,name:o.n,fee:o.tipo === 'gratis' ? 2 : 1,tr:'',trm:0,pr:0,nota:o.eur == null ? 'Disponibilidad y tarifa sin comprobar' : 'Disponibilidad sin comprobar',x:{},d:o.d}); } else if (o.tipo === 'zona') L.push({ lat: o.lat, lon: o.lon, name: `${o.n}: ${o.calle || 'calle'}`, fee: 3, tr: '', trm: 0, pr: 0, nota: o.eur ? fmtE(o.eur) + ' la primera hora' : 'A esa hora no se paga', x: calleGratis(o.z, o.k, t) ? { g: 1 } : o.z.max ? { max: o.z.max } : {}, d: o.d });
     if (AZ) for (const p of L) if (p.fee === 3 && !p.x.g && !p.nota && calleGratis(AZ.SUELE, 'es', t)) p.x = { ...p.x, g: 2, max: 0 };   // del mapa, sin horario
     return L.filter(p => !ZB().at(p.lat, p.lon, t).some(h => h.bites)).map(p => Object.assign(p, { cat: cat(p) }));
   }
@@ -359,7 +394,7 @@
       const out = [], ok = [];
       for (const p of G) {   // si a uno solo se llega cruzando la zona, a sus vecinos también: se salta a otro lado
         if (out.length >= 3 || n >= 6) break; if (out.some(q => distM(p.lat, p.lon, q.lat, q.lon) < 1200)) continue;
-        n++; try { const R = await safeRoute(g, p); if (!zbites(R).length) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
+        n++; try { const R = await safeRoute(g, p); if (driveAllowed(R)) { ok.push({ p, R, s: R.dur * 1.15 + p.e - distM(g.lat, g.lon, p.lat, p.lon) * 1.25 / 20 }); if (p.d <= 1500 || ok.length >= 2) break; } } catch {}
         out.push(p);
       }
       best = ok.sort((a, b) => a.s - b.s)[0]; if (best) break;
@@ -375,16 +410,18 @@
   // ============================================================ 5. Estado del viaje guiado
   const KEY = 'voyager.nav';
   const N = { to: null, R: null, along: null, off: 0, offT: 0, busy: false, lastTry: 0, err: '', arrivedT: 0, msg: '' };
+  let activeRoute = null;
+  Object.defineProperty(N, 'R', { enumerable:true, get:() => activeRoute, set:v => { if (v == null) { activeRoute = null; return; } if (driveAllowed(v)) activeRoute = v; else { activeRoute = null; N.err = driveReason(v); N.along = null; N.arrivedT = 0; N.note = null; N.offer = null; } } });
   function stat(k) { try { const t = A() && A().trip(); if (!t) return; const n = t.nav || (t.nav = { rutas: 0, recalc: 0, fail: 0, llegada: 0 }); n[k] = (n[k] || 0) + 1; } catch {} }
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
-    N.zbeOk = !!zbeOk; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
+    N.zbeOk = false; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
     N.dv = null; N.dvDeja = null; N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0; N.sig = null; N.no = [];
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
-    lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk });
-    recentAdd((to.stop && to.stop.final) || to);
+    lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: false });
+    recentAdd((to.stop && to.stop.final) || to.destinoOriginal || to);
     const map = Q => { try { window.VoyagerTurn.corridor(Q.pts); } catch {} };   // v83: el mapa del camino, de una vez
-    if (R) { N.R = R; map(R); N.lastTry = NOW(); stat('rutas'); paint(); return; }
+    if (R) { if (!driveAllowed(R)) { haltGuidance(driveReason(R)); paint(); return; } N.R = R; map(R); N.lastTry = NOW(); stat('rutas'); paint(); return; }
     paint(); await reroute(true);
   }
   function stop() { N.dv = null; N.dvDeja = null; N.pre = null; N.sig = null; N.no = []; N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
@@ -400,8 +437,9 @@
     try {
       let R = await safeRoute(g, N.to, N.noToll, [...(N.block || []), ...evita(g, N.to, 2)], !first);
       // si al destino ya no se puede llegar sin multa (o la hora ha cambiado), se cambia solo al aparcamiento de fuera
-      const hz = N.zbeOk ? null : zbites(R).find(h => ZB().inside(h.z, N.to.lat, N.to.lon) && !ZB().inside(h.z, g.lat, g.lon));
+      const hz = zbites(R)[0];
       if (hz) { const f = (N.to.stop && N.to.stop.final) || N.to, b = await bestStop(g, f, hz.z, hz.t); if (b) { N.to = stopDest(b.p, f, hz.z); R = b.R; lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll }); N.note = { t: NOW(), txt: `ZBE de ${zName(hz.z.n)}: aparcas fuera` }; } }
+      if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
       if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo la ZBE de ' + R.zbeAvoid.names.join(' y ') };
       if (R.cutAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo un corte' + (R.cutAvoid.hits[0] && R.cutAvoid.hits[0].where ? ': ' + R.cutAvoid.hits[0].where : '') };
       N.offer = null; N.tchk = NOW() - 45000;
@@ -413,9 +451,9 @@
   // ---------------------------------------------------------------- v95: dar vueltas para aparcar (qué calles y en qué orden: vueltas.js)
   // N.to.vueltas = { c: el destino de verdad, Z: zonas, i: en cuál estás, t0: cuándo empezaste, tz: cuándo llegaste a esta zona, n, visto }
   const VT = () => window.VoyagerVueltas;
-  const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, zbeOk: N.zbeOk, ...(N.dv ? { dv: N.dv } : {}) });
+  const guarda = () => lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll, ...(N.dv ? { dv: N.dv } : {}) });
   async function rutaVuelta(g, z, visto, c) {
-    const V = await VT().vuelta(g, z, visto, N.zbeOk); let P = V.P; if (!P.length) return null;
+    const V = await VT().vuelta(g, z, visto, false); let P = V.P; if (!P.length) return null;
     const EV = evita(g, c || z); P = P.filter(p => !EV.some(x => distM(p.lat, p.lon, x.lat, x.lon) < 30)); if (!P.length) return null;
     const skip = []; let forz = null;   // forz: la calle que obligaba a pasar por donde no se puede
     for (let k = 0; k < 8; k++) {
@@ -428,7 +466,7 @@
       if (!k && R.total > 3300 && P.length > 3) { const Q = [...P].reverse(); try { const S = await routeFrom(g, Q[Q.length - 1], false, [...EV, ...skip], Q.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' }))); if (S.total < R.total) { R = S; P = Q; } } catch {} }
       const np = noPasa(R); if (np) forz = P[P.map(p => (locate(R, p, null) || {}).along ?? 1e9).findIndex(x => x > np.at)] || P[P.length - 1];
       if (np) { if (!skip.length) skip.push(np.p); else P = P.filter(p => p !== forz); if (P.length) continue; return null; }
-      const mal = [...(N.zbeOk ? [] : zbites(R).filter(h => !ZB().inside(h.z, g.lat, g.lon))), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
+      const mal = [...zbites(R), ...(TR() ? TR().forRoute(R).filter(h => h.cut) : [])][0];
       if (mal) { const d = P.map(p => (locate(R, p, null) || {}).along ?? 1e9), j = d.findIndex(x => x > mal.at); P = P.filter((_, i) => i !== (j < 0 ? P.length - 1 : j)); if (!P.length) return null; continue; }
       // un callejón que obliga a dar media vuelta, tampoco
       const mv = R.steps.find(x => x.mod === 'uturn' && x.at > 30); if (mv && k < 7 && P.length > 3) { const d = P.map(p => Math.abs(((locate(R, p, null) || {}).along ?? 1e9) - mv.at)), j = d.indexOf(Math.min(...d)); if (!P[j].lote) { P = P.filter((_, i) => i !== j); continue; } }
@@ -437,7 +475,7 @@
       for (let i = 1; i < al.length; i++) { const q = i > 1 ? P[i - 2] : g, e = al[i] - al[i - 1] - 1.6 * distM(q.lat, q.lon, P[i - 1].lat, P[i - 1].lon); if (e > ex && !P[i - 1].lote && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { ex = e; peor = i - 1; } }
       if (peor < 0 && R.total > 3300 && P.length > 3) { let m = 0; for (let i = 1; i < al.length; i++) if (!P[i - 1].lote && al[i] - al[i - 1] > m && !(i === 1 && distM(g.lat, g.lon, z.lat, z.lon) > 500)) { m = al[i] - al[i - 1]; peor = i - 1; } }
       if (peor >= 0 && k < 7 && P.length > 3) { P = P.filter((_, i) => i !== peor); continue; }
-      R.T = V.T; R.P = P.map(p => ({ lat: p.lat, lon: p.lon })); R.busca = VT().pasa(R, V.T); return R;
+      if (!driveAllowed(R)) return null; R.T = V.T; R.P = P.map(p => ({ lat: p.lat, lon: p.lon })); R.busca = VT().pasa(R, V.T); return R;
     }
     return null;
   }
@@ -451,7 +489,7 @@
         let R; try { R = await routeFrom(g, P[P.length - 1], false, EV, P.slice(0, -1).map(p => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), type: 'through' }))); } catch (e) { if (!/ruta 4/.test(e.message)) break; P = P.slice(1); continue; }
         if (N.to !== de) return true;
         if (R.total > (R0.total - al) + 900 && P.length > 1) { P = P.slice(1); continue; }   // volver a esa calle es un rodeo: la siguiente
-        if (R.total > (R0.total - al) + 1500 || noPasa(R) || (!N.zbeOk && zbites(R).some(h => !ZB().inside(h.z, g.lat, g.lon))) || (TR() && TR().forRoute(R).some(h => h.cut))) break;
+        if (R.total > (R0.total - al) + 1500 || noPasa(R) || !driveAllowed(R) || (TR() && TR().forRoute(R).some(h => h.cut))) break;
         R.T = R0.T; R.P = P; R.busca = VT().pasa(R, R0.T); N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = ''; bien = true; stat('recalc');
         try { window.VoyagerTurn.corridor(R.pts); } catch {} guarda(); break;
       }
@@ -475,9 +513,9 @@
   }
   // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
   async function buscar(c, g, pre, antes) {
-    const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, N.zbeOk).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
+    const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, false).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
     N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: (hecho && hecho.visto) || {} } };
-    N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = (hecho && hecho.R) || null; N.pre = null; guarda(); stat('buscar'); limpiaP();
+    N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = hecho && driveAllowed(hecho.R) ? hecho.R : null; N.pre = null; guarda(); stat('buscar'); limpiaP();
     N.note = { t: NOW(), txt: `${antes ? 'Buscando sitio' : 'Es aquí'} · ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
@@ -492,12 +530,12 @@
         const z = B.Z[B.i];
         if (!z) {   // sin sitio en ninguna zona: al parking más cercano, si lo hay
           const p = B.parking || B.tierra; if (!p) { B.i = 0; B.n = 0; B.tz = NOW(); N.note = { t: NOW(), txt: 'Sin más zonas: vuelvo a empezar' }; if (B.fin) throw new Error('sin calles'); B.fin = 1; continue; }
-          const R = await safeRoute(g, p, N.noToll); if (N.to !== de) return;
+          const R = await safeRoute(g, p, N.noToll); if (N.to !== de) return; if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
           N.to = { name: p.name, lat: p.lat, lon: p.lon, saved: true, parking: 1, de: B.c, tierra: p.tierra ? null : B.tierra }; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
           N.note = { t: NOW() + 8000, txt: p.tierra ? 'Sin sitio. A uno gratis de tierra' : `Sin sitio. A ${p.name}${p.h1 != null ? ', ' + fmtE(p.h1) + '/h' : ''}` }; guarda(); limpiaP(); return;
         }
         let R = null; const S = N.sig; N.sig = null; try { if (S && S.R0 === N.R && S.i === B.i && !N.off) R = await S.p; if (!R) R = await rutaVuelta(g, z, B.visto, B.c); } catch (e) { if (N.to !== de) return; throw e; }
-        if (N.to !== de) return; if (!R) { cambia = true; continue; }
+        if (N.to !== de) return; if (!driveAllowed(R)) { haltGuidance(driveReason(R)); cambia = true; continue; }
         if (!mismo || !B.n) B.n++; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
         if (B.i && B.n === 1) N.note = { t: NOW(), txt: `Otra zona · ${zonaTxt(z)}`, ok: true };
         try { window.VoyagerTurn.corridor(R.pts); } catch {} guarda(); limpiaP(); return;
@@ -533,7 +571,7 @@
   // ¿Toca buscar sitio al llegar? Sí, salvo que en ese destino aparques siempre en el mismo hueco o lo hayas quitado
   const PREF = 'voyager.vueltas', llave = to => to.lat.toFixed(3) + ',' + to.lon.toFixed(3);
   function quiereVueltas(to) {
-    if (!VT() || (to.stop && to.stop.fee !== 3) || to.parking) return null;   // a un aparcamiento se va directo
+    if (!VT() || (to.stop && to.stop.fee !== 3) || to.parking || to.propioParking || (!to.stop && !to.propioEvaluado && window.VoyagerAparcar && window.VoyagerAparcar.propioConocido && window.VoyagerAparcar.propioConocido(to))) return null;   // a un aparcamiento se va directo
     const p = lsGet(PREF, {})[llave(to)]; if (to.busca) return true; if (to.sitio) return null; if (p != null) return !!p;
     return !to.habit;
   }
@@ -551,16 +589,16 @@
       if (cut) {
         (N.tried = N.tried || {})[cut.id] = NOW(); if (cut.src === 'tomtom') N.block = [...(N.block || []), ...ptsOf(cut)].slice(-20);
         N.lastTry = 0; stat('corte'); await reroute(false);
-        if (N.R !== R && !hitsOf(N.R).some(h => h.id === cut.id)) { N.note = { t: NOW(), txt: 'Rodeo un corte' + (cut.where ? ': ' + cut.where : '') }; N.noOffer = 0; }
-      } else if (best && NOW() > (N.noOffer || 0)) {
+        if (N.R && N.R !== R && !hitsOf(N.R).some(h => h.id === cut.id)) { N.note = { t: NOW(), txt: 'Rodeo un corte' + (cut.where ? ': ' + cut.where : '') }; N.noOffer = 0; }
+      } else if (best && driveAllowed(best.R) && NOW() > (N.noOffer || 0)) {
         // hasta dónde vale: el punto en el que los dos caminos se separan
         const A = best.R; let fork = 0; for (const p of A.pts) { const L = locate(R, { lat: p[0], lon: p[1] }, null); if (!L || L.d > 60) break; fork = Math.max(fork, L.along); }
         if (fork > N.along + 250) { N.offer = { R: A, save: best.save, fork, t: NOW() }; N.noOffer = NOW() + 600000; stat('otra'); }
       }
     } finally { N.tbusy = false; paint(); }
   }
-  const offerOn = () => { const o = N.offer; return o && NOW() - o.t < 120000 && (N.along || 0) < o.fork - 120 ? o : null; };
-  function takeOffer() { const o = offerOn(); if (!o) return; N.R = o.R; N.along = null; N.off = 0; N.offer = null; N.note = { t: NOW(), txt: 'Camino más rápido', ok: true }; try { window.VoyagerTurn.corridor(o.R.pts); } catch {} stat('cambio'); paint(); }
+  const offerOn = () => { const o = N.offer; return o && driveAllowed(o.R) && NOW() - o.t < 120000 && (N.along || 0) < o.fork - 120 ? o : null; };
+  function takeOffer() { const o = offerOn(); if (!o || !driveAllowed(o.R)) { N.offer = null; paint(); return; } N.R = o.R; N.along = null; N.off = 0; N.offer = null; N.note = { t: NOW(), txt: 'Camino más rápido', ok: true }; try { window.VoyagerTurn.corridor(o.R.pts); } catch {} stat('cambio'); paint(); }
   // v97 (Jesús 23/12): junto al destino, quien se sale dos veces del camino ya está buscando sitio. Antes las vueltas solo
   // empezaban en la misma puerta, y si dabas la vuelta una calle antes la app insistía en llevarte a ella
   function yaBusca(g) {
@@ -614,7 +652,9 @@
   function onGps(g) {
     olvida(g);
     if (!N.to) return;
-    if (N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.7: dando la vuelta por dentro de un parking
+    if (N.R && ZB() && typeof ZB().at === 'function') { const cur = N.R.steps.filter(s => s.at <= (N.along || 0)).pop(); try { const h = ZB().at(g.lat,g.lon,NOW(),cur && cur.ref || '').find(x => x.bites); if (h) { haltGuidance('Acceso restringido: ' + h.z.n + '. Detén la guía y comprueba la señalización.'); paint(); return; } } catch { haltGuidance('No puedo validar la posición. Guía detenida.'); paint(); return; } }
+    if (N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); if (!recheckRoute(g)) { reroute(false); return; } }
+    if (N.R && N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.7: dando la vuelta por dentro de un parking
     if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
     const L = locate(N.R, g, N.along); if (!L) return;
     const F = fuera(g, L);
@@ -626,14 +666,10 @@
         if (yaBusca(g)) return; N.msg = 'Recalculando…'; reroute(false);
       }
     } else { N.off = 0; N.msg = ''; N.along = L.along; }
-    if (N.dv && DV()) { DV().sigue(); if (!N.to) return; }
+    if (N.dv && DV()) { DV().sigue(); if (!N.to || !N.R) return; }
     if (N.to.vueltas) { vueltasTick(g); paint(); return; }
     // v83: por el camino se vuelve a mirar cada minuto (la hora de llegada cambia): si ahora te multarían, cambia la ruta sola
-    if (!N.zbeOk && !N.arrivedT && !N.busy && N.along != null && NOW() - (N.zchk || 0) > 60000 && ZB()) {
-      N.zchk = NOW(); const v = N.R.dur / N.R.total * 1.15;
-      const bad = ZB().forRoute(N.R, NOW() - N.along * v * 1000).some(h => h.at > N.along && ZB().verdict(h.z, h.t).bites && !ZB().inside(h.z, g.lat, g.lon));
-      if (bad && !(N.zfail > NOW())) { N.zfail = NOW() + 600000; N.lastTry = 0; reroute(false); }
-    }
+
     trafficTick(g).catch(() => {});
     const left = N.R.total - (N.along || 0);
     // v95: la primera vuelta se va preparando medio kilómetro antes, para enlazar sin parar
@@ -641,7 +677,7 @@
       const c = metaVueltas(N.to), p = N.R.pts, n = p.length, fin = { lat: p[n - 1][0], lon: p[n - 1][1], heading: bearing(...p[Math.max(0, n - 3)], ...p[n - 1]), speed: 20 };
       // las calles de la llegada, ya junto al destino, cuentan como miradas: la primera vuelta empieza por las otras
       const cola = { pts: p.filter(q => distM(q[0], q[1], c.lat, c.lon) < 300) }, V = VT();
-      N.pre = V.plan(c, N.zbeOk).then(async P => { const visto = {}; if (P && P.Z[0]) V.vistos(V.pasa(cola, await V.calles(c.lat, c.lon)), visto); return { P, visto, R: P && P.Z[0] ? await rutaVuelta(fin, P.Z[0], visto, c) : null }; }); N.pre.catch(() => {});
+      N.pre = V.plan(c, false).then(async P => { const visto = {}; if (P && P.Z[0]) V.vistos(V.pasa(cola, await V.calles(c.lat, c.lon)), visto); return { P, visto, R: P && P.Z[0] ? await rutaVuelta(fin, P.Z[0], visto, c) : null }; }); N.pre.catch(() => {});
     }
     // llegada: a menos de 35 m del destino, o al final de la ruta si estás cerca (≤ 70 m) o ya parado
     const dTo = distM(g.lat, g.lon, N.to.lat, N.to.lon);
@@ -708,7 +744,7 @@
     const R = N.R, along = N.along ?? 0;
     if (N.arrivedT) html = `<div class="navmain"><div class="navico">${arrowSvg({ type: 'arrive' })}</div><div><div class="navd">Has llegado</div><div class="navs">${esc(N.to.name || '')}${N.to.approx ? ' · el número no está en el mapa: te he traído a la calle' : ''}${N.to.pista ? '. ' + esc(N.to.pista) : ''}</div></div></div>`
       + (N.park && (N.park.last || (N.park.list || []).length) ? `<div class="navparks">${parkHtml(N.park)}</div>` : '');
-    else if (!R) html = `<div class="navmain gray"><div class="navico">${arrowSvg({ type: 'continue', mod: 'straight' })}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`;
+    else if (!R) { $('#navEta').textContent = ''; $('#navLeft').textContent = ''; html = `<div class="navmain gray"><div class="navico">${N.busy ? '…' : '⛔'}</div><div><div class="navd">${N.busy ? 'Calculando la ruta…' : ''}</div><div class="navs">${esc(N.err || N.to.name || '')}</div></div></div>`; }
     else {
       const [s, s2] = nextSteps(R, along);
       if (!s) html = '';
@@ -731,7 +767,7 @@
     // v98: una sola línea de aviso cada vez, la más importante: una ZBE que multa, un corte, el camino mejor, lo que acaba de cambiar y el tráfico
     let av = '';
     if (R && ZB() && !N.arrivedT) {
-      if (N._zr !== R) { N._zr = R; N.zh = ZB().forRoute(R, NOW()); }
+      if (N._zr !== R) { N._zr = R; N.zh = restrictionHits(R) || []; }
       const g = gpsNow(), cur = R.steps.filter(s => s.at <= along && (s.ref || s.name)).pop(), inz = g ? ZB().at(g.lat, g.lon, NOW(), cur ? cur.ref : '').filter(h => h.bites) : [];
       const nx = inz.length ? null : (N.zh || []).find(h => h.at > along - 30 && h.at - along < 2500 && ZB().verdict(h.z, NOW() + (h.at - along) / 13 * 1000).bites);
       if (inz.length) av = `<div class="navzbew">⛔ Dentro de la ZBE${inz[0].st === 'multa' ? ' · multa' : ''}</div>`;
@@ -793,9 +829,10 @@
       line = L.polyline(N.R.pts, { color: bus ? '#ff1fa8' : '#2f8bff', weight: 7, opacity: bus ? 1 : .9 }).addTo(map); line._r = N.R;
       // las ZBE que cruza la ruta: rojo si multa, naranja con cuidado, gris si no multa
       if (zbeLayer) zbeLayer.remove(); zbeLayer = L.layerGroup().addTo(map);
-      if (ZB()) for (const h of ZB().forRoute(N.R, NOW())) {
+      if (ZB()) for (const h of restrictionHits(N.R) || []) {
         const col = h.st === 'multa' ? '#e0262b' : h.st === 'cuidado' ? '#f08c00' : '#8a939c';
-        L.polygon(h.z.poly, { color: col, weight: 2, opacity: .9, fillColor: col, fillOpacity: .12, dashArray: h.z.aprox ? '6 5' : null, interactive: false }).addTo(zbeLayer);
+        if (!h.z.mapPoly && !h.z.poly?.length) { if (h.point) L.circleMarker(h.point, {radius: 6,color: col,interactive:false}).addTo(zbeLayer); continue; }
+        L.polygon(h.z.mapPoly || h.z.poly, { color: col, weight: 2, opacity: .9, fillColor: col, fillOpacity: .12, dashArray: h.z.aprox ? '6 5' : null, interactive: false }).addTo(zbeLayer);
       }
       if (N.to.vueltas) { const c = N.to.vueltas.c; L.circleMarker([c.lat, c.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#d81e1e', fillOpacity: 1, interactive: false }).addTo(zbeLayer); }
       if (borde) borde.bringToFront(); line.bringToFront();
@@ -947,24 +984,81 @@
   // ZBE (v74): la Voyager no tiene pegatina. Qué zonas cruza la ruta y si a la hora en que llegas multan.
   const ZB = () => window.VoyagerZBE;
   const zbeIco = h => h.st === 'libre' ? '✅' : h.st === 'pronto' ? 'ℹ️' : h.bites ? (h.st === 'multa' ? '⛔' : '⚠️') : '🕒';
+  const restrictionsCredit = '<small>Datos <a href="https://atlaszbe.es" target="_blank" rel="noopener">Atlas ZBE</a>, ODbL 1.0; DGT, MITECO y ayuntamientos; datos municipales ES/PT. Fuentes y fecha por zona si constan.</small>';
+  function coverageHtml(to,R) {
+    const E = ZB(); let cov, rev = '';
+    try { if (E) { rev = E.rev ? E.rev() : ''; cov = R && E.coverageForRoute ? E.coverageForRoute(R) : E.coverage ? E.coverage(to && (to.municipality || to.municipio || to.city)) : null; } } catch {}
+    const unknown = cov && Array.isArray(cov.unknownGeometry) ? cov.unknownGeometry.length : 0; const known = cov && cov.known; const note = cov && Array.isArray(cov.notes) ? cov.notes.slice(0,2).map(esc).join(' · ') : '';
+    return '<p class="hint">Cobertura cartográfica parcial. Las zonas sin datos no se consideran libres. Respeta las señales y confirma permisos.' + (rev ? ' Datos: ' + esc(rev) + '.' : '') + (unknown ? ' Zonas sin geometría en esta cobertura: ' + unknown + '.' : '') + (!known ? ' Cobertura local no confirmada.' : '') + (note ? ' ' + note : '') + '</p>';
+  }
+  function sourceHtml(z) {
+    const s = z.source, text = typeof s === 'string' ? s : s && (s.name || s.dataset || s.url || s.officialUrl);
+    const url = s && typeof s === 'object' && (s.officialUrl || s.url || (s.references || [])[0]);
+    const link = typeof url === 'string' && /^https:\/\//i.test(url) ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener">Fuente oficial</a>' : '';
+    return '<small>' + esc([text,z.verifiedAt].filter(Boolean).join(' · ') || 'Fuente/fecha por zona no disponible') + link + '</small>';
+  }
   function zbeLine(h) {
     const z = h.z, ap = z.aprox ? ' <small>(zona aproximada)</small>' : '';
-    const what = h.st === 'libre' ? 'no multa' : h.st === 'pronto' ? 'todavía no multa' : h.bites ? (h.st === 'multa' ? '<b>multa a coches sin pegatina</b>' : '<b>ojo, restricción</b>') : `a esa hora no multa (${esc(ZB().horario(z))})`;
-    return `<div class="navzl ${h.st}${h.bites ? ' bites' : ''}">${zbeIco(h)} ZBE de <b>${esc(z.n)}</b>${h.t ? ` hacia las ${hhmm(h.t)}` : ''}: ${what}.${ap} <small>${esc(z.nota)}</small></div>`;
+    const what = h.bites ? '<b>ruta bloqueada</b>' : h.notEnforced ? 'restricción en fase sin sanción; confirma señalización' : h.st === 'pronto' ? 'vigencia futura; comprobar' : 'sin bloqueo cartografiado a esa hora';
+    return `<div class="navzl ${h.st}${h.bites ? ' bites' : ''}">${zbeIco(h)} Restricción de <b>${esc(z.n)}</b>${h.t ? ` hacia las ${hhmm(h.t)}` : ''}: ${what}.${ap} <small>${esc(z.nota)}</small>${sourceHtml(z)}</div>`;
   }
   function zbeHtml(R) {
     // (la ZBE de donde sales, si no multa, no se cuenta: es tu ciudad)
-    const hits = (R && ZB() ? ZB().forRoute(R, NOW()) : []).filter(h => !(h.at < 50 && h.st === 'libre')); if (!hits.length) return '';
+    const hits = (restrictionHits(R) || []).filter(h => !(h.at < 50 && h.st === 'libre')); if (!hits.length) return restrictionsCredit;
     const bad = hits.filter(h => h.bites);
-    return `<div class="navzbe${bad.length ? ' zbad' : ''}">${bad.length ? `<div><b>🚫 Tu Voyager no tiene pegatina y esta ruta entra en ${bad.some(h => h.st === 'multa') ? (bad.length === 1 ? 'una ZBE que multa' : bad.length + ' ZBE que multan') : (bad.length === 1 ? 'una zona con restricciones' : bad.length + ' zonas con restricciones')}.</b>${bad.some(h => h.at > R.total - 60) ? ' El destino está dentro: aparca antes de entrar.' : ''}</div>` : ''}${hits.map(zbeLine).join('')}</div>`;
+    return `<div class="navzbe${bad.length ? ' zbad' : ''}">${bad.length ? `<div><b>🚫 Esta ruta bloqueada entra en ${bad.length === 1 ? 'una zona con restricciones' : bad.length + ' zonas con restricciones'}.</b>${bad.some(h => h.at > R.total - 60) ? ' El destino está dentro: aparca antes de entrar.' : ''}</div>` : ''}${hits.map(zbeLine).join('')}${restrictionsCredit}</div>`;
+  }
+  // Consulta local: el censo municipal es un inventario, no una prueba de ausencia de restricciones.
+  const normCity = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  function municipalitySearch(query) {
+    const data = window.VOY_RESTRICCIONES || {}, rows = data.municipalities || [], q = normCity(query);
+    if (!q) return [];
+    const exact = [], partial = [];
+    for (const m of rows) {
+      const n = m.name || m.municipality || '', a = [n,m.municipality,m.id,m.ine,m.code,...(m.aliases || []),...n.split('/'),...n.split(',').length > 1 ? [n.split(',').reverse().join(' ').trim()] : []].map(normCity).filter(Boolean);
+      if (a.includes(q)) exact.push(m);
+      else if (a.some(x => x.startsWith(q))) partial.push(m);
+      else if (q.length >= 3 && a.some(x => x.includes(q))) partial.push(m);
+    }
+    const byName = (a,b) => (a.name || a.municipality || '').localeCompare(b.name || b.municipality || '', 'es');
+    return [...exact.sort(byName), ...partial.sort(byName)].slice(0,12);
+  }
+  function municipalityZones(m) {
+    const data = window.VOY_RESTRICCIONES || {}, zones = data.zones || [];
+    const ids = new Set([...(m.zbeZoneIds || []),...(m.accessZoneIds || []),...(m.zone_ids || [])]);
+    const code = String(m.ine || m.code || ''), country = m.country || '', names = [m.name,m.municipality,...(m.aliases || [])].map(normCity).filter(Boolean);
+    return zones.filter(z => ids.has(z.id) || (!!code && (country === 'ES' && !z.country || country === z.country) && [z.municipalityIne,z.municipalityCode,z.ine,...(z.otherMunicipalitiesIne || [])].filter(v=>v!=null).map(String).includes(code)) || ((country === z.country || country === 'ES' && !z.country) && names.includes(normCity(z.municipality))));
+  }
+  function municipalityCard(m, query) {
+    const L = municipalityZones(m), mapped = z => !!(z.geometry && z.geometry.type && z.geometry.coordinates && z.geometry.coordinates.length), access = z => z.kind !== 'zbe' && z.kind !== 'zer';
+    const A = L.filter(access), E = L.filter(z=>!access(z)), n = a=>a.filter(mapped).length;
+    const partial = String(m.coverage || '').startsWith('partial') || L.length > 0;
+    const name = m.name || m.municipality, code = m.id || m.ine || m.code, place = [m.country === 'PT' ? 'Portugal' : 'España',m.province || m.region,code].filter(Boolean).join(' · ');
+    const date = [m.inventoryUpdated,...L.map(z=>z.verifiedAt || z.source?.atlasVerifiedAt)].filter(Boolean).sort().pop();
+    const localSource = m.source || (m.country==='ES' && m.inventoryUpdated ? 'Inventario ZBE' : '');
+    const exact = [name,m.municipality,...(m.aliases || []),...String(name).split('/'),code,m.code,m.ine].map(normCity).includes(normCity(query));
+    const details = L.map(z => {
+      const k=z.kind==='zbe'?'ZBE':z.kind==='zer'?'ZER':z.kind==='gate'?'Punto de acceso':'Acceso condicionado';
+      return '<div class="navzl"><b>'+esc(z.name || z.id)+'</b><small> · '+k+' · '+(mapped(z)?' geometría registrada':' geometría pendiente')+'</small><br><small>'+esc(z.note || '')+'</small>'+sourceHtml(z)+'</div>';
+    }).join('');
+    return '<details class="navmuni"'+(exact?' open':'')+'><summary><b>'+esc(name)+'</b> · '+esc(place)+'</summary><div class="navzl"><b>'+ (partial?'Cobertura parcial':'Cobertura desconocida / sin auditoría individual confirmada')+'</b><br><small>Registros ZBE/ZER: '+n(E)+' con geometría · '+(E.length-n(E))+' sin geometría.<br>Registros de accesos: '+n(A)+' con geometría · '+(A.length-n(A))+' sin geometría.</small><br><small>Estos son recuentos del inventario, no del total real de restricciones. No garantizan acceso permitido.</small><br><small>'+esc([localSource,date?'Fecha más reciente registrada: '+date:'Sin fecha de verificación local confirmada'].filter(Boolean).join(' · '))+'</small></div>'+details+'</details>';
   }
   function zbeListSheet() {
-    const L = ZB() ? ZB().list() : [], t = NOW(), V = z => ZB().verdict(z, t);
-    const grp = (tit, f) => { const xs = L.filter(z => f(V(z).st)).sort((a, b) => a.n.localeCompare(b.n, 'es')); return xs.length ? `<div class="navgrp">${tit}</div>` + xs.map(z => `<div class="navzl ${V(z).st}"><b>${esc(z.n)}</b>${z.st !== 'libre' && z.st !== 'pronto' ? ` · ${esc(ZB().horario(z))}` : ''}${z.aprox ? ' <small>(zona aproximada)</small>' : ''}<br><small>${esc(z.nota)}</small></div>`).join('') : ''; };
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>Zonas de bajas emisiones</h3>
-      <p class="hint">Tu Voyager no tiene pegatina de la DGT. Revisado el ${esc(ZB() ? ZB().rev().split('-').reverse().join('/') : '')}; se revisa cada mes. Si una ruta entra en una que multa, te aviso antes de salir y por el camino.</p>
-      ${grp('⛔ Multan', s => s === 'multa')}${grp('⚠️ Con días libres o permiso', s => s === 'cuidado')}${grp('ℹ️ Todavía no multan', s => s === 'pronto')}${grp('✅ No multan', s => s === 'libre')}</div>`;
-    sheet.hidden = false; sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
+    const data=window.VOY_RESTRICCIONES || {}, total=(data.municipalities || []).length;
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>ZBE y accesos condicionados</h3>
+      <p class="hint">Tu Voyager no tiene pegatina de la DGT. Inventario: ${total.toLocaleString('es-ES')} municipios. Cobertura parcial; nunca garantiza el acceso libre.</p>
+      <div class="navq"><input type="search" class="navmuniq" aria-label="Municipio o código" placeholder="Municipio o código (Ávila, Porto...)"></div>
+      <div class="navmuniresult"><p class="hint">Busca un municipio de España o Portugal para ver la cobertura y las fuentes de sus registros.</p></div>
+      ${coverageHtml(null,null)}${restrictionsCredit}</div>`;
+    sheet.hidden=false; sheet.querySelector('.dsheet-x').onclick=()=>{sheet.hidden=true;};
+    const input=sheet.querySelector('.navmuniq'), result=sheet.querySelector('.navmuniresult');
+    input.oninput=()=>{
+      const q=input.value.trim();
+      if (!q) {result.innerHTML='<p class="hint">Busca por municipio, nombre bilingüe o código.</p>';return;}
+      const hits=municipalitySearch(q);
+      result.innerHTML=hits.length?hits.map(m=>municipalityCard(m,q)).join(''):'<p class="hint">Municipio no localizado en el inventario. Cobertura desconocida: comprueba las fuentes oficiales y la señalización.</p>';
+      if(hits.length===12) result.innerHTML+='<p class="hint">Mostrando hasta 12 coincidencias; escribe el municipio completo para afinar.</p>';
+    };
   }
 
   // ---------------------------------------------------------------- Antes de salir: la ruta, el coste, andando y el aparcamiento
@@ -1015,9 +1109,15 @@
     if (b) preview(stopDest(b.p, S.final, z, not), { pre: b.R });
     else { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No encuentro otro aparcamiento cerca fuera de la zona.'; box.append(p); }
   }
-  // opts.pre: ruta ya calculada · opts.force: ir hasta el destino aunque multen
+  // opts.pre: ruta candidata calculada; sin modo de ignorar restricciones.
+  function rutaPropiaValida(Q, p) {
+    const fin = Q && Q.pts && Q.pts[Q.pts.length - 1];
+    return !!(fin && driveAllowed(Q) && !noPasa(Q) && !hitsOf(Q).some(h => h.cut) && distM(fin[0], fin[1], p.lat, p.lon) <= 75);
+  }
   async function preview(to, opts = {}) {
-    const { pre, force } = opts; if (!to.stop) to = habitPoint(to);
+    const { pre } = opts; if (!to.stop && !to.propioParking) to = habitPoint(to);
+    const PA = window.VoyagerAparcar;
+    if (!to.stop && !to.propioParking && PA && PA.propioConocido) { const p = PA.propioConocido(to); if (p) to = { ...to, propioParking: { n: p.n, plazas: p.plazas, conocido: true }, destinoOriginal: { ...to } }; }
     sheet.hidden = false;
     busN++; sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc((to.stop ? to.stop.final.name : to.name) || 'Destino')}</h3>${to.saved ? '' : '<button class="navsave">☆ Guardar</button>'}<div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
@@ -1026,19 +1126,38 @@
       const f = document.createElement('form'); f.className = 'navq navname';
       f.innerHTML = `<input type="text" maxlength="60" aria-label="Nombre del sitio" value="${esc(String((to.stop ? to.stop.final.name : to.name) || '').split(',')[0])}"><button class="primary">Guardar</button>`;
       sv.replaceWith(f); f.querySelector('input').select();
-      f.onsubmit = ev => { ev.preventDefault(); const t = (to.stop && to.stop.final) || to; if (saveDest(Object.assign({}, t, { name: f.querySelector('input').value.trim() || t.name }))) { sv.textContent = '★ Guardado'; sv.disabled = true; f.replaceWith(sv); } };
+      f.onsubmit = ev => { ev.preventDefault(); const t = (to.stop && to.stop.final) || to.destinoOriginal || to; if (saveDest(Object.assign({}, t, { name: f.querySelector('input').value.trim() || t.name }))) { sv.textContent = '★ Guardado'; sv.disabled = true; f.replaceWith(sv); } };
     };
     const box = sheet.querySelector('.navprev'), g = gpsNow();
     if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
-    let R = pre || null; if (!R) try { R = await (force ? routeFrom : safeRoute)(g, to); } catch {}
+    let R = pre || null; if (!R) try { R = await safeRoute(g, to); } catch {}
     if (sheet.hidden || !box.isConnected) return;
     // v83: destino dentro de una ZBE que multa a esa hora: se avisa y se propone el aparcamiento más cercano de fuera
-    if (!force && !to.stop && R) {
-      const hz = zbites(R).find(h => ZB().inside(h.z, to.lat, to.lon));
+    if (!to.stop && R) {
+      const hz = zbites(R)[0];
       if (hz) {
-        box.innerHTML = `<div class="navfine no">⛔ En ${esc(zName(hz.z.n))} te multan</div><p class="hint">Buscando dónde aparcar fuera…</p>`;
+        box.innerHTML = `<div class="navfine no">⛔ Acceso restringido: ${esc(zName(hz.z.n))}</div><p class="hint">Buscando dónde aparcar fuera…</p>`;
         const b = await bestStop(g, to, hz.z, hz.t); if (sheet.hidden || !box.isConnected) return;
-        if (b) { preview(stopDest(b.p, to, hz.z), { pre: b.R }); return; }
+        if (b && driveAllowed(b.R)) { preview(stopDest(b.p, to, hz.z), { pre: b.R }); return; }
+      }
+    }
+    // Prioriza el aparcamiento propio solo tras comprobar una ruta que llega a la superficie del mapa,
+    // sin saltarse la comprobación ZBE/cortes. Si no hay punto preciso, guía al establecimiento sin rondas por calles.
+    if (!to.stop && !to.parking && !to.propioParking?.punto && PA && PA.buscaPropio) {
+      const original = to.destinoOriginal || to, t = NOW() + (R ? tDur(R) * 1000 : 0);
+      const p = await PA.buscaPropio(original, t);
+      if (sheet.hidden || !box.isConnected) return;
+      if (p) {
+        to = { ...to, propioParking: { ...p, punto: null }, destinoOriginal: { ...original } };
+        if (p.punto) try {
+          const Q = await safeRoute(g, p.punto);
+          if (sheet.hidden || !box.isConnected) return;
+          if (rutaPropiaValida(Q, p.punto)) {
+            R = Q; to = { ...to, ...p.punto, propioParking: p };
+          }
+        } catch {}
+      } else if (to.propioParking) { // fuera del horario conocido
+        const { propioParking, destinoOriginal, ...normal } = to; to = { ...normal, propioEvaluado: true };
       }
     }
     const LG = window.VoyagerLugares;
@@ -1047,7 +1166,7 @@
     const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
     const minOf = () => R ? Math.max(1, Math.round(tDur(R) / 60)) : null; let min = minOf();
     const c = costPerKm(km), f = FR();
-    const walkKm = Math.min(km, distM(g.lat, g.lon, to.lat, to.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
+    const walkTo = to.destinoOriginal || to, walkKm = Math.min(km, distM(g.lat, g.lon, walkTo.lat, walkTo.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
     const CP = window.VoyagerAparcar && !to.stop && window.VoyagerAparcar.ciudad(to.lat, to.lon), canPark = !!(CP && (CP.c.s.length || CP.c.p.length));
     let qv = quiereVueltas(to);
@@ -1071,16 +1190,16 @@
     const eur0 = n => Math.max(1, Math.round(n)).toLocaleString('es-ES') + ' €';
     const hmS = sec => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : m + ' min'; };
     // si ni así se libra del todo, vale igual cuando el peaje que queda es menor (y se dice)
-    const altOk = () => X.alt && !(X.T2 && X.T2.hasToll && (X.T2.missing || X.T2.eur >= T.eur)) && !(Math.abs(X.alt.total - R.total) < 300 && Math.abs(X.alt.dur - R.dur) < 60);
+    const altOk = () => X.alt && driveAllowed(X.alt) && !(X.T2 && X.T2.hasToll && (X.T2.missing || X.T2.eur >= T.eur)) && !(Math.abs(X.alt.total - R.total) < 300 && Math.abs(X.alt.dur - R.dur) < 60);
     const fineHtml = () => {
-      if (!R) return '';
-      const F = Q => Q && ZB() ? ZB().forRoute(Q, NOW()).filter(h => h.bites) : [];
+      if (!R || !restrictionHits(R)) return '<div class="navfine eh">Ruta sin validar. No se inicia la guía.</div>';
+      const F = Q => zbites(Q);
       const a = F(R), two = T && T.hasToll && altOk(), b = two ? F(X.alt) : a;
-      if (!a.length && !b.length) return '<div class="navfine ok">✓ No te multan</div>';
+      if (!a.length && !b.length) return '<div class="navfine ok">Sin cruce de restricciones cartografiadas</div>';
       const all = a.length ? a : b, name = [...new Set(all.map(h => h.z.n))].slice(0, 2).join(' y '), sure = all.some(h => h.st === 'multa');
       const only = two && !a.length ? ' si vas sin peaje' : two && !b.length ? ' si vas con peaje' : '';
       const inside = all.some(h => h.at > (a.length ? R : X.alt).total - 60);
-      return `<div class="navfine ${sure ? 'no' : 'eh'}">⛔ ${sure ? 'Te multan' : 'Te pueden multar'} en ${esc(name)}${only}${inside ? '<small>Aparca antes de entrar</small>' : ''}</div>`;
+      return `<div class="navfine ${sure ? 'no' : 'eh'}">⛔ Ruta bloqueada por restricción en ${esc(name)}${only}${inside ? '<small>Aparca antes de entrar</small>' : ''}</div>`;
     };
     // v93: el tráfico. Arriba, solo lo que cambia el viaje (cortes y retenciones); las obras y de dónde sale, en «Ver detalle»
     const trafTop = () => {
@@ -1090,7 +1209,7 @@
       if (cut.length) out += `<div class="navfine no">⛔ ${esc(hitTxt(cut[0]))}<small>No encuentro otro camino</small></div>`;
       if (slow.length) out += `<div class="navfine eh">${esc(hitTxt(slow[0]))}<small>A ${fmtD(slow[0].at)} de aquí${slow.length > 1 ? ` · y ${slow.length - 1} más en el detalle` : ''}</small></div>`;
       else if (R.delay >= 180) out += `<div class="navfine eh">Hay tráfico: ${hm(R.delay / 60)} más de lo normal</div>`;
-      if (X.better) out += `<button class="navgoon navbetter">Otro camino: ${hm(X.better.save / 60)} menos</button>`;
+      if (X.better && driveAllowed(X.better.R)) out += `<button class="navgoon navbetter">Otro camino: ${hm(X.better.save / 60)} menos</button>`;
       return out;
     };
     const trafMore = () => {
@@ -1105,19 +1224,19 @@
       const open = !!box.querySelector('details[open]'), toll = T && T.hasToll;
       const f1 = R ? fuelOf(R, X.up, c, fp).eur : km * c.fuel, f2 = X.alt ? fuelOf(X.alt, X.up2, c, fp).eur : 0;
       // el total, el tiempo y de qué sale el total: diésel (aproximado) y peaje (tarifa oficial guardada)
-      const opt = (cls, tit, fuel, tl, sec) => { const d = Math.max(1, Math.round(fuel)); return `<button class="navopt ${cls}"><small>${tit}</small><b>${eur0(d + tl)}</b><span>${sec}</span>`
+      const opt = (cls, tit, fuel, tl, sec) => { const d = Math.max(1, Math.round(fuel)); return `<button class="navopt ${cls}"${driveAllowed(cls.includes('navnotoll') ? X.alt : R) ? '' : ' disabled'}><small>${tit}</small><b>${eur0(d + tl)}</b><span>${sec}</span>`
         + `<i><u>Diésel</u>${d} €</i><i><u>Peaje</u>${tl ? (T.missing ? 'más de ' : '') + fmtE(tl) : '0 €'}</i></button>`; };
       const main = toll
         ? `<div class="navopts">${opt('on navgo', 'Con peaje', f1, T.eur, hmS(tDur(R)))}`
           + (altOk() ? opt('navnotoll', X.T2 && X.T2.eur ? 'Menos peaje' : 'Sin peaje', f2, X.T2 ? X.T2.eur : 0, hmS(tDur(X.alt))) : `<div class="navopt off"><small>Sin peaje</small><span>${X.alt === null ? 'Mirando…' : 'No hay otra ruta'}</span></div>`) + '</div>'
         : `<div class="navone"><b>${eur0(f1)}<small> de diésel</small></b><span>${min != null ? hmS(min * 60) : '—'}</span></div>`;
-      const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ En ${esc(zName(S.zone))} te multan</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
-      const av = R && R.zbeAvoid ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
-      box.innerHTML = stopTop + (R ? '' : '<p class="bad">Sin conexión: calculo la ruta por el camino.</p>') + main + (S ? '' : av || fineHtml()) + trafTop()
+      const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ Acceso restringido: ${esc(zName(S.zone))}</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
+      const av = R && R.zbeAvoid && driveAllowed(R) ? `<div class="navfine ok">✓ Ruta cambiada: rodea la ZBE de ${esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
+      box.innerHTML = stopTop + (to.propioParking ? `<div class="navfine ok">🅿 ${esc(to.propioParking.n)}<small>${to.propioParking.punto ? 'Destino: parking del establecimiento' : 'Sigue las señales del parking al llegar; no buscaré en calles'}${to.propioParking.plazas ? ' · ' + to.propioParking.plazas + '+ plazas publicadas' : ''}. Disponibilidad sin comprobar.</small></div>` : '') + (R ? '' : '<p class="bad">Sin ruta validada: vuelve a calcular antes de salir.</p>') + main + (av || fineHtml()) + coverageHtml(to,R) + trafTop()
         + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
-        + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button><button class="navforce">Ir igualmente</button></div>' : '')
-        + (toll ? '' : '<button class="primary navgo navbig">Vamos</button>')
-        + (walk ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
+        + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button></div>' : '')
+        + (toll ? '' : `<button class="primary navgo navbig"${driveAllowed(R) ? '' : ' disabled'}>Vamos</button>`)
+        + ((walk || !driveAllowed(R)) ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
         + (qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>Primero la puerta; luego calles gratis, calles de pago y, al final, un parking</small></span></label>` : '')
         + (canPark ? '<button class="navwalkbtn navpkbtn">Dónde aparcar</button>' : '')
         + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
@@ -1131,28 +1250,28 @@
           const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
           try {
             const Q = await safeRoute(g, p); if (sheet.hidden || !box.isConnected) return;
-            if (zbites(Q).length) { sp.textContent = 'Para llegar hay que cruzar la zona que multa'; b.disabled = true; return; }
+            if (!driveAllowed(Q)) { sp.textContent = 'Ruta a este aparcamiento bloqueada'; b.disabled = true; return; }
             const yo = { lat: to.lat, lon: to.lon, name: to.name, d: S.d, tr: S.tr, trm: S.trm, fee: S.fee, nota: S.nota, x: S.x };
             preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { pre: Q });
           } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
         });
-        box.querySelector('.navforce').onclick = () => preview(S.final, { force: true }); }
+      }
       const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
-      box.querySelector('.navgo').onclick = () => { sheet.hidden = true; start(to, R, P, false, force); };
-      const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => preview(to, { pre: X.better.R, force });
-      const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { sheet.hidden = true; start(to, X.alt, P, true, force); };
+      box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } sheet.hidden = true; start(to, R, P, false); };
+      const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => { if (driveAllowed(X.better.R)) preview(to, { pre: X.better.R }); else draw(); };
+      const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { if (!driveAllowed(X.alt)) { draw(); return; } sheet.hidden = true; start(to, X.alt, P, true); };
       const pb = box.querySelector('.navpkbtn'); if (pb) pb.onclick = () => window.VoyagerAparcar.abrir({ lat: to.lat, lon: to.lon, n: to.name || 'el destino', t: NOW() + (R ? tDur(R) * 1000 : 0) });
-      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to, walkKm, walkMin); };
+      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to.destinoOriginal || to, walkKm, walkMin); };
     };
     draw();
     if (LG) LG.miniMapa(box, enMapa);
     // los atascos llegan un poco después: la hoja se repinta sola (si ya has salido, se mira por el camino)
     const again = () => { if (!sheet.hidden && box.isConnected) draw(); };
     // si la lectura nueva de la DGT trae un corte en esta ruta, se vuelve a calcular
-    if (R && TR()) TR().more().then(ok => { if (!ok || sheet.hidden || !box.isConnected) return; if (!force && !pre && hitsOf(R).some(h => h.cut) && !R.cutAvoid) preview(to, opts); else draw(); });
+    if (R && TR()) TR().more().then(ok => { if (!ok || sheet.hidden || !box.isConnected) return; if (!pre && hitsOf(R).some(h => h.cut) && !R.cutAvoid) preview(to, opts); else draw(); });
     if (R && TR() && TR().hasKey() && !(R.ttT && NOW() - R.ttT < 60000)) live(R, 0, g, to, false).then(b => { X.better = b; }, () => {}).finally(again);
     if (T && T.hasToll) (async () => {
-      try { X.alt = await (force ? routeFrom : safeRoute)(g, to, true); X.T2 = PJ.forRoute(X.alt, NOW()); } catch { X.alt = false; }
+      try { X.alt = await safeRoute(g, to, true); X.T2 = PJ.forRoute(X.alt, NOW()); } catch { X.alt = false; }
       if (X.alt && TR() && TR().hasKey()) live(X.alt, 0, g, to, true).catch(() => {}).finally(again);
       if (!sheet.hidden && box.isConnected) draw();
       if (X.alt) { [X.up, X.up2] = await Promise.all([climb(R), climb(X.alt)]); if (!sheet.hidden && box.isConnected) draw(); }
@@ -1322,7 +1441,7 @@
     const veces = u => { const n = u.viajes || 0, t = u.toques || 0; return n || t ? [n ? `${n} ${n === 1 ? 'viaje' : 'viajes'}` : '', t ? `${t} ${t === 1 ? 'toque' : 'toques'}` : ''].filter(Boolean).join(' y ') + ' en 60 días' : 'Sin usar en 60 días'; };
     const row = o => edit ? `<div class="naved"><b>${esc(o.x.name)}</b><small>${w[o.x.id] ? veces(us[o.x.id] || {}) : 'Aún no sé dónde cae en el mapa'}</small><div><button data-fj="${esc(o.x.id)}">${(us[o.x.id] || {}).sin ? 'Mostrar' : 'Plegar'}</button><button data-mv="${esc(o.x.id)}">Editar</button><button data-x="${esc(o.x.id)}">Quitar</button></div></div>` : `<button class="navrow" data-d="${o.i}"><span class="navi">${/casa$/i.test(o.x.name) ? '⌂' : '★'}</span><span>${esc(o.x.name)}${o.h.s >= 2 ? ' <small class="navhab">Sueles ir a esta hora</small>' : ''}${o.near != null ? ` <small>${fmtD(o.near)}</small>` : ''}</span></button>`;
     const hab = LG && !edit ? LG.habituales(dests, w).filter(p => !(g && distM(g.lat, g.lon, p.lat, p.lon) < 150)) : [];
-    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${LG ? '<button class="navzbebtn navtrbtn navmapbtn">Mapa</button>' : ''}${TR() ? '<button class="navzbebtn navtrbtn navtraf1">Tráfico</button>' : ''}<button class="navzbebtn navzbe1">ZBE</button></div>
+    sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${LG ? '<button class="navzbebtn navtrbtn navmapbtn">Mapa</button>' : ''}${TR() ? '<button class="navzbebtn navtrbtn navtraf1">Tráfico</button>' : ''}<button class="navzbebtn navzbe1">ZBE</button>${window.VoyagerParkingEditor ? '<button class="navzbebtn navparkedit">Parkings</button>' : ''}</div>
       <form class="navq"><input type="search" placeholder="Sitio, dirección o cita" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
       <div class="navres"></div><div class="navcita"></div><div class="navlistas"><button type="button" class="navgoon navadd">＋ Añadir destino</button>
       ${dests.length ? `<div class="navgrp">Tus sitios <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : usados).map(row).join('') : ''}
@@ -1341,6 +1460,7 @@
     sheet.querySelector('.navzbe1').onclick = zbeListSheet;
     const tb = sheet.querySelector('.navtraf1'); if (tb) tb.onclick = trafSheet;
     const mb = sheet.querySelector('.navmapbtn'); if (mb) mb.onclick = () => { if (!LG.abrir({ g, sitios: sitiosMapa(), ir: p => irA(p), guardar: p => destinationEditor(null, p) })) res.innerHTML = '<p class="bad">Sin conexión: no se puede dibujar el mapa.</p>'; };
+    const pe = sheet.querySelector('.navparkedit'); if (pe) pe.onclick = () => { if (!window.VoyagerParkingEditor.abrir(g)) res.innerHTML = '<p class="bad">Edita con el coche parado y el mapa disponible.</p>'; };
     sheet.querySelector('.navadd').onclick = () => destinationEditor(null);
     const ed = sheet.querySelector('.navedit'); if (ed) ed.onclick = () => openSheet(!edit);
     const ms = sheet.querySelector('.navmas'); if (ms) ms.onclick = () => { verTodos = !verTodos; openSheet(); };
@@ -1411,10 +1531,11 @@
   $('#navGo').addEventListener('click', openSheet);
 
   // Si la app se recarga a mitad de camino, sigue guiando
-  const s0 = saved(); if (s0) { N.to = s0.to; N.dv = s0.dv || null; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = !!s0.zbeOk; paint(); }
-  setInterval(() => { if (N.to && !dash.hidden) paint(); }, 1000);
+  const s0 = saved(); if (s0) { N.to = s0.to; N.dv = s0.dv || null; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = false; paint(); }
+  setInterval(() => { if (N.to && N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); recheckRoute(gpsNow()); } if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { municipalitySearch, municipalityZones, zbeListSheet, driveAllowed, driveReason, recheckRoute, restrictionHits, rutaPropiaValida, destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
+
 

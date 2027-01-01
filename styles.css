@@ -1057,3 +1057,19 @@ html.nav-on :is(#frenoBar, .fuel-ask) { top: auto; bottom: calc(84px + env(safe-
 #lgSheet .lgguardar[hidden] { display: none; }
 #lgSheet .lgguardar { min-height: 48px; }
 
+
+/* Editor privado de aparcamientos: teléfono e iPad. */
+#peSheet { position:fixed;inset:0 0 var(--tabh) 0;z-index:1250;display:flex;flex-direction:column;background:#16171a;color:#f5f7fa; }
+#peSheet[hidden] {display:none} #peSheet header {display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 12px 8px;background:#1f2227;border-bottom:1px solid #3b4048;}
+#peSheet header div {flex:1;min-width:0} #peSheet header b{display:block;font-size:19px} #peSheet header small{font-size:12px;color:#a8b5c5;display:block}
+#peSheet button {font:600 14px system-ui;min-height:44px;background:#30343b;color:#e5e9f0;border:1px solid #474f5a;border-radius:12px;padding:7px 10px;}
+#peSheet .peclose {width:44px;font-size:26px;padding:0;} #peSheet .peplus,#peSheet .pesave{background:#2469ce;border-color:#438aeb;color:white;}
+.pefilters {display:flex;gap:6px;overflow-x:auto;padding:6px 12px;background:#1f2227;} #peSheet .pefilters button {white-space:nowrap;min-height:38px;} #peSheet .pefilters button.on {background:#294f7c;border-color:#61a1ed;}
+#peMap {flex:1 1 43%;min-height:170px;background:#29343c;} .pesheet {flex:0 1 55%;max-height:55%;overflow-y:auto;padding:12px 14px;overscroll-behavior:contain;background:#202328;}
+.pehead {display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;} .pehead b{font-size:18px}.pehead span{font-size:12px;color:#abb5c3;text-align:right;}
+#peSheet .perow {display:flex;width:100%;text-align:left;align-items:center;gap:9px;margin:6px 0;padding:9px;border-radius:12px;} .perow i,.pepin span{font-style:normal;display:inline-grid;place-items:center;width:30px;height:30px;color:white;border:2px solid #fff;border-radius:50%;font-weight:700;flex:none;box-shadow:0 2px 6px #0006;}.pepin{background:none;border:none;}.pepin.selected span{background:#ffbc53;color:#171719;width:36px;height:36px;border-color:#fff;}
+.perow span {flex:1;min-width:0} .perow small{display:block;color:#bbc4ce;font-size:12px;margin-top:3px}.perow em{font-size:22px;font-style:normal;}
+#peSheet .pepending {width:100%;background:#213b55;color:#a8d1ff;} .pesheet label{display:block;margin:8px 0;font-size:13px;font-weight:650;color:#d0d5df;}.pegrid{display:grid;grid-template-columns:1fr 1fr;gap:0 9px;}
+#peSheet input:not([type=checkbox]),#peSheet select,#peSheet textarea {display:block;width:100%;min-height:44px;margin-top:5px;border:1px solid #535d6a;border-radius:9px;padding:9px;background:#181b20;color:#fff;font-size:16px;box-sizing:border-box;} #peSheet select{padding:7px} #peSheet textarea{resize:vertical;min-height:60px}
+.pecheck{display:flex!important;align-items:center;gap:8px;} .pecheck input{width:24px;height:24px;} .pehint,.peerror{font-size:12px;line-height:1.35;color:#aeb8c6;margin:8px 0;}.peerror{color:#ffcb83}.peactions{display:flex;gap:8px}.peactions button{flex:1;} #peSheet .peback,#peSheet .pereset{width:100%;margin-top:7px;}
+@media (orientation:landscape) and (max-height:600px){ #peSheet{display:grid;grid-template-rows:auto auto 1fr;grid-template-columns:55% 45%;} #peSheet header,#peSheet .pefilters{grid-column:1/3;} #peMap{grid-column:1;grid-row:3;min-height:0} .pesheet{grid-row:3;grid-column:2;max-height:none;min-height:0;} }

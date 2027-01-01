@@ -37,6 +37,7 @@
     trips: [],
     itvChecks: {},
     destinations: [],
+    parkingEdits: {},
     turns: [],
     bumps: [],
     sounds: [],
@@ -1521,6 +1522,8 @@
     db.diary = byId(db.diary, data.diary).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 1500);
     for (const x of db.diary) if (!x.fin && fin[x.id]) x.fin = fin[x.id];
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
+    // Correcciones de aparcamiento: conservar la última observación por id, incluida la restauración del dato base.
+    for (const [k, x] of Object.entries(data.parkingEdits || {})) { const m = (db.parkingEdits = db.parkingEdits || {})[k]; if (x && typeof x.t === 'number' && (!m || x.t > (m.t || 0))) db.parkingEdits[k] = x; }
     // 1.1: toques en tus sitios (qué destinos usas de verdad) y sitios que no quieres que se propongan
     db.destGo = byId(db.destGo, data.destGo).sort((x, y) => (x.t || 0) - (y.t || 0)).slice(-300);
     for (const [k, x] of Object.entries(data.destPin || {})) { const m = (db.destPin = db.destPin || {})[k]; if (!m || (x.t || 0) > (m.t || 0)) db.destPin[k] = x; }
@@ -1884,3 +1887,4 @@
   if (trip) obdEvent('recarga');
   if (OBD.supported()) { OBD.setHint(db.car.obdProto); OBD.connect({ silent: true }).catch(() => status('')); }
 })();
+
