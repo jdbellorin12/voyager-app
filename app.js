@@ -37,6 +37,7 @@
     trips: [],
     itvChecks: {},
     destinations: [],
+    savedRoutes: {},
     parkingEdits: {},
     turns: [],
     bumps: [],
@@ -1522,6 +1523,8 @@
     db.diary = byId(db.diary, data.diary).filter(x => !gone.has(x.id)).sort((x, y) => (y.start || 0) - (x.start || 0)).slice(0, 1500);
     for (const x of db.diary) if (!x.fin && fin[x.id]) x.fin = fin[x.id];
     db.destinations = byId(db.destinations, data.destinations).filter(x => !gone.has(x.id));
+    // Rutas privadas: último cambio por ruta, no por el documento entero.
+    for (const [k,x] of Object.entries(data.savedRoutes || {})) { const m=(db.savedRoutes=db.savedRoutes||{})[k]; if(x && x.id===k && /^[A-Za-z0-9-]{1,100}$/.test(k) && Number.isFinite(x.t) && (!m||x.t>(m.t||0))) db.savedRoutes[k]=x; }
     // Correcciones de aparcamiento: conservar la última observación por id, incluida la restauración del dato base.
     for (const [k, x] of Object.entries(data.parkingEdits || {})) { const m = (db.parkingEdits = db.parkingEdits || {})[k]; if (x && typeof x.t === 'number' && (!m || x.t > (m.t || 0))) db.parkingEdits[k] = x; }
     // 1.1: toques en tus sitios (qué destinos usas de verdad) y sitios que no quieres que se propongan

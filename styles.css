@@ -1095,3 +1095,7 @@ html.nav-on :is(#frenoBar, .fuel-ask) { top: auto; bottom: calc(84px + env(safe-
 .navsanwarn{display:flex;flex-direction:column;gap:4px;padding:7px;margin:5px 0;background:#3c2d15;border:1px solid #aa8441;color:#ffe8b5;border-radius:10px;}
 .navsanwarn small{font-size:12px;line-height:1.2;}
 .navsanbtn{min-height:44px;width:100%;border:1px solid #ffd18a;border-radius:9px;background:#a45b0e;color:#fff;font:700 15px system-ui;padding:7px;}
+
+#peSheet .pedelete{width:100%;margin:7px 0;background:#55252d;border-color:#a44c5a;color:#ffe4e5;min-height:44px;} #peSheet .pedeletedrow{display:flex;align-items:center;gap:8px;padding:8px 0} .pedeletedrow span{flex:1;min-width:0} #peSheet .perecover{background:#234c39;border-color:#3ba877;color:#e3fff1;flex:none;min-height:44px}
+
+@media (max-width:430px){#peSheet .pefilters{gap:4px;padding:6px 6px} #peSheet .pefilters button{font-size:12px;padding:6px 7px;min-height:44px;flex:none}}

@@ -418,7 +418,7 @@
   function saved() { const s = lsGet(KEY, null); return s && NOW() - s.t < 4 * 3600000 ? s : null; }
   async function start(to, R, P, noToll, zbeOk) {
     if(parkScheduleBlocked(to,R)){window.VoyagerAparcar?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()+(R?tDur(R)*1000:0)});return;}
-    N.zbeOk = false; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
+    N.reportHold=null; N.zbeOk = false; N.note = null; N.zchk = NOW(); N.tchk = NOW() - 45000; N.offer = null; N.noOffer = 0; N.tried = {}; N.block = [];
     N.dv = null; N.dvDeja = null; N.busca = !to.vueltas && !!quiereVueltas(to); N.pre = null; N.sinV = false; N.desv = 0; N.sig = null; N.no = [];
     N.noToll = !!noToll; N.to = to; N.R = null; N.along = null; N.off = 0; N.err = ''; N.arrivedT = 0; N.lastTry = 0; N.park = P || { last: lastPark(to), list: [] };
     lsSet(KEY, { to, t: NOW(), noToll: N.noToll, zbeOk: false });
@@ -430,9 +430,45 @@
   function stop() { N.dv = null; N.dvDeja = null; N.pre = null; N.sig = null; N.no = []; N.to = null; N.R = null; N.along = null; N.park = null; lsSet(KEY, null); if (parkLayer) { parkLayer.remove(); parkLayer = null; } paint(); }
   const DV = () => window.VoyagerDesvio;   // v1.3: desvío para grabar una calle (desvio.js); N.dv = el que está en marcha
   function gpsNow() { const g = A() && A().gps(); return g && NOW() - g.t < 15000 ? g : null; }
+  function reportCandidate(to) {
+    if(!to)return null;
+    if(to.vueltas)return to.vueltas.Z[to.vueltas.i]?.lote||null;
+    if(to.propioParking?.punto||to.parking||(to.stop&&to.stop.fee!==3))return to;
+    return null;
+  }
+  async function onReportRecalc(action,record,candidate) {
+    if(!N.to||N.busy)return;
+    const to=N.to,B=to.vueltas,g=gpsNow(),PR=window.VoyagerParkingReports;
+    if(action==='reopen'){N.reportHold=null;paint();return;}
+    const activeReport=PR?.status(candidate||reportCandidate(to));if(activeReport&&N.reportHold===activeReport.at){paint();return;}
+    haltGuidance('Parking '+(action==='lleno'?'lleno':'cerrado')+'. Buscando otro.');
+    N.lastTry=NOW();
+    if(!g){guarda();paint();return;}
+    if(B){
+      const z=B.Z[B.i], interior=!!z?.interior;
+      if(z?.lote&&PR.blocked(z.lote)&&!interior)B.Z[B.i]={...z,lote:null};
+      if(B.parking&&PR.blocked(B.parking))B.parking=null;
+      if(B.tierra&&PR.blocked(B.tierra))B.tierra=null;
+      guarda();await otraVuelta(g,interior,false);return;
+    }
+    if(to.stop){
+      const z=ZB()?.list().find(q=>q.n===to.stop.zone),f=to.stop.final;
+      if(z&&f){
+        N.busy=true;paint();
+        let b;try{b=await bestStop(g,f,z,NOW(),to.stop.not||[]);}
+        finally{N.busy=false;}
+        if(N.to!==to)return;
+        if(!b||!driveAllowed(b.R)||window.VoyagerParkingEditor?.bloqueadoEn(b.p,NOW()+tDur(b.R)*1000,60)){N.reportHold=activeReport?.at??null;haltGuidance('Sin otro aparcamiento con ruta comprobada.');paint();return;}
+        await start(stopDest(b.p,f,z,to.stop.not||[]),b.R,null,N.noToll);return;
+      }
+    }
+    const f=to.destinoOriginal||to.de||{name:to.name,lat:to.lat,lon:to.lon};
+    if(!await buscar(f,g,null,true)){N.reportHold=activeReport?.at??null;haltGuidance('Sin otro parking comprobado. Abre Dónde aparcar.');paint();}
+  }
   async function reroute(first) {
     const g = gpsNow(); if (!N.to || N.busy) return;
     if (!g) { N.err = 'Esperando al GPS…'; paint(); return; }
+    if(window.VoyagerParkingReports?.blocked(reportCandidate(N.to))){await onReportRecalc(window.VoyagerParkingReports.status(reportCandidate(N.to))?.state,null,reportCandidate(N.to));return;}
     if (NOW() - N.lastTry < (first ? 0 : N.err ? 8000 : 3000)) return;   // v98: antes esperaba 8 s entre un cálculo y otro
     if (N.dv && DV()) { await DV().recalcula(g); return; }
     if (N.to.vueltas) { if (!first && await sigueVuelta(g)) return; await otraVuelta(g, false, !!N.R); return; }
@@ -443,7 +479,7 @@
       const hz = zbites(R)[0];
       if (hz) { const f = (N.to.stop && N.to.stop.final) || N.to, b = await bestStop(g, f, hz.z, hz.t); if (b) { N.to = stopDest(b.p, f, hz.z); R = b.R; lsSet(KEY, { to: N.to, t: NOW(), noToll: N.noToll }); N.note = { t: NOW(), txt: `ZBE de ${zName(hz.z.n)}: aparcas fuera` }; } }
       if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
-      if (parkScheduleBlocked(N.to,R)) { haltGuidance('Aparcamiento cerrado a la llegada. Busca otro.');return; }
+      if (parkScheduleBlocked(N.to,R)) { haltGuidance('Aparcamiento no disponible a la llegada. Busca otro.');return; }
       if (R.zbeAvoid && !first) N.note = { t: NOW(), txt: R.zbeAvoid.names.some(n=>n.startsWith('San Segundo ·'))?'Evito San Segundo: cierre comunicado':'Rodeo la ZBE de ' + R.zbeAvoid.names.join(' y ') };
       if (R.cutAvoid && !first) N.note = { t: NOW(), txt: 'Rodeo un corte' + (R.cutAvoid.hits[0] && R.cutAvoid.hits[0].where ? ': ' + R.cutAvoid.hits[0].where : '') };
       N.offer = null; N.tchk = NOW() - 45000;
@@ -528,10 +564,10 @@
   }
   // Empieza a buscar alrededor de c. `pre`: primera vuelta ya preparada mientras llegabas
   async function buscar(c, g, pre, antes) {
-    const hecho = pre && await pre.catch(() => null), P = hecho ? hecho.P : await VT().plan(c, false).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
-    N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: (hecho && hecho.visto) || {} } };
+    let hecho = pre && await pre.catch(() => null);if(hecho?.P?.Z?.[0]?.lote&&window.VoyagerParkingReports?.blocked(hecho.P.Z[0].lote))hecho=null;const P = hecho?.P || await VT().plan(c, false).catch(() => null); if (!N.to || !P) { N.pre = null; return false; }
+    N.to = { name: c.name, lat: c.lat, lon: c.lon, vueltas: { c, parkingMode:P.parkingMode, Z: P.Z, parking: P.parking, tierra: P.tierra, i: 0, n: hecho && hecho.R ? 1 : 0, t0: NOW(), tz: NOW(), visto: (hecho && hecho.visto) || {} } };
     N.arrivedT = 0; N.offer = null; N.along = null; N.off = 0; N.R = hecho && driveAllowed(hecho.R) ? hecho.R : null; N.pre = null; guarda(); stat('buscar'); limpiaP();
-    N.note = { t: NOW(), txt: `${antes ? 'Buscando sitio' : 'Es aquí'} · ${zonaTxt(N.to.vueltas.Z[0])}`, ok: true };
+    N.note = { t: NOW(), txt: `${antes ? 'Buscando sitio' : 'Es aquí'} · ${(N.to.vueltas.Z[0]?zonaTxt(N.to.vueltas.Z[0]):'Parking conocido')}`, ok: true };
     if (!N.R) { N.lastTry = 0; await otraVuelta(g); } else paint(); return true;
   }
   // v98 (Jesús 23/12: «mucho texto para leerlo mientras conduces»): lo que sale conduciendo, en cuatro o cinco palabras
@@ -542,11 +578,12 @@
     try {
       for (;;) {
         if (cambia) { B.i++; B.n = 0; B.tz = 0; cambia = false; }
-        const z = B.Z[B.i];
+        let z = B.Z[B.i];const PR=window.VoyagerParkingReports;
+        if(z?.lote&&PR?.blocked(z.lote)){if(z.interior){cambia=true;continue;}z=B.Z[B.i]={...z,lote:null};N.sig=null;}
         if (!z) {   // sin sitio en ninguna zona: al parking más cercano, si lo hay
-          const p = B.parking || B.tierra; if (!p) { B.i = 0; B.n = 0; B.tz = NOW(); N.note = { t: NOW(), txt: 'Sin más zonas: vuelvo a empezar' }; if (B.fin) throw new Error('sin calles'); B.fin = 1; continue; }
+          const p = [B.parking,B.tierra].find(x=>x&&!PR?.blocked(x)); if (!p&&!B.Z.length){B.sinAlternativa=true;haltGuidance('Sin otro parking comprobado. Abre Dónde aparcar.');return;} if (!p) { B.i = 0; B.n = 0; B.tz = NOW(); N.note = { t: NOW(), txt: 'Sin más zonas: vuelvo a empezar' }; if (B.fin) throw new Error('sin calles'); B.fin = 1; continue; }
           const R = await safeRoute(g, p, N.noToll); if (N.to !== de) return; if (!driveAllowed(R)) { haltGuidance(driveReason(R)); return; }
-          if(window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(R)*1000,60)){haltGuidance('Ese aparcamiento cierra durante la estancia. Busca otro.');return;}
+          if(window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(R)*1000,60)){haltGuidance('Ese aparcamiento no está disponible según tu mapa u horario. Busca otro.');return;}
           N.to = { name: p.name, lat: p.lat, lon: p.lon, saved: true, parking: 1, de: B.c, tierra: p.tierra ? null : B.tierra }; N.R = R; N.along = null; N.off = 0; N.err = ''; N.msg = '';
           N.note = { t: NOW() + 8000, txt: p.tierra ? 'Sin sitio. A uno gratis de tierra' : `Sin sitio. A ${p.name}${p.h1 != null ? ', ' + fmtE(p.h1) + '/h' : ''}` }; guarda(); limpiaP(); return;
         }
@@ -565,7 +602,7 @@
     if (z.lote && distM(g.lat, g.lon, z.lote.lat, z.lote.lon) < 60) B.visto.lote = NOW();
     // el tiempo de cada zona cuenta desde que llegas a ella; parado en un semáforo también cuenta, porque también esperas
     if (!B.tz && distM(g.lat, g.lon, z.lat, z.lon) < z.r) { B.tz = NOW(); guarda(); }
-    if (B.tz && NOW() - B.tz > VT().LIMITE && NOW() - N.lastTry > 8000) { otraVuelta(g, true); return; }
+    if (B.tz && NOW() - B.tz > (window.VoyagerParkingModes?.budget(z,B.c)||VT().LIMITE) && NOW() - N.lastTry > 8000) { otraVuelta(g, true); return; }
     const left = N.R && N.along != null ? N.R.total - N.along : 1e9;
     if(z.interior){if(left<18&&NOW()-N.lastTry>5000)otraVuelta(g,true);return;}
     if (left < 350 && !N.off && NOW() - N.lastTry > 3000) preparaSig();
@@ -592,7 +629,7 @@
     const p = lsGet(PREF, {})[llave(to)]; if (to.busca) return true; if (to.sitio) return null; if (p != null) return !!p;
     return !to.habit;
   }
-  const metaVueltas = to => ({ name: to.name, lat: to.lat, lon: to.lon, ...(to.stop ? { final: to.stop.final } : {}) });
+  const metaVueltas = to => ({ name: to.name, lat: to.lat, lon: to.lon, parkingMode:window.VoyagerParkingModes?.get(to), ...(to.stop ? { final: to.stop.final } : {}) });
 
   // Conduciendo, cada minuto: si hay algo cortado por delante se cambia de camino solo; si hay otro más rápido, se propone
   async function trafficTick(g) {
@@ -669,10 +706,11 @@
   function onGps(g) {
     olvida(g);
     if (!N.to) return;
+    const rc=reportCandidate(N.to),report=window.VoyagerParkingReports?.status(rc);if(report&&!N.busy){onReportRecalc(report.state,report,rc);return;}
     if (N.R && ZB() && typeof ZB().at === 'function') { const cur = N.R.steps.filter(s => s.at <= (N.along || 0)).pop(); try { const h = ZB().at(g.lat,g.lon,NOW(),cur && cur.ref || '').find(x => x.bites); if (h) { haltGuidance('Acceso restringido: ' + h.z.n + '. Detén la guía y comprueba la señalización.'); paint(); return; } } catch { haltGuidance('No puedo validar la posición. Guía detenida.'); paint(); return; } }
     if (N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); if (!recheckRoute(g)) { reroute(false); return; } }
     if (N.R && N.to.pk && DV() && DV().parking(g)) { paint(); return; }   // v1.7: dando la vuelta por dentro de un parking
-    if (!N.R) { if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
+    if (!N.R) { if(N.to?.vueltas?.sinAlternativa){paint();return;} if (!N.busy && NOW() - N.lastTry > 15000) reroute(true); return; }
     const L = locate(N.R, g, N.along); if (!L) return;
     const F = fuera(g, L);
     if (F.mal) {
@@ -802,6 +840,7 @@
     // v1.3: la calle para grabar, solo si no hay nada más importante que decir (una ZBE, un corte, otro camino)
     if (R && DV() && !N.arrivedT && !/navzbew|navswap|navtraf l[23]/.test(av)) av = DV().tira() || av;
     html += av || nota;
+    const PR=window.VoyagerParkingReports,rc=reportCandidate(N.to),pos=gpsNow();if(PR&&rc&&!N.busy&&pos){const pt=PR.candidate(rc);if(pt&&distM(pos.lat,pos.lon,pt.lat,pt.lon)<650)html+=PR.controls(rc,NOW(),{showName:true});}
     if(R&&!N.arrivedT)html+=sanButton(R,false,along,1200,N.zh);
     if (N.arrivedT) kind = 'white';
     if (ban.dataset.k !== kind) ban.dataset.k = kind;
@@ -809,7 +848,7 @@
     const lb = document.getElementById('itvLockBar'), off = lb && !lb.hidden ? Math.max(0, lb.getBoundingClientRect().bottom - view.getBoundingClientRect().top) : 0;
     const top = off ? off + 6 + 'px' : '';
     if (ban.style.top !== top) ban.style.top = top;
-    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; }
+    if (html !== lastHtml) { ban.innerHTML = html; lastHtml = html; window.VoyagerParkingReports?.bind(ban,()=>reportCandidate(N.to),onReportRecalc); }
     const nh = ban.offsetHeight + off + 'px'; if (dash.style.getPropertyValue('--navh') !== nh) dash.style.setProperty('--navh', nh);
     paintMap();
   }
@@ -937,7 +976,7 @@
     const d = D(); if (!d) return null; let best = null;
     for (const x of d.diary || []) {
       const L = x.line; if (!L || L.length < 2) continue;
-      const b = L[L.length - 1], dd = distM(b[0], b[1], to.lat, to.lon);
+      const b = L[L.length - 1], dd = distM(b[0], b[1], to.lat, to.lon); if(window.VoyagerParkingEditor?.eliminadoEn?.({lat:b[0],lon:b[1]}))continue;
       if (dd <= 400 && (!best || x.start > best.t)) best = { lat: b[0], lon: b[1], t: x.start, d: dd };
     }
     return best;
@@ -1104,11 +1143,11 @@
   // terminar cerca (≤ 300 m, al menos 2 veces), el destino pasa a ser el sitio donde aparcas de verdad.
   function habitPoint(to) {
     // solo para tus destinos guardados: un sitio nuevo buscado nunca se cambia por otro donde sueles aparcar
-    const d = D(); if (!d || !to || to.habit || !to.saved) return to;
+    const d = D(); if (!d || !to || to.habit || to.explicitPoint || !to.saved) return to;
     const ends = [];
     for (const x of d.diary || []) {
       const L = x.line; if (!L || L.length < 2) continue;
-      const b = L[L.length - 1]; if (distM(b[0], b[1], to.lat, to.lon) <= 300) ends.push(b);
+      const b = L[L.length - 1]; if(window.VoyagerParkingEditor?.eliminadoEn?.({lat:b[0],lon:b[1]}))continue; if (distM(b[0], b[1], to.lat, to.lon) <= 300) ends.push(b);
     }
     if (ends.length < 2) return to;
     // el sitio con más finales de viaje a menos de 60 m (así uno raro no lo mueve)
@@ -1158,7 +1197,7 @@
       !!(to.propioParking?.hours&&E.scheduleOpen(to.propioParking.hours,t,m)===false);
   }
   async function preview(to, opts = {}) {
-    const { pre } = opts; if (!to.stop && !to.propioParking) to = habitPoint(to);
+    const { pre } = opts; const PM=window.VoyagerParkingModes; if (!to.stop && !to.propioParking && (!PM||PM.get(to)==='habitual')) {const original=to;to=habitPoint(to);if(to!==original&&PM)to={...to,parkingModeOrigin:{name:original.name,lat:original.lat,lon:original.lon,saved:original.saved}};}
     const PA = window.VoyagerAparcar;
     if (!to.stop && !to.propioParking && PA && PA.propioConocido) { const p = PA.propioConocido(to); if (p) to = { ...to, propioParking: { n: p.n, plazas: p.plazas, conocido: true }, destinoOriginal: { ...to } }; }
     sheet.hidden = false;
@@ -1204,7 +1243,7 @@
       }
     }
     if(parkScheduleBlocked(to,R)) {
-      box.innerHTML='<div class="navfine no">Aparcamiento cerrado a la llegada o durante la estancia prevista.</div><button class="navwalkbtn navpkbtn">Buscar otro aparcamiento</button>';
+      box.innerHTML='<div class="navfine no">Aparcamiento oculto o no disponible a la llegada o durante la estancia prevista.</div><button class="navwalkbtn navpkbtn">Buscar otro aparcamiento</button>';
       box.querySelector('.navpkbtn').onclick=()=>PA?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()+(R?tDur(R)*1000:0)});
       return;
     }
@@ -1243,7 +1282,7 @@
       if (!R || !restrictionHits(R)) return '<div class="navfine eh">Ruta sin validar. No se inicia la guía.</div>';
       const F = Q => zbites(Q);
       const a = F(R), two = T && T.hasToll && altOk(), b = two ? F(X.alt) : a;
-      if (!a.length && !b.length) return (restrictionHits(R)||[]).some(h=>h.variableClosure&&h.precautionWindow)?'<div class="navfine ok">Ruta disponible · cierre de San Segundo no confirmado</div>':'<div class="navfine ok">Sin cruce de restricciones cartografiadas</div>';
+      if (!a.length && !b.length) return '';
       const all = a.length ? a : b, name = [...new Set(all.map(h => h.z.n))].slice(0, 2).join(' y '), sure = all.some(h => h.st === 'multa');
       const only = two && !a.length ? ' si vas sin peaje' : two && !b.length ? ' si vas con peaje' : '';
       const inside = all.some(h => h.at > (a.length ? R : X.alt).total - 60);
@@ -1280,19 +1319,20 @@
         : `<div class="navone"><b>${eur0(f1)}<small> de diésel</small></b><span>${min != null ? hmS(min * 60) : '—'}</span></div>`;
       const S = to.stop, stopTop = S ? `<div class="navfine no">⛔ Acceso restringido: ${esc(zName(S.zone))}</div><div class="navstop"><small>Te llevo a aparcar fuera de la zona</small><b>${esc(to.name)}</b><span>A ${stopHow(S).txt}</span></div>` : '';
       const av = R && R.zbeAvoid && driveAllowed(R) ? `<div class="navfine ok">✓ ${R.zbeAvoid.names.some(n=>n.startsWith('San Segundo ·'))?'Ruta cambiada: evita San Segundo (cierre comunicado)':'Ruta cambiada: rodea la ZBE de '+esc(R.zbeAvoid.names.join(' y '))}${R.zbeAvoid.extra > 90 ? ` <small>${hm(R.zbeAvoid.extra * 1.15 / 60)} más</small>` : ''}</div>` : '';
-      box.innerHTML = stopTop + (to.propioParking ? `<div class="navfine ok">🅿 ${esc(to.propioParking.n)}<small>${to.propioParking.punto ? 'Destino: parking del establecimiento' : 'Sigue las señales del parking al llegar; no buscaré en calles'}${to.propioParking.plazas ? ' · ' + to.propioParking.plazas + '+ plazas publicadas' : ''}. Disponibilidad sin comprobar.</small></div>` : '') + (R ? '' : '<p class="bad">Sin ruta validada: vuelve a calcular antes de salir.</p>') + main + (av || fineHtml()) + sanButton(R,!!ZB()?.sanSegundoClosed?.()) + coverageHtml(to,R) + trafTop()
+      box.innerHTML = stopTop + (to.propioParking ? `<div class="navfine ok">🅿 ${esc(to.propioParking.n)}<small>${to.propioParking.punto ? 'Destino: parking del establecimiento' : 'Sigue las señales del parking al llegar; no buscaré en calles'}${to.propioParking.plazas ? ' · ' + to.propioParking.plazas + '+ plazas publicadas' : ''}. Disponibilidad sin comprobar.</small></div>` : '') + (R ? '' : '<p class="bad">Sin ruta validada: vuelve a calcular antes de salir.</p>') + main + (av || fineHtml()) + (window.VoyagerParkingReports?.controls(reportCandidate(to),NOW(),{showName:true})||'') + sanButton(R,!!ZB()?.sanSegundoClosed?.()) + trafTop()
         + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button></div>' : '')
         + (toll ? '' : `<button class="primary navgo navbig"${driveAllowed(R) ? '' : ' disabled'}>Vamos</button>`)
         + ((walk || !driveAllowed(R)) ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
-        + (qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>Primero la puerta; luego calles gratis, calles de pago y, al final, un parking</small></span></label>` : '')
+        + (qv != null ? (PM?PM.render(to.destinoOriginal||to):'') : '')
+        + (qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>El modo elegido organiza la búsqueda; no garantiza que haya un hueco libre</small></span></label>` : '')
         + (canPark ? '<button class="navwalkbtn navpkbtn">Dónde aparcar</button>' : '')
         + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
         + `<div class="navsum">${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
         // solo ida; la vuelta, entre paréntesis (mismo camino y mismo peaje al revés)
         // lo que pagas en el viaje (gasoil + peaje); aparte, lo que «toca» de los gastos fijos (seguro, taller, ITV…)
         + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
-        + trafMore() + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
+        + trafMore() + coverageHtml(to,R) + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
         box.querySelectorAll('.navalt').forEach(b => b.onclick = async () => {
           const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
@@ -1304,7 +1344,9 @@
           } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
         });
       }
+      window.VoyagerParkingReports?.bind(box,()=>reportCandidate(to),()=>{const f=to.destinoOriginal||to.stop?.final||to.de;if(f){preview(f);return;}sheet.hidden=true;window.VoyagerAparcar?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()});});
       const sb=box.querySelector('[data-san]');if(sb)sb.onclick=()=>{if(reportSanClosed(sb.dataset.san==='closed'))preview(to.destinoOriginal||to.stop?.final||to);};
+      if(PM&&qv!=null)PM.bind(box,to.destinoOriginal||to,x=>{to.parkingMode=x;if(x!=='habitual'){qv=true;to.busca=1;const check=box.querySelector('.navvuq input');if(check)check.checked=true;if(to.parkingModeOrigin&&to.habit){preview({...to.parkingModeOrigin,parkingMode:x,busca:1});}}});
       const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
       box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } if(parkScheduleBlocked(to,R)){preview(to,{pre:R});return;} sheet.hidden = true; start(to, R, P, false); };
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => { if (driveAllowed(X.better.R)) preview(to, { pre: X.better.R }); else draw(); };
@@ -1492,7 +1534,7 @@
     const hab = LG && !edit ? LG.habituales(dests, w).filter(p => !(g && distM(g.lat, g.lon, p.lat, p.lon) < 150)) : [];
     sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>¿A dónde vamos?</h3><div class="navtools">${LG ? '<button class="navzbebtn navtrbtn navmapbtn">Mapa</button>' : ''}${TR() ? '<button class="navzbebtn navtrbtn navtraf1">Tráfico</button>' : ''}<button class="navzbebtn navzbe1">ZBE</button>${window.VoyagerParkingEditor ? '<button class="navzbebtn navparkedit">Parkings</button>' : ''}</div>
       <form class="navq"><input type="search" placeholder="Sitio, dirección o cita" enterkeyhint="search" autocomplete="off"><button class="primary">Buscar</button></form>
-      <div class="navres"></div><div class="navcita"></div><div class="navlistas"><button type="button" class="navgoon navadd">＋ Añadir destino</button>
+      <div class="navres"></div><div class="navcita"></div><div class="navlistas">${window.VoyagerSavedRoutes ? '<button type="button" class="navgoon navsavedroutes">☷ Rutas guardadas</button>' : ''}<button type="button" class="navgoon navadd">＋ Añadir destino</button>
       ${dests.length ? `<div class="navgrp">Tus sitios <button class="navedit">${edit ? 'Hecho' : 'Editar'}</button></div>` + (edit ? dests.map((x, i) => ({ x, i })) : usados).map(row).join('') : ''}
       ${!edit && sin.length ? `<button class="navmas" aria-expanded="${verTodos}">${verTodos ? 'Esconder los que no usas' : `Los que no usas (${sin.length})`}</button>` + (verTodos ? sin.map(row).join('') : '') : ''}
       ${hab.length ? '<div class="navgrp">Vas mucho y no lo tienes guardado</div>' + hab.map((p, i) => `<div class="navhr"><button class="navrow" data-h="${i}"><span class="navi">＋</span><span><span class="navhn">Mirando qué sitio es…</span><br><small>${p.n} viajes en 60 días</small></span></button><button class="navno" data-hn="${i}" aria-label="No proponer este sitio">✕</button></div>`).join('') : ''}
@@ -1507,6 +1549,7 @@
     const faltan = dests.filter(x => !w[x.id] && !geoTry.has(x.query)); faltan.forEach(x => geoTry.add(x.query));
     if (faltan.length) geoAll(faltan).then(() => { if (quieta()) openSheet(edit); });
     sheet.querySelector('.navzbe1').onclick = zbeListSheet;
+    const sr=sheet.querySelector('.navsavedroutes'); if(sr)sr.onclick=()=>{busN++;window.VoyagerSavedRoutes.open();};
     const tb = sheet.querySelector('.navtraf1'); if (tb) tb.onclick = trafSheet;
     const mb = sheet.querySelector('.navmapbtn'); if (mb) mb.onclick = () => { if (!LG.abrir({ g, sitios: sitiosMapa(), ir: p => irA(p), guardar: p => destinationEditor(null, p) })) res.innerHTML = '<p class="bad">Sin conexión: no se puede dibujar el mapa.</p>'; };
     const pe = sheet.querySelector('.navparkedit'); if (pe) pe.onclick = () => { if (!window.VoyagerParkingEditor.abrir(g)) res.innerHTML = '<p class="bad">Edita con el coche parado y el mapa disponible.</p>'; };
@@ -1584,7 +1627,7 @@
   setInterval(() => { if (N.to && N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); recheckRoute(gpsNow()); } if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,
-    _t: { sanButton,reportSanClosed,municipalitySearch, municipalityZones, zbeListSheet, driveAllowed, driveReason, recheckRoute, restrictionHits, rutaPropiaValida, destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
+    _t: { reportCandidate,onReportRecalc,sanButton,reportSanClosed,municipalitySearch, municipalityZones, zbeListSheet, driveAllowed, driveReason, recheckRoute, restrictionHits, rutaPropiaValida, destQuery, destPoint, writeDest, destinationEditor, reroute, evita, zbites, noPasa, guarda, stat, start, stop, preview, routeFrom, safeRoute, followAlt, live, hitsOf, trafSheet, trafficTick, takeOffer, paint, stopsFor, bestStop, review, buscar, otraVuelta, rutaVuelta, aparcado, quiereVueltas, parseRoute, locate, nextSteps, stepText, lanesHtml, remainSec, decodePoly, N, onGps } };
 })();
 
 

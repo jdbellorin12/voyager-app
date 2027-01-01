@@ -1,0 +1,10 @@
+/* Reports are local temporary availability, deliberately not red ZBE/road-ban chips. */
+.vpr-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.vpr-controls small{flex:1 0 100%;font-size:.77rem;line-height:1.25;color:inherit;opacity:.85}
+.vpr-controls button{flex:1;min-width:0;min-height:44px;padding:8px 6px;border-radius:10px;border:1px solid #b68b3c;background:#3d3424;color:#fff4d8;font-size:.84rem;font-weight:650;line-height:1.1;cursor:pointer;touch-action:manipulation}
+.vpr-controls button:disabled{opacity:.5;cursor:default}
+.vpr-controls .vpr-open{border-color:#5d8e7d;background:#233d36;color:#e4ffef}
+.vpr-active small{color:#f2c56e}
+#navVu .vpr-controls{margin:5px 0 0}
+#navVu .vpr-controls button{min-height:44px}
+#navBan .vpr-controls{padding:0 10px 6px;box-sizing:border-box}

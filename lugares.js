@@ -216,7 +216,7 @@
     const { p, op } = S, ir = q$('.lgir');
     q$('.lgn').textContent = p ? p.name || 'Mirando qué hay aquí…' : 'Toca el mapa para elegir un sitio';
     const lejos = p && op.g ? 'A ' + fmtD(dist(op.g, p)) + ' en línea recta' : '';
-    q$('.lgd').textContent = p ? [p.donde, S.nuevo ? lejos : ''].filter(Boolean).join(' · ') : 'Muévelo con un dedo y acércalo con dos.';
+    q$('.lgd').textContent = op.segments?.length ? 'Azul: en coche · verde discontinuo: a pie' : p ? [p.donde, S.nuevo ? lejos : ''].filter(Boolean).join(' · ') : 'Muévelo con un dedo y acércalo con dos.';
     q$('.lgguardar').hidden = !p || !op.guardar || !!p.saved;
     ir.hidden = !p; ir.textContent = op.boton && (S.nuevo || op.confirmar) ? op.boton : p && !S.nuevo ? (op.R ? 'Volver a la ruta' : 'Volver') : 'Ir aquí';
   }
@@ -238,15 +238,16 @@
     if (capa) capa.remove(); capa = L.layerGroup().addTo(map); pin.remove();
     if (op.alt && op.alt.pts) L.polyline(op.alt.pts, { color: '#7b8794', weight: 6, opacity: .75, interactive: false }).addTo(capa);
     if (op.R) L.polyline(op.R.pts, { color: '#1a6df0', weight: 7, opacity: .9, interactive: false }).addTo(capa);
+    for (const seg of op.segments||[]) if(seg.pts?.length>=2) L.polyline(seg.pts,{color:seg.mode==='walk'?'#15945b':'#1a6df0',weight:seg.mode==='walk'?5:7,dashArray:seg.mode==='walk'?'8 7':null,opacity:.95,interactive:false}).addTo(capa);
     for (const x of op.sitios || []) {
       if (S.p && dist(S.p, x) < 30) continue;
-      L.marker([x.lat, x.lon], { icon: L.divIcon({ className: 'lgsit', iconSize: [28, 28], iconAnchor: [14, 14], html: `<span class="${x.saved ? 'g' : ''}">${x.saved ? '★' : '•'}</span>` }) }).addTo(capa)
+      L.marker([x.lat, x.lon], { icon: L.divIcon({ className: 'lgsit', iconSize: [28, 28], iconAnchor: [14, 14], html: `<span class="${x.saved ? 'g' : ''}">${x.parking?'P':x.saved ? '★' : '•'}</span>` }) }).addTo(capa)
         .bindTooltip(esc(x.name), { direction: 'top', offset: [0, -12], className: 'lgtip' }).on('click', () => elige(null, Object.assign({}, x)));
     }
     if (op.g) L.circleMarker([op.g.lat, op.g.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f8bff', fillOpacity: 1, interactive: false }).addTo(capa);
     if (S.p) pin.setLatLng([S.p.lat, S.p.lon]).addTo(map);
     map.invalidateSize(false);
-    const pts = op.R ? op.R.pts : [...(op.encuadra || []).map(x => [x.lat, x.lon]), ...(S.p ? [[S.p.lat, S.p.lon]] : [])];
+    const pts = op.segments?.length ? op.segments.flatMap(s=>s.pts||[]) : op.R ? op.R.pts : [...(op.encuadra || []).map(x => [x.lat, x.lon]), ...(S.p ? [[S.p.lat, S.p.lon]] : [])];
     if (pts.length > 1) map.fitBounds(pts, { padding: [44, 44], maxZoom: 16, animate: false }); else map.setView(pts[0] || (op.g ? [op.g.lat, op.g.lon] : [40.6565, -4.7003]), pts.length ? 17 : 15, { animate: false });
     q$('.lgyo').hidden = !op.g; panel(); return true;
   }
