@@ -1048,3 +1048,12 @@ html.nav-on :is(#frenoBar, .fuel-ask) { top: auto; bottom: calc(84px + env(safe-
 @media (orientation: landscape) and (max-height: 559px) { #pieCard { top: 8px; } #pieSheet { flex-direction: row; } #pieMap { flex: 1 1 60%; } #pieSheet .appanel { flex: 1 1 40%; max-height: none; padding-top: 64px; } }
 /* con una tarjeta en medio, la pregunta de las ruedas espera: antes salía encima de los botones */
 #dash:has(#azCard:not([hidden]), #pieCard:not([hidden]), #recuerda:not([hidden])) #tyQuick { display: none; }
+
+/* Gestión de destinos sin arrancar la navegación */
+.navdestedit label { display: block; font-size: 15px; font-weight: 600; }
+#dash .navdestedit .navdestname { display: block; width: 100%; margin-top: 6px; min-height: 48px; padding: 8px 12px; font-size: 17px; border-radius: 12px; }
+#dash .navdestsave, #dash .navdestback, #dash .navadd, #dash .navdestmap { display: block; width: 100%; min-height: 48px; margin: 8px 0; }
+#dash .navdestsave:disabled { opacity: .45; }
+#lgSheet .lgguardar[hidden] { display: none; }
+#lgSheet .lgguardar { min-height: 48px; }
+
