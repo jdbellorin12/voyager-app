@@ -1197,21 +1197,21 @@
       !!(to.propioParking?.hours&&E.scheduleOpen(to.propioParking.hours,t,m)===false);
   }
   async function preview(to, opts = {}) {
-    const { pre } = opts; const PM=window.VoyagerParkingModes; if (!to.stop && !to.propioParking && (!PM||PM.get(to)==='habitual')) {const original=to;to=habitPoint(to);if(to!==original&&PM)to={...to,parkingModeOrigin:{name:original.name,lat:original.lat,lon:original.lon,saved:original.saved}};}
+    const { pre } = opts; const mobility=window.VoyagerMobility, received=!!opts.origin; const PM=window.VoyagerParkingModes; if (!to.stop && !to.propioParking && (!PM||PM.get(to)==='habitual')) {const original=to;to=habitPoint(to);if(to!==original&&PM)to={...to,parkingModeOrigin:{name:original.name,lat:original.lat,lon:original.lon,saved:original.saved}};}
     const PA = window.VoyagerAparcar;
     if (!to.stop && !to.propioParking && PA && PA.propioConocido) { const p = PA.propioConocido(to); if (p) to = { ...to, propioParking: { n: p.n, plazas: p.plazas, conocido: true }, destinoOriginal: { ...to } }; }
     sheet.hidden = false;
     busN++; sheet.innerHTML = `<div class="dsheet-in navsheet"><button class="dsheet-x" aria-label="Cerrar">✕</button><h3>${esc((to.stop ? to.stop.final.name : to.name) || 'Destino')}</h3>${to.saved ? '' : '<button class="navsave">☆ Guardar</button>'}<div class="navprev"><p class="hint">Calculando la ruta…</p></div></div>`;
     sheet.querySelector('.dsheet-x').onclick = () => { sheet.hidden = true; };
-    const sv = sheet.querySelector('.navsave');
+    const sv = sheet.querySelector('.navsave');if(received&&sv)sv.hidden=true;
     if (sv) sv.onclick = () => {   // 1.1: se guarda con el nombre que tú le pongas
       const f = document.createElement('form'); f.className = 'navq navname';
       f.innerHTML = `<input type="text" maxlength="60" aria-label="Nombre del sitio" value="${esc(String((to.stop ? to.stop.final.name : to.name) || '').split(',')[0])}"><button class="primary">Guardar</button>`;
       sv.replaceWith(f); f.querySelector('input').select();
       f.onsubmit = ev => { ev.preventDefault(); const t = (to.stop && to.stop.final) || to.destinoOriginal || to; if (saveDest(Object.assign({}, t, { name: f.querySelector('input').value.trim() || t.name }))) { sv.textContent = '★ Guardado'; sv.disabled = true; f.replaceWith(sv); } };
     };
-    const box = sheet.querySelector('.navprev'), g = gpsNow();
-    if (!g) { sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
+    const box = sheet.querySelector('.navprev'), g = opts.origin || gpsNow();
+    if (!g) { if(received){box.textContent='Origen no disponible.';return;} sheet.hidden = true; start(to); return; }   // sin GPS aún: se guía en cuanto llegue
     let R = pre || null; if (!R) try { R = await safeRoute(g, to); } catch {}
     if (sheet.hidden || !box.isConnected) return;
     // v83: destino dentro de una ZBE que multa a esa hora: se avisa y se propone el aparcamiento más cercano de fuera
@@ -1220,7 +1220,7 @@
       if (hz) {
         box.innerHTML = `<div class="navfine no">⛔ Acceso restringido: ${esc(zName(hz.z.n))}</div><p class="hint">Buscando dónde aparcar fuera…</p>`;
         const b = await bestStop(g, to, hz.z, hz.t); if (sheet.hidden || !box.isConnected) return;
-        if (b && driveAllowed(b.R)) { preview(stopDest(b.p, to, hz.z), { pre: b.R }); return; }
+        if (b && driveAllowed(b.R)) { preview(stopDest(b.p, to, hz.z), { ...opts, pre: b.R }); return; }
       }
     }
     // Prioriza el aparcamiento propio solo tras comprobar una ruta que llega a la superficie del mapa,
@@ -1253,7 +1253,7 @@
     const km = R ? R.total / 1000 : distM(g.lat, g.lon, to.lat, to.lon) * 1.3 / 1000;
     const minOf = () => R ? Math.max(1, Math.round(tDur(R) / 60)) : null; let min = minOf();
     const c = costPerKm(km), f = FR();
-    const walkTo = to.destinoOriginal || to, walkKm = Math.min(km, distM(g.lat, g.lon, walkTo.lat, walkTo.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
+    const walkTo = to.stop?.final || to.destinoOriginal || to.parkingModeOrigin || to, walkKm = Math.min(km, distM(g.lat, g.lon, walkTo.lat, walkTo.lon) * 1.25 / 1000), walkMin = Math.round(walkKm / f.walkKmh * 60);
     const walk = walkKm <= f.walkKm;
     const CP = window.VoyagerAparcar && !to.stop && window.VoyagerAparcar.ciudad(to.lat, to.lon), canPark = !!(CP && (CP.c.s.length || CP.c.p.length));
     let qv = quiereVueltas(to);
@@ -1308,7 +1308,7 @@
     };
     const draw = () => {
       min = minOf();
-      const open = !!box.querySelector('details[open]'), toll = T && T.hasToll;
+      const carOpen = !!box.querySelector('.mob-caropts:not([hidden])'), open = !!box.querySelector('.navmore[open]'), toll = T && T.hasToll;
       const f1 = R ? fuelOf(R, X.up, c, fp).eur : km * c.fuel, f2 = X.alt ? fuelOf(X.alt, X.up2, c, fp).eur : 0;
       // el total, el tiempo y de qué sale el total: diésel (aproximado) y peaje (tarifa oficial guardada)
       const opt = (cls, tit, fuel, tl, sec) => { const d = Math.max(1, Math.round(fuel)); return `<button class="navopt ${cls}"${driveAllowed(cls.includes('navnotoll') ? X.alt : R) ? '' : ' disabled'}><small>${tit}</small><b>${eur0(d + tl)}</b><span>${sec}</span>`
@@ -1323,9 +1323,10 @@
         + (S && S.alts && S.alts.length ? `<div class="navalts"><small>O si prefieres</small>${S.alts.map((p, i) => `<button class="navalt" data-alt="${i}"><b>${esc(p.name)}</b><span>${feeTxt(p)} · a ${fmtD(p.d)} del destino${p.tr ? ' · ' + esc(p.tr) : ''}</span></button>`).join('')}</div>` : '')
         + (S ? '<div class="navtwo"><button class="navother">Otro aparcamiento</button></div>' : '')
         + (toll ? '' : `<button class="primary navgo navbig"${driveAllowed(R) ? '' : ' disabled'}>Vamos</button>`)
-        + ((walk || !driveAllowed(R)) ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
-        + (qv != null ? (PM?PM.render(to.destinoOriginal||to):'') : '')
-        + (qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>El modo elegido organiza la búsqueda; no garantiza que haya un hueco libre</small></span></label>` : '')
+        + ((!mobility && (walk || !driveAllowed(R))) ? `<button class="navwalkbtn">🥾 Andando: ${hm(walkMin)}</button>` : '')
+        + (mobility?'<section class="mob-compare" aria-label="Comparacion de transporte"></section>':'')
+        + (!received && qv != null ? (PM?PM.render(to.destinoOriginal||to):'') : '')
+        + (!received && qv != null ? `<label class="navvuq"><input type="checkbox"${qv ? ' checked' : ''}><span><b>Buscar sitio al llegar</b><small>El modo elegido organiza la búsqueda; no garantiza que haya un hueco libre</small></span></label>` : '')
         + (canPark ? '<button class="navwalkbtn navpkbtn">Dónde aparcar</button>' : '')
         + `<details class="navmore"${open ? ' open' : ''}><summary>Ver detalle</summary>`
         + `<div class="navsum">${fmtD(km * 1000)}${min != null ? ` · llegas a las ${hhmm(NOW() + min * 60000)}` : ''}</div>`
@@ -1333,6 +1334,20 @@
         // lo que pagas en el viaje (gasoil + peaje); aparte, lo que «toca» de los gastos fijos (seguro, taller, ITV…)
         + `<div class="navcost">Solo ida: <b>~${fmtE(f1 + (T ? T.eur : 0))}</b> <small>(ida y vuelta ~${fmtE(2 * (f1 + (T ? T.eur : 0)))})</small><br><small>${fmtE(f1)} de gasoil${c.road ? ' (tu media en carretera)' : ''}${toll ? ` + ${fmtE(T.eur)} de peaje` : ''}${c.guess ? ', aproximado' : ` · con seguro, taller, ITV y demás repartidos por km: ~${fmtE(km * c.all + (T ? T.eur : 0))}`}</small></div>`
         + trafMore() + coverageHtml(to,R) + zbeHtml(R) + tollHtml(T, tollFirstT()) + cmpHtml() + parkHtml(P) + '</details>';
+      if(received){
+        const p=document.createElement('p');p.className='hint';p.textContent='Ruta recibida desde Avilabus: '+(g.name||'origen enviado')+'. Vista previa; no se inicia la navegacion.';
+        box.prepend(p);
+      }
+      let carPanel=null;
+      if(mobility){
+        carPanel=document.createElement('section');carPanel.className='mob-caropts';carPanel.hidden=!carOpen;
+        const compare=box.querySelector('.mob-compare');
+        const nodes=[...box.children].filter(x=>x.matches('.navopts,.navone,.navalts,.navtwo,.navgo,.pmodes,.navvuq,.navpkbtn,.navmore'));
+        for(const x of nodes)carPanel.append(x);
+        compare.after(carPanel);
+      }
+      const mountMob=()=>mobility?.mount(box.querySelector('.mob-compare'),{a:{...g,name:g.name||'Mi ubicacion'},b:walkTo,when:opts.when||NOW(),walk:walkMin,onCar:()=>{if(carPanel){carPanel.hidden=false;carPanel.scrollIntoView?.({block:'nearest',behavior:'smooth'});}},car:{allowed:driveAllowed(R),minutes:min,fuel:f1+(T?T.eur:0),walk:to.stop?stopHow(to.stop).w:to.propioParking?.punto?Math.round(distM(to.lat,to.lon,walkTo.lat,walkTo.lon)*1.25/75):0,search:!!qv,mode:PM?.policy(to).name,budget:PM?.policy(to).budget||8,parking:to.propioParking?.punto?'tarifa no confirmada':null}});
+      mountMob();
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
         box.querySelectorAll('.navalt').forEach(b => b.onclick = async () => {
           const p = S.alts[+b.dataset.alt], z = ZB().list().find(x => x.n === S.zone), sp = b.querySelector('span'); sp.textContent = 'Calculando la ruta…';
@@ -1340,19 +1355,20 @@
             const Q = await safeRoute(g, p); if (sheet.hidden || !box.isConnected) return;
             if (!driveAllowed(Q)||window.VoyagerParkingEditor?.bloqueadoEn(p,NOW()+tDur(Q)*1000,60)) { sp.textContent = 'Ruta o horario de este aparcamiento bloqueado'; b.disabled = true; return; }
             const yo = { lat: to.lat, lon: to.lon, name: to.name, d: S.d, tr: S.tr, trm: S.trm, fee: S.fee, nota: S.nota, x: S.x };
-            preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { pre: Q });
+            preview(stopDest(Object.assign({}, p, { alts: [yo, ...S.alts.filter(q => q !== p)] }), S.final, z, S.not), { ...opts, pre: Q });
           } catch { sp.textContent = 'Sin conexión, prueba otra vez'; }
         });
       }
       window.VoyagerParkingReports?.bind(box,()=>reportCandidate(to),()=>{const f=to.destinoOriginal||to.stop?.final||to.de;if(f){preview(f);return;}sheet.hidden=true;window.VoyagerAparcar?.abrir({lat:to.lat,lon:to.lon,n:to.name,t:NOW()});});
       const sb=box.querySelector('[data-san]');if(sb)sb.onclick=()=>{if(reportSanClosed(sb.dataset.san==='closed'))preview(to.destinoOriginal||to.stop?.final||to);};
-      if(PM&&qv!=null)PM.bind(box,to.destinoOriginal||to,x=>{to.parkingMode=x;if(x!=='habitual'){qv=true;to.busca=1;const check=box.querySelector('.navvuq input');if(check)check.checked=true;if(to.parkingModeOrigin&&to.habit){preview({...to.parkingModeOrigin,parkingMode:x,busca:1});}}});
-      const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); };
-      box.querySelector('.navgo').onclick = () => { if (!driveAllowed(R)) { draw(); return; } if(parkScheduleBlocked(to,R)){preview(to,{pre:R});return;} sheet.hidden = true; start(to, R, P, false); };
+      if(PM&&qv!=null)PM.bind(box,to.destinoOriginal||to,x=>{to.parkingMode=x;if(x!=='habitual'){qv=true;to.busca=1;const check=box.querySelector('.navvuq input');if(check)check.checked=true;mountMob();if(to.parkingModeOrigin&&to.habit){preview({...to.parkingModeOrigin,parkingMode:x,busca:1});}}});
+      const q = box.querySelector('.navvuq input'); if (q) q.onchange = () => { qv = q.checked; to.busca = qv ? 1 : undefined; if (!qv) to.sitio = undefined; const m = lsGet(PREF, {}); m[llave(to)] = qv ? 1 : 0; lsSet(PREF, m); mountMob(); };
+      box.querySelector('.navgo').onclick = () => { if(received){if(gpsNow())preview(walkTo);else {const p=box.querySelector('.mob-status');if(p)p.textContent='Sin GPS. Activa la ubicacion expresamente y vuelve a calcular.';}return;} if (!driveAllowed(R)) { draw(); return; } if(parkScheduleBlocked(to,R)){preview(to,{pre:R});return;} sheet.hidden = true; start(to, R, P, false); };
+      if(received){const go=box.querySelector('.navgo');if(go){go.textContent='Recalcular desde mi posicion';go.disabled=false;}for(const x of box.querySelectorAll('.navnotoll,.navwalkbtn:not(.mob-open),.navother,[data-alt],[data-vpr],.navbetter,[data-san]'))x.disabled=true;}
       const bt = box.querySelector('.navbetter'); if (bt) bt.onclick = () => { if (driveAllowed(X.better.R)) preview(to, { pre: X.better.R }); else draw(); };
-      const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { if (!driveAllowed(X.alt)) { draw(); return; } sheet.hidden = true; start(to, X.alt, P, true); };
+      const nt = box.querySelector('.navnotoll'); if (nt) nt.onclick = () => { if(received){if(gpsNow())preview(walkTo);return;} if (!driveAllowed(X.alt)) { draw(); return; } sheet.hidden = true; start(to, X.alt, P, true); };
       const pb = box.querySelector('.navpkbtn'); if (pb) pb.onclick = () => window.VoyagerAparcar.abrir({ lat: to.lat, lon: to.lon, n: to.name || 'el destino', t: NOW() + (R ? tDur(R) * 1000 : 0) });
-      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { sheet.hidden = true; walked(to.destinoOriginal || to, walkKm, walkMin); };
+      const wb = box.querySelector('.navwalkbtn:not(.navpkbtn)'); if (wb) wb.onclick = () => { if(received)return; sheet.hidden = true; walked(to.destinoOriginal || to, walkKm, walkMin); };
     };
     draw();
     if (LG) LG.miniMapa(box, enMapa);
@@ -1623,7 +1639,8 @@
   $('#navGo').addEventListener('click', openSheet);
 
   // Si la app se recarga a mitad de camino, sigue guiando
-  const s0 = saved(); if (s0) { N.to = s0.to; N.dv = s0.dv || null; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = false; paint(); }
+  const inbound=window.VoyagerMobility?.consume(); const s0 = saved(); if (s0) { N.to = s0.to; N.dv = s0.dv || null; N.busca = !s0.to.vueltas && !!quiereVueltas(s0.to); N.noToll = !!s0.noToll; N.zbeOk = false; paint(); }
+  if(inbound)setTimeout(()=>{if(!N.to)preview(inbound.b,{origin:inbound.a,when:inbound.when});else {const b=document.createElement('button');b.textContent='Ver ruta recibida de Avilabus';b.className='navwalkbtn';b.onclick=()=>{preview(inbound.b,{origin:inbound.a,when:inbound.when});b.remove();};dash.append(b);}},0);
   setInterval(() => { if (N.to && N.R && NOW() - (N.zchk || 0) >= 5000) { N.zchk = NOW(); recheckRoute(gpsNow()); } if (N.to && !dash.hidden) paint(); }, 1000);
 
   window.VoyagerNav = { start, stop, active: () => !!N.to, open: openSheet,

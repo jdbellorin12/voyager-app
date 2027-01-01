@@ -17,8 +17,8 @@
 // Comprueba si hay una versión más nueva publicada y, si la hay, recarga sin caché
 // Dos números (Jesús, 23/12/2026): APP_N es la versión que se ve (1.0, 1.1, 1.2…). APP_V es el contador interno que hace que
 // los aparatos se actualicen: igual que version.json y los ?v=, sube de uno en uno y NUNCA baja (1.0 = 101, 1.1 = 102…).
-window.APP_N = '1.18.1';
-window.APP_V = 125;
+window.APP_N = '1.19';
+window.APP_V = 126;
 (function () {
   // v55: nunca recargar en pleno viaje ni con el OBD conectado (se perdían los permisos y la conexión):
   // la versión nueva se pone la próxima vez que vuelvas a la app sin viaje en marcha.
@@ -462,7 +462,9 @@ window.APP_V = 125;
 <script src="parking-modos.js?v=124"></script>
 <script src="vueltas.js?v=124"></script>
 <script src="lugares.js?v=124"></script>
-<script src="nav.js?v=124"></script>
+<link rel="stylesheet" href="mobility.css?v=126">
+<script src="mobility.js?v=126"></script>
+<script src="nav.js?v=126"></script>
 <script src="recados.js?v=124"></script>
 <script src="rutas-guardadas.js?v=124"></script>
 <script src="aparcado.js?v=124"></script>
