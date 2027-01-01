@@ -1346,7 +1346,7 @@
         for(const x of nodes)carPanel.append(x);
         compare.after(carPanel);
       }
-      const mountMob=()=>mobility?.mount(box.querySelector('.mob-compare'),{a:{...g,name:g.name||'Mi ubicacion'},b:walkTo,when:opts.when||NOW(),walk:walkMin,onCar:()=>{if(carPanel){carPanel.hidden=false;carPanel.scrollIntoView?.({block:'nearest',behavior:'smooth'});}},car:{allowed:driveAllowed(R),minutes:min,fuel:f1+(T?T.eur:0),walk:to.stop?stopHow(to.stop).w:to.propioParking?.punto?Math.round(distM(to.lat,to.lon,walkTo.lat,walkTo.lon)*1.25/75):0,search:!!qv,mode:PM?.policy(to).name,budget:PM?.policy(to).budget||8,parking:to.propioParking?.punto?'tarifa no confirmada':null}});
+      const mountMob=()=>mobility?.mount(box.querySelector('.mob-compare'),{a:{...g,name:g.name||'Mi ubicacion'},b:walkTo,when:opts.when||NOW(),currentOrigin:!received||g.name==='Mi ubicación'||g.name==='Mi ubicacion',driving:!received&&g.speed>10,walk:walkMin,onCar:()=>{if(carPanel){carPanel.hidden=false;carPanel.scrollIntoView?.({block:'nearest',behavior:'smooth'});}},car:{allowed:driveAllowed(R),minutes:min,fuel:f1+(T?T.eur:0),walk:to.stop?stopHow(to.stop).w:to.propioParking?.punto?Math.round(distM(to.lat,to.lon,walkTo.lat,walkTo.lon)*1.25/75):0,search:!!qv,mode:PM?.policy(to).name,budget:PM?.policy(to).budget||8,parking:to.propioParking?.punto?'tarifa no confirmada':null}});
       mountMob();
       if (S) { box.querySelector('.navother').onclick = e => { e.target.textContent = 'Buscando…'; otherStop(to); };
         box.querySelectorAll('.navalt').forEach(b => b.onclick = async () => {
